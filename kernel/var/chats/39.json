@@ -1,0 +1,55 @@
+{
+  "id": "c_1795777732596",
+  "at": 1795777732596,
+  "role": "customer",
+  "name": "陈经理",
+  "staffId": "",
+  "customerId": "cf_8cyr5w1",
+  "deptId": "cs",
+  "deptName": "东岭工程机械",
+  "question": "订单到哪一步了？",
+  "answer": "根据现有信息，该订单的阶段是“待付款”，进度为8%，预计交期是2026-12-22。请您提供订单号或相关信息，我才能帮您查询具体的货期。\n\n下一步：等待客户提供订单信息。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 8122.6,
+  "contextChars": 3203,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 5.93,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 5.4,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "memory.read",
+      "name": "读部门记忆",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 0.81,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

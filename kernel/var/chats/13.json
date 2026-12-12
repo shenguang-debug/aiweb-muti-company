@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763724403",
+  "at": 1795763724403,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "压差传感器多少钱一个？",
+  "answer": "压差传感器的参考价为 67.0 元起，具体价格以报价单为准。\n\n根据知识库信息，压差传感器故障的常见原因包括传感器故障、管路脱落或堵塞，常见故障码有 P2452 和 P2453。请问您是需要了解关于选型建议还是其他问题？",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1498.6,
+  "contextChars": 2968,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.05,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.08,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 0.92,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.02,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

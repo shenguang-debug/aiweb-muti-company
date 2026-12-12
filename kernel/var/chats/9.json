@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763159273",
+  "at": 1795763159273,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "箱式侧抽多少钱？",
+  "answer": "结论是箱式/侧抽的参考价为¥22,400起。这主要因为箱式侧抽结构适用于矿卡等高粉尘工况，具有径向占位最大、维护方式为侧抽清灰的特点。\n\n请注意，最终价格以报价单为准。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1266.0,
+  "contextChars": 2174,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.12,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.04,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.14,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

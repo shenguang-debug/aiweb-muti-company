@@ -1,0 +1,19 @@
+{
+  "id": "c_1797067173932",
+  "at": 1797067173932,
+  "role": "customer",
+  "name": "陈经理",
+  "staffId": "",
+  "customerId": "cf_8cyr5w1",
+  "deptId": "cs",
+  "deptName": "东岭工程机械",
+  "question": "请人工看一下",
+  "answer": "先说车型和排量：矿卡 / 挖机 / 收割机这类非道路优先箱式侧抽；8–10L 中重卡 U 型；轻卡直筒。\n有数量的话我直接准备订单草稿。\n\n（未调用模型：网络错误：http://127.0.0.1:11434/api/chat: Connection Failed: Connect error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)）",
+  "model": "gemma4:kb",
+  "used": false,
+  "latencyMs": 6215.3,
+  "contextChars": 4149,
+  "sources": 6,
+  "tools": [],
+  "error": "网络错误：http://127.0.0.1:11434/api/chat: Connection Failed: Connect error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)"
+}

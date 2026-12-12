@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763126210",
+  "at": 1795763126210,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "矿卡 10L 40 套，选箱式侧抽还是 U 型？",
+  "answer": "建议选择箱式/侧抽结构。根据产品目录，对于矿卡这类非道路或高粉尘工况，箱式/侧抽优先于直筒。\n\n箱式/侧抽的参考价为¥22,400起，其特点是径向占位最大、维护方式为侧抽清灰，维保工时低。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1577.3,
+  "contextChars": 2893,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.27,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.38,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.92,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

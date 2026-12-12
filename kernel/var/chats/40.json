@@ -1,0 +1,55 @@
+{
+  "id": "c_1795777734075",
+  "at": 1795777734075,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "今天有哪些订单要跟进？",
+  "answer": "目前查账单库中暂无待跟进的订单信息。\n\n依据：我已查询账单库，未发现任何需要跟进的订单。\n\n下一步：请您提供具体的订单号或相关信息，以便我为您查询进度。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1433.8,
+  "contextChars": 3341,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 6.57,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 13.99,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "memory.read",
+      "name": "读部门记忆",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 0.92,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

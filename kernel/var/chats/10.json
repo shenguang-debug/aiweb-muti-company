@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763688769",
+  "at": 1795763688769,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "压差传感器多少钱一个？",
+  "answer": "压差传感器的参考价格为160.0元起，最终价格以报价单为准。\n\n该部件的料号是DEMO-DPS-SENSOR。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 12856.3,
+  "contextChars": 2850,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.09,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.22,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.62,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.48,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

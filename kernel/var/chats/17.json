@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763790104",
+  "at": 1795763790104,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "氮氧传感器和 DPF 滤芯分别多少钱？",
+  "answer": "氮氧传感器参考价为160.0元起，DPF滤芯总成参考价为4200.0元起，具体以报价单为准。\n\n请问您需要了解更多关于这两个部件的选型信息吗？",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 854.7,
+  "contextChars": 2860,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.09,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.6,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.11,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.23,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

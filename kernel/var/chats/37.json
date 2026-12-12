@@ -1,0 +1,55 @@
+{
+  "id": "c_1795768615702",
+  "at": 1795768615702,
+  "role": "visitor",
+  "name": "访客",
+  "staffId": "",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "箱式侧抽适合什么工况？",
+  "answer": "结论是：箱式侧抽总成优先适用于非道路、农机和矿卡等高粉尘工况。\n\n依据：根据《清排产品目录 · EGP-BOX · 箱式 / 侧抽》的描述，该结构“适用：8L 以上 · 矿卡、挖机、收割机”，且“优先场景：非道路、农机、矿卡与高粉尘工况”。\n\n表格：\n| 项目 | 数值 | 口径/单位 |\n| :--- | :--- | :--- |\n| 适用结构类型 | 箱式 / 侧抽 | 8L 以上 · 矿卡、挖机、收割机 |\n| 维护方式 | 侧抽清灰，不必拆整台总成 | - |\n| 参考价 | ¥22,400 起 | 最终以报价单为准 |\n\n下一步与责任人：请提供具体机型（如排量、车型）以便进行精确选型。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 3130.1,
+  "contextChars": 2291,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 5.11,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 13.17,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "memory.read",
+      "name": "读部门记忆",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.18,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.1,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

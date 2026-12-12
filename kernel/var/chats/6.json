@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763148971",
+  "at": 1795763148971,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "压差传感器多少钱一个？",
+  "answer": "压差传感器的参考价为¥4,500起，最终价格以报价单为准。\n\n根据知识库信息，压差传感器属于易损件清单项目，具体价格需由财务确认。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1356.8,
+  "contextChars": 3367,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.09,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.57,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.19,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.03,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

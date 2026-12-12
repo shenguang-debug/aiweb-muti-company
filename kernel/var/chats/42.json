@@ -1,0 +1,19 @@
+{
+  "id": "c_1795874195563",
+  "at": 1795874195563,
+  "role": "customer",
+  "name": "陈经理",
+  "staffId": "",
+  "customerId": "cf_8cyr5w1",
+  "deptId": "cs",
+  "deptName": "东岭工程机械",
+  "question": "我要下单",
+  "answer": "可以。请在订单页新建草稿，填机型、排量、数量与交付地；我这边同步生成订单草稿交财务核价。\n定金比例核价通过后再确认。\n\n（未调用模型：网络错误：http://127.0.0.1:11434/api/chat: Connection Failed: Connect error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)）",
+  "model": "gemma4:kb",
+  "used": false,
+  "latencyMs": 6173.8,
+  "contextChars": 4506,
+  "sources": 6,
+  "tools": [],
+  "error": "网络错误：http://127.0.0.1:11434/api/chat: Connection Failed: Connect error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)"
+}

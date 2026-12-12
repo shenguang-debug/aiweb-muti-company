@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763770044",
+  "at": 1795763770044,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "尿素喷嘴多少钱？",
+  "answer": "尿素喷嘴的参考价格为 480.0 元起，请注意最终价格以报价单为准。\n\n根据知识库信息，尿素喷嘴的参数和结构建议直接引用知识库。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1070.5,
+  "contextChars": 2502,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.1,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.09,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.15,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

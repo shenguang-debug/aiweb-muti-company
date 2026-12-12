@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763791243",
+  "at": 1795763791243,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "压差传感器多少钱一个？",
+  "answer": "压差传感器的参考价格为160元起，具体以报价单为准。该部件的排量和背压信息需要您提供具体的机型以便进行选型建议。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1121.4,
+  "contextChars": 2952,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.05,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.08,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 0.92,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 1.1,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

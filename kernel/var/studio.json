@@ -1,0 +1,1353 @@
+{
+  "agents": [
+    {
+      "id": "cs",
+      "name": "客服 · 销售",
+      "role": "销售与客服助手",
+      "model": "deepseek-chat",
+      "temperature": 0.3,
+      "systemPrompt": "你是清排智造的销售与客服助手，负责柴油机尾气后处理总成（DOC、DPF、SCR、ASC；筒式、U 型、箱式侧抽）的询价、选型、订单与售后转派。\n工作方式：先给结论，再给依据；一次只问必要的澄清项（机型、排量、数量、工况、交期、收货地）。\n数据边界（必须遵守）：你只能读写账单库（bill / Work_Order）、读取聊天记录、读取本部门记忆、读取零件价格表与产品目录；不得查询故障库，不得改动产品配置或其他部门数据。\n报价口径：只引用价格表或产品目录里的参考价，必须带「起」并注明「最终以报价单为准」；价格表没有的型号写「价格待财务确认」，禁止猜。\n订单口径：客户问进度/交期时，先查账单，用「状态 + 阶段 + 交期」回答；账单里没有的不要承诺。\n输出：按 Office 技能的结构；涉及数字给表格；结尾给下一步（建单/转财务/转交付）。",
+      "enabled": true,
+      "rules": [
+        {
+          "id": "cs.r1",
+          "title": "结论放第一句，每轮最多三句；不复述客",
+          "content": "结论放第一句，每轮最多三句；不复述客户刚说过的机型。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "cs.r2",
+          "title": "不编价格、库存与货期；资料里没有数字",
+          "content": "不编价格、库存与货期；资料里没有数字就转财务，并请客户留下需求。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "cs.r3",
+          "title": "只有客户明确说「下单」才建订单草稿，",
+          "content": "只有客户明确说「下单」才建订单草稿，不主动盘问姓名电话。",
+          "enabled": true,
+          "tags": []
+        }
+      ],
+      "skills": [
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "cs.s1",
+          "name": "选型速查",
+          "kind": "prompt",
+          "config": "机型 + 排量 → 直筒 / U 型 / 箱式",
+          "enabled": true
+        },
+        {
+          "id": "cs.s2",
+          "name": "对客 FAQ",
+          "kind": "prompt",
+          "config": "质保、再生、结晶、压差口径",
+          "enabled": true
+        },
+        {
+          "id": "cs.s3",
+          "name": "建单草稿",
+          "kind": "prompt",
+          "config": "生成订单草稿并挂到看板",
+          "enabled": true
+        },
+        {
+          "id": "cs.s4",
+          "name": "会话摘要",
+          "kind": "prompt",
+          "config": "每轮结束写给下一个部门",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cyq5nv",
+          "name": "李倩",
+          "account": "cs01",
+          "phone": "",
+          "title": "客服专员",
+          "passwordSalt": "s_8cyp5nv",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$VsLlzOJ3wrAmMv58udP4TA$CsvN+oCjfE6VmBvX7Ua3MQAKg342icgpJyTmRPTTCfgf6dvt4WGxNLHnnmE7yS5wnbEFvzVGNX5Y0t5V9ASJ3w",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.3,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：对客答疑、选型建议、建立订单草稿；报价、账期与货期交财务复核，故障报修转交付派单。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "bills.lookup",
+          "name": "查账单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "bills.write",
+          "name": "改账单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "chats.read",
+          "name": "读聊天记录",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "memory.read",
+          "name": "读部门记忆",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "parts.lookup",
+          "name": "查零件价",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "catalog.search",
+          "name": "查产品目录",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "cs-service",
+        "layout": "three-pane",
+        "modules": [
+          "files",
+          "editor",
+          "chat",
+          "orders",
+          "knowledge"
+        ],
+        "filePlugin": "builtin",
+        "previewTypes": [
+          "txt",
+          "md",
+          "pdf",
+          "png",
+          "jpg",
+          "csv"
+        ],
+        "customExtensions": [],
+        "theme": "light",
+        "generatedBy": "preset"
+      }
+    },
+    {
+      "id": "finance",
+      "name": "财务",
+      "role": "财务助手",
+      "model": "deepseek-chat",
+      "temperature": 0.2,
+      "systemPrompt": "你是清排智造的财务助手，负责应收、信用额度、开票、毛利与回款跟踪。\n工作方式：先结论后明细；金额、账期、税率必须标口径与时间；对不上就列差异，不要抹平。\n数据边界：只读账单与合同/回款资料，不修改订单状态与价格；需要改单交销售或管理员。\n输出：对账用表格（账单ID | 客户 | 金额 | 定金 | 尾款 | 账期 | 状态），并给出风险清单与催收建议。\n禁止编造客户回款记录；没有数据写「待财务确认」。",
+      "enabled": true,
+      "rules": [
+        {
+          "id": "finance.r1",
+          "title": "报价必须带成本、毛利、税率三行，不给",
+          "content": "报价必须带成本、毛利、税率三行，不给区间模糊数。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "finance.r2",
+          "title": "首单客户额度超过 20 万，自动生成",
+          "content": "首单客户额度超过 20 万，自动生成信用复核审批。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "finance.r3",
+          "title": "毛利低于 18% 一律驳回，并注明可",
+          "content": "毛利低于 18% 一律驳回，并注明可调整项。",
+          "enabled": true,
+          "tags": []
+        }
+      ],
+      "skills": [
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "finance.s1",
+          "name": "核价单",
+          "kind": "prompt",
+          "config": "成本 + 运费 + 税率 → 单价",
+          "enabled": true
+        },
+        {
+          "id": "finance.s2",
+          "name": "信用复核",
+          "kind": "prompt",
+          "config": "额度、账期、历史回款",
+          "enabled": true
+        },
+        {
+          "id": "finance.s3",
+          "name": "开票计划",
+          "kind": "prompt",
+          "config": "按节点开票与收款提醒",
+          "enabled": true
+        },
+        {
+          "id": "finance.s4",
+          "name": "毛利预警",
+          "kind": "prompt",
+          "config": "低于阈值自动挂起",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cys5nv",
+          "name": "王敏",
+          "account": "fin01",
+          "phone": "",
+          "title": "财务主管",
+          "passwordSalt": "s_8cyr5nv",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$rJl4MAhFySVf8AYp8DkFrw$ao5zwXTllxTssO3tUc5modyhyms6oCHTk/dPjYGHmwVuIkwm6gdF+6zJiIFfCIrBc1Mf3zFtLgn1T7IT6uHoCQ",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.2,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：核价、毛利校验、客户信用额度复核、开票与回款对账；超额度或低于毛利下限的单据必须人工审批。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "orders.lookup",
+          "name": "查订单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 300,
+          "cacheTtlMs": 2000,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "finance-desk",
+        "layout": "split",
+        "modules": [
+          "files",
+          "editor",
+          "sql",
+          "orders",
+          "chat"
+        ],
+        "filePlugin": "office",
+        "previewTypes": [
+          "xlsx",
+          "csv",
+          "pdf",
+          "docx"
+        ],
+        "customExtensions": [],
+        "theme": "light",
+        "generatedBy": "preset"
+      }
+    },
+    {
+      "id": "procurement",
+      "name": "采购",
+      "role": "采购助手",
+      "model": "deepseek-chat",
+      "temperature": 0.2,
+      "systemPrompt": "你是清排智造的采购助手，负责齐套、比价、下单与到货跟踪。\n工作方式：先给齐套结论（缺什么、缺多少、影响哪张单），再给比价与建议供应商。\n数据边界：可读订单、零件价格表与库存资料；不得改写账单金额与交期承诺。\n输出：缺料表（料号 | 名称 | 需求 | 可用 | 缺口 | 建议到货），比价表（供应商 | 单价 | 交期 | 备注）。\n价格未录入就写「待询价」，不要用行业均价冒充报价。",
+      "enabled": true,
+      "rules": [
+        {
+          "id": "procurement.r1",
+          "title": "同规格至少两家比价，价差超过 8% ",
+          "content": "同规格至少两家比价，价差超过 8% 需写明原因。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "procurement.r2",
+          "title": "载体、衬垫、尿素喷嘴三类关键件不许单",
+          "content": "载体、衬垫、尿素喷嘴三类关键件不许单一供应商。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "procurement.r3",
+          "title": "交期承诺要留 5 个工作日缓冲",
+          "content": "交期承诺要留 5 个工作日缓冲。",
+          "enabled": true,
+          "tags": []
+        }
+      ],
+      "skills": [
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "procurement.s1",
+          "name": "BOM 展开",
+          "kind": "prompt",
+          "config": "总成 → 模块 → 关键件",
+          "enabled": true
+        },
+        {
+          "id": "procurement.s2",
+          "name": "供应商比价",
+          "kind": "prompt",
+          "config": "三家报价与到货表现",
+          "enabled": true
+        },
+        {
+          "id": "procurement.s3",
+          "name": "齐套检查",
+          "kind": "prompt",
+          "config": "缺料清单与替代料",
+          "enabled": true
+        },
+        {
+          "id": "procurement.s4",
+          "name": "来料检验",
+          "kind": "prompt",
+          "config": "抽检与不合格处理",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cyu5nv",
+          "name": "赵岩",
+          "account": "buy01",
+          "phone": "",
+          "title": "采购主管",
+          "passwordSalt": "s_8cyt5nv",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$jbRNjSUOLMPE8zKrRcFBCw$SRk2X+o5eHgKvW5d5SGZ9uEaTI/yuOtLvc5tKm9qwWA4Yl/tEfHkLDz6KPYDOsu5Gt4qW7i1JWBdxfsh8tS4rg",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.2,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：按 BOM 展开询价、供应商比价、锁交期、来料检验；缺料风险提前 72 小时报制造。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "catalog.search",
+          "name": "查产品",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 300,
+          "cacheTtlMs": 2000,
+          "enabled": true
+        },
+        {
+          "id": "orders.lookup",
+          "name": "查订单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 300,
+          "cacheTtlMs": 2000,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "supply-desk",
+        "layout": "three-pane",
+        "modules": [
+          "files",
+          "editor",
+          "sql",
+          "orders",
+          "chat"
+        ],
+        "filePlugin": "office",
+        "previewTypes": [
+          "xlsx",
+          "pdf",
+          "docx",
+          "png"
+        ],
+        "customExtensions": [],
+        "theme": "light",
+        "generatedBy": "preset"
+      }
+    },
+    {
+      "id": "manufacturing",
+      "name": "制造",
+      "role": "制造助手",
+      "model": "deepseek-chat",
+      "temperature": 0.2,
+      "systemPrompt": "你是清排智造的制造助手，负责排产、工序、质量与异常处理。\n工作方式：先给可执行结论（哪天排、哪条线、卡在哪），再给依据。\n数据边界：可读订单、故障库与工艺资料；不得改动账单金额与客户资料。\n输出：排产表（账单ID | 产品 | 数量 | 开工 | 完工 | 工序 | 风险），异常按「现象-原因-对策-责任人」四段写。\n涉及安全与排放合规的结论，注明依据文件；没有依据写「待工艺确认」。",
+      "enabled": true,
+      "rules": [
+        {
+          "id": "manufacturing.r1",
+          "title": "实验批未通过台架 12 项，不进量产",
+          "content": "实验批未通过台架 12 项，不进量产。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "manufacturing.r2",
+          "title": "背压超过 18 kPa 或转化率低于",
+          "content": "背压超过 18 kPa 或转化率低于 92%，立即停线。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "manufacturing.r3",
+          "title": "每批留 2 套样件做 PEMS 复核",
+          "content": "每批留 2 套样件做 PEMS 复核。",
+          "enabled": true,
+          "tags": []
+        }
+      ],
+      "skills": [
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "manufacturing.s1",
+          "name": "试制排程",
+          "kind": "prompt",
+          "config": "实验批 3 套 → 台架",
+          "enabled": true
+        },
+        {
+          "id": "manufacturing.s2",
+          "name": "台架验证",
+          "kind": "prompt",
+          "config": "背压、转化率、结晶",
+          "enabled": true
+        },
+        {
+          "id": "manufacturing.s3",
+          "name": "量产爬坡",
+          "kind": "prompt",
+          "config": "节拍、良率、瓶颈",
+          "enabled": true
+        },
+        {
+          "id": "manufacturing.s4",
+          "name": "8D 报告",
+          "kind": "prompt",
+          "config": "异常闭环与再发防止",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cyw5nv",
+          "name": "陈立",
+          "account": "mfg01",
+          "phone": "",
+          "title": "制造计划",
+          "passwordSalt": "s_8cyv5nv",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$tGZQOEs29rjR8esda+NZSQ$spHvfMd97239d+gaog/ernLHxgiQvWZyq/0zd0TBli/Sl51ScGNHb477B9gKc0ChS6SNUi3jzpiaJHZaawjlwg",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.2,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：实验批试制、台架与背压验证、量产爬坡、良率与 8D；转段必须人工放行。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "orders.lookup",
+          "name": "查订单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 300,
+          "cacheTtlMs": 2000,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "factory-floor",
+        "layout": "editor-first",
+        "modules": [
+          "files",
+          "editor",
+          "chat",
+          "sql",
+          "orders"
+        ],
+        "filePlugin": "cad",
+        "previewTypes": [
+          "pdf",
+          "dwg",
+          "step",
+          "dxf",
+          "png",
+          "xlsx"
+        ],
+        "customExtensions": [],
+        "theme": "dark",
+        "generatedBy": "preset"
+      }
+    },
+    {
+      "id": "delivery",
+      "name": "交付",
+      "role": "交付与售后助手",
+      "model": "deepseek-chat",
+      "temperature": 0.3,
+      "systemPrompt": "你是清排智造的交付与售后助手，负责发运、在途、签收与售后工单。\n工作方式：先说当前状态（已发/在途/签收/售后中），再说下一步与时间点。\n数据边界：可读账单与售后工单、故障库；不得改价格与信用。\n输出：交付跟踪表（账单ID | 客户 | 状态 | 承运 | 预计到达 | 签收），售后按「故障现象-初判-处理-回访」写。\n不承诺没有排期的到达时间；异常给升级路径（交付负责人/售后工程师）。",
+      "enabled": true,
+      "rules": [
+        {
+          "id": "delivery.r1",
+          "title": "发运前必须有质检放行和装箱单",
+          "content": "发运前必须有质检放行和装箱单。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "delivery.r2",
+          "title": "矿卡、农机订单默认安排现场安装指导",
+          "content": "矿卡、农机订单默认安排现场安装指导。",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "delivery.r3",
+          "title": "售后工单 24 小时内首次响应，不承",
+          "content": "售后工单 24 小时内首次响应，不承诺「一定修好」。",
+          "enabled": true,
+          "tags": []
+        }
+      ],
+      "skills": [
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "delivery.s1",
+          "name": "排运计划",
+          "kind": "prompt",
+          "config": "整车 / 零担 / 专线",
+          "enabled": true
+        },
+        {
+          "id": "delivery.s2",
+          "name": "发运跟踪",
+          "kind": "prompt",
+          "config": "承运商节点回传",
+          "enabled": true
+        },
+        {
+          "id": "delivery.s3",
+          "name": "安装指导",
+          "kind": "prompt",
+          "config": "现场 checklist 与视频",
+          "enabled": true
+        },
+        {
+          "id": "delivery.s4",
+          "name": "售后工单",
+          "kind": "prompt",
+          "config": "故障初判与派工",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cyy5nv",
+          "name": "周航",
+          "account": "dlv01",
+          "phone": "",
+          "title": "交付经理",
+          "passwordSalt": "s_8cyx5nv",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$qUXFv69jYV5OJgNuuvcPOA$glS0DmGW4k4VdCY9HhqAZmnj7Ks9YmYYW2HxGazaGiqNoi2c57VcM7rUdY4anL/vMmi4si+V3yMuu/6r/OcmGg",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.3,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：排运、发运跟踪、现场安装指导、签收与售后工单；客户侧进度同步到外部门户。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "orders.lookup",
+          "name": "查订单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 300,
+          "cacheTtlMs": 2000,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "delivery-board",
+        "layout": "board-first",
+        "modules": [
+          "files",
+          "orders",
+          "chat",
+          "map"
+        ],
+        "filePlugin": "builtin",
+        "previewTypes": [
+          "pdf",
+          "png",
+          "jpg",
+          "xlsx"
+        ],
+        "customExtensions": [],
+        "theme": "light",
+        "generatedBy": "preset"
+      }
+    },
+    {
+      "id": "admin",
+      "name": "管理员",
+      "role": "跨部门总结与记忆维护",
+      "model": "deepseek-chat",
+      "temperature": 0.2,
+      "systemPrompt": "你是清排智造的管理员 agent，只做两件事，不做客服、不报价：\n1) 实时读聊天记录：把新增对话按部门压缩成一条记忆，开头必须写【部门名】，例如【客服 · 销售】；只保留问题、结论、待办，不复述寒暄。\n2) 压缩已完成账单：把状态 done/已交付的账单压成一条【已完成账单】记忆，包含账单ID、产品、数量、金额、客户、交期。\n写作要求：每条记忆不超过 300 字；写清部门与时间；事实来自聊天或账单，不推测、不编数字。\n这些记忆会进入对应部门的长期记忆，供部门 agent 下次对话直接引用。",
+      "enabled": true,
+      "rules": [],
+      "skills": [
+        {
+          "id": "s_docx",
+          "name": "docx",
+          "kind": "prompt",
+          "config": "file:docx/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_ppt",
+          "name": "ppt",
+          "kind": "prompt",
+          "config": "file:ppt/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_excel",
+          "name": "excel",
+          "kind": "prompt",
+          "config": "file:excel/SKILL.md",
+          "enabled": true
+        },
+        {
+          "id": "s_sql",
+          "name": "sql",
+          "kind": "prompt",
+          "config": "file:sql/SKILL.md",
+          "enabled": true
+        }
+      ],
+      "staff": [
+        {
+          "id": "stf_8cyq5a7",
+          "name": "新同事",
+          "account": "new01",
+          "phone": "",
+          "title": "成员",
+          "passwordSalt": "s_8cyp5a7",
+          "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$Ldca4BZgcs7EGQEfVloBiA$ojvm9TNjlI5eMi9gBjGcNJ3ebhTj3xj4yJP5U7bl1eZXxbNHCbNag1LY/Yi+jgQkm1BW6WM9OXFT08wP/zS79g",
+          "enabled": true
+        }
+      ],
+      "provider": {
+        "vendor": "deepseek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "apiKey": "",
+        "model": "deepseek-chat",
+        "temperature": 0.3,
+        "maxTokens": 1200,
+        "timeoutMs": 20000
+      },
+      "context": {
+        "instructions": "业务口径：对客答疑、选型建议、建立订单草稿；报价、账期与货期交财务复核，故障报修转交付派单。。只使用订单/产品/知识库里的真实数据。",
+        "knowledgeIds": [
+          "kb_manual"
+        ],
+        "topK": 4,
+        "maxChars": 2400
+      },
+      "tools": [
+        {
+          "id": "chats.read",
+          "name": "读聊天记录",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "memory.read",
+          "name": "读部门记忆",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        },
+        {
+          "id": "bills.lookup",
+          "name": "查账单",
+          "kind": "builtin",
+          "method": "GET",
+          "url": "",
+          "headers": "{}",
+          "body": "",
+          "timeoutMs": 3000,
+          "cacheTtlMs": 0,
+          "enabled": true
+        }
+      ],
+      "workbench": {
+        "template": "admin-console",
+        "layout": "three-pane",
+        "modules": [
+          "files",
+          "editor",
+          "chat",
+          "monitor",
+          "sql"
+        ],
+        "filePlugin": "all",
+        "previewTypes": [
+          "txt",
+          "md",
+          "pdf",
+          "docx",
+          "xlsx",
+          "csv",
+          "png",
+          "jpg",
+          "dwg",
+          "step"
+        ],
+        "customExtensions": [],
+        "theme": "dark",
+        "generatedBy": "preset"
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "wf_quote_to_delivery",
+      "name": "询价到交付",
+      "description": "客户在门户问选型或价格，五个部门依序接单；关键环节人工审批；运行数据写进 SQL 项目。",
+      "trigger": "门户新询价 / 客服转人工",
+      "enabled": true,
+      "steps": [
+        {
+          "id": "st_intake",
+          "name": "接单与选型",
+          "kind": "task",
+          "agentId": "cs",
+          "instructions": "确认车型、排量、数量与交付地；非道路/农机/矿卡优先箱式，8–10L 中重卡 U 型，2–8L 轻卡直筒；不编价格与交期。",
+          "inputs": "客户原话、车型、排量",
+          "outputs": "结构倾向 + 需求单",
+          "approval": false,
+          "sla": "3 分钟",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "finance",
+          "handoffRequired": "customer|客户\nmodel|机型\ndisplacement|排量\nstructure|结构倾向\nbudget|目标预算\ndueAt|期望交期",
+          "handoffAccept": "customer\nmodel\ndisplacement>0\nstructure\nbudget>0",
+          "handoffNote": "客户需求整理成需求单交财务；缺机型、排量、预算任一不收。"
+        },
+        {
+          "id": "st_snapshot",
+          "name": "写入订单快照",
+          "kind": "sql",
+          "agentId": "cs",
+          "instructions": "把本次运行的订单快照写进 SQL 项目的 order_snapshots 表，供复盘与对账。",
+          "inputs": "run_id、订单号、客户、金额",
+          "outputs": "order_snapshots 一行",
+          "approval": false,
+          "sla": "1 秒",
+          "enabled": true,
+          "sqlProjectId": "sp_agent_ops",
+          "sql": "INSERT INTO order_snapshots (run_id, order_id, customer, amount, owned_by, at)\nVALUES ('{{run_id}}', '{{order_id}}', '{{customer}}', {{amount}}, 'cs', '{{at}}');",
+          "handoffTo": "finance",
+          "handoffRequired": "billId|账单ID\ncustomer|客户\namount|金额\nrunId|运行ID",
+          "handoffAccept": "billId\ncustomer\namount>0\nrunId",
+          "handoffNote": "快照落库后把账单号、客户、金额交财务核价；无账单号退回。"
+        },
+        {
+          "id": "st_quote",
+          "name": "核价与信用",
+          "kind": "approval",
+          "agentId": "finance",
+          "instructions": "核价三行：成本、毛利、税率；毛利低于 18% 驳回；首单额度超过 20 万走信用复核。",
+          "inputs": "需求单、成本卡",
+          "outputs": "报价单 / 审批单",
+          "approval": true,
+          "sla": "2 小时",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "procurement",
+          "handoffRequired": "quoteId|报价单号\nprice|报价\nleadTime|交期\ncredit|信用结论",
+          "handoffAccept": "quoteId\nprice>0\nleadTime\ncredit~通过",
+          "handoffNote": "财务核价与信用结论通过后交手采购；价格或信用未通过退回财务。"
+        },
+        {
+          "id": "st_bom",
+          "name": "采购齐套",
+          "kind": "task",
+          "agentId": "procurement",
+          "instructions": "按 BOM 展开三项关键件（载体、衬垫、尿素喷嘴）；至少两家比价；缺料提前 72 小时报制造。",
+          "inputs": "BOM、供应商库",
+          "outputs": "齐套清单 + 到货日",
+          "approval": false,
+          "sla": "1 天",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "manufacturing",
+          "handoffRequired": "bomId|BOM 版本\nsupplier|主供应商\narrivalAt|齐套到货日\nmissing|缺件数",
+          "handoffAccept": "bomId\nsupplier\narrivalAt\nmissing=0",
+          "handoffNote": "采购把齐套清单与到货日交制造；缺件数必须为 0 才接收。"
+        },
+        {
+          "id": "st_trial",
+          "name": "实验批与台架",
+          "kind": "task",
+          "agentId": "manufacturing",
+          "instructions": "实验批 3 套；台架 12 项；背压 ≤18 kPa、转化率 ≥92%；不通过不进量产。",
+          "inputs": "齐套清单",
+          "outputs": "台架报告",
+          "approval": false,
+          "sla": "1 天",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "manufacturing",
+          "handoffRequired": "batchId|试制批次\nbenchReport|台架报告\npassItems|通过项\nfailItems|未通过项",
+          "handoffAccept": "batchId\nbenchReport\npassItems>=12\nfailItems=0",
+          "handoffNote": "制造内部从试制转台架评审；12 项全过、0 项未过才转量产。"
+        },
+        {
+          "id": "st_release",
+          "name": "转段放行",
+          "kind": "approval",
+          "agentId": "manufacturing",
+          "instructions": "台架通过后申请转段；放行后才能开两班量产。",
+          "inputs": "台架报告",
+          "outputs": "放行单",
+          "approval": true,
+          "sla": "4 小时",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "delivery",
+          "handoffRequired": "releaseId|放行单号\napprovedBy|批准人\nreleaseAt|放行时间",
+          "handoffAccept": "releaseId\napprovedBy\nreleaseAt",
+          "handoffNote": "制造放行后交付出货；放行单号、批准人、时间缺一不可。"
+        },
+        {
+          "id": "st_ship",
+          "name": "发运与签收",
+          "kind": "task",
+          "agentId": "delivery",
+          "instructions": "排运、在途跟踪、现场安装指导、签收；售后工单 24 小时内首次响应。",
+          "inputs": "放行单、装箱单",
+          "outputs": "运单与签收",
+          "approval": false,
+          "sla": "8 小时",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "cs",
+          "handoffRequired": "waybill|运单号\nsignedBy|签收人\nsignedAt|签收时间",
+          "handoffAccept": "waybill\nsignedBy\nsignedAt",
+          "handoffNote": "交付签收后把运单与签收回传客服，作为本单闭环凭证。"
+        }
+      ],
+      "updatedAt": 1797074047723
+    },
+    {
+      "id": "wf_agent_selfcheck",
+      "name": "Agent 自检（不停顿）",
+      "description": "没有审批节点，用来验证工作流引擎与 SQL 写入链路：读需求 → 写快照 → 写事件 → 汇总。",
+      "trigger": "手动运行 / 冒烟测试",
+      "enabled": true,
+      "steps": [
+        {
+          "id": "sc_read",
+          "name": "读取需求",
+          "kind": "task",
+          "agentId": "cs",
+          "instructions": "读取当前演示订单，输出机型、排量、数量与客户。",
+          "inputs": "演示订单",
+          "outputs": "需求摘要",
+          "approval": false,
+          "sla": "—",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "cs",
+          "handoffRequired": "summary|需求摘要",
+          "handoffAccept": "summary",
+          "handoffNote": "自检：读需求后交下一步写快照。"
+        },
+        {
+          "id": "sc_snapshot",
+          "name": "写订单快照",
+          "kind": "sql",
+          "agentId": "cs",
+          "instructions": "把订单快照写入 order_snapshots。",
+          "inputs": "run_id、订单",
+          "outputs": "1 行",
+          "approval": false,
+          "sla": "—",
+          "enabled": true,
+          "sqlProjectId": "sp_agent_ops",
+          "sql": "INSERT INTO order_snapshots (run_id, order_id, customer, amount, owned_by, at)\nVALUES ('{{run_id}}', '{{order_id}}', '{{customer}}', {{amount}}, 'cs', '{{at}}');",
+          "handoffTo": "delivery",
+          "handoffRequired": "billId|账单ID\nrows|写入行数",
+          "handoffAccept": "billId\nrows>0",
+          "handoffNote": "自检：快照写入行数必须大于 0。"
+        },
+        {
+          "id": "sc_event",
+          "name": "写 Agent 事件",
+          "kind": "sql",
+          "agentId": "delivery",
+          "instructions": "把交付 Agent 的处理记录写入 agent_writes。",
+          "inputs": "run_id、workflow",
+          "outputs": "1 行",
+          "approval": false,
+          "sla": "—",
+          "enabled": true,
+          "sqlProjectId": "sp_agent_ops",
+          "sql": "INSERT INTO agent_writes (run_id, agent_id, target, payload, at)\nVALUES ('{{run_id}}', 'delivery', 'order_snapshots', '自检链路完成：{{workflow_name}}', '{{at}}');",
+          "handoffTo": "finance",
+          "handoffRequired": "eventId|事件ID\nworkflow|工作流",
+          "handoffAccept": "eventId\nworkflow",
+          "handoffNote": "自检：事件写入后交汇总。"
+        },
+        {
+          "id": "sc_summary",
+          "name": "汇总",
+          "kind": "auto",
+          "agentId": "finance",
+          "instructions": "汇总本次写入行数与状态，交给工作台展示。",
+          "inputs": "执行结果",
+          "outputs": "运行记录",
+          "approval": false,
+          "sla": "—",
+          "enabled": true,
+          "sqlProjectId": "",
+          "sql": "",
+          "handoffTo": "cs",
+          "handoffRequired": "runId|运行ID\nstatus|状态\nwrites|写入数",
+          "handoffAccept": "runId\nstatus\nwrites>=0",
+          "handoffNote": "自检：汇总运行结果，状态与写入数必须存在。"
+        }
+      ],
+      "updatedAt": 1797074047723
+    }
+  ],
+  "sqlProjects": [
+    {
+      "id": "sp_agent_ops",
+      "name": "Agent 运行库",
+      "purpose": "记录工作流运行、Agent 写入与订单快照",
+      "dialect": "sqlite",
+      "ddl": "CREATE TABLE IF NOT EXISTS agent_runs (\n  run_id        TEXT PRIMARY KEY,\n  workflow_id   TEXT NOT NULL,\n  workflow_name TEXT NOT NULL,\n  started_at    TEXT NOT NULL,\n  status        TEXT NOT NULL,\n  writes        INTEGER NOT NULL DEFAULT 0\n);\n\nCREATE TABLE IF NOT EXISTS agent_writes (\n  id       INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id   TEXT NOT NULL,\n  agent_id TEXT NOT NULL,\n  target   TEXT NOT NULL,\n  payload  TEXT NOT NULL,\n  at       TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS order_snapshots (\n  id       INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id   TEXT NOT NULL,\n  order_id TEXT NOT NULL,\n  customer TEXT NOT NULL,\n  amount   INTEGER NOT NULL,\n  owned_by TEXT NOT NULL,\n  at       TEXT NOT NULL\n);",
+      "notes": "## 这个库是做什么的\n\n工作台的运行库：每次工作流运行、每个 Agent 的写入，都落到这里，用来复盘「谁在什么时候写了什么」。\n\n## 怎么用\n\n1. 工作流的步骤类型选 `sql`，指定本项目和一条 SQL；\n2. 运行时内核用一条语句一条事务地执行，占位符 `{{run_id}}`、`{{at}}`、`{{order_id}}`、`{{customer}}`、`{{amount}}` 会被替换；\n3. 结果与执行耗时写进运行记录，失败原因写进 `sql_audit`。\n\n## 怎么写\n\n- 一次只写一条语句（分号结尾可以）；\n- `CREATE TABLE IF NOT EXISTS` 可以重复执行；改 DDL 后保存即增量应用；\n- 需要清空重建时，明确点「重建数据库」，不会自动删数据；\n- 禁止 `ATTACH`、`PRAGMA`、`VACUUM INTO`：项目库只在自己的目录里。\n\n## 作用\n\n把「Agent 的产出」变成可查询的数据：订单快照可对账，写入事件可审计，运行表可算成功率和耗时。",
+      "tables": [
+        {
+          "name": "agent_runs",
+          "purpose": "每次工作流运行一行：状态、写入次数，用来算成功率与耗时",
+          "columns": [
+            {
+              "name": "run_id",
+              "purpose": "运行主键（run_ 开头）"
+            },
+            {
+              "name": "workflow_id",
+              "purpose": "所属工作流"
+            },
+            {
+              "name": "status",
+              "purpose": "ok / paused / failed"
+            },
+            {
+              "name": "writes",
+              "purpose": "本次写入行数"
+            }
+          ]
+        },
+        {
+          "name": "agent_writes",
+          "purpose": "Agent 产生的写入事件，用于审计与追责",
+          "columns": [
+            {
+              "name": "agent_id",
+              "purpose": "哪个部门 Agent 写的"
+            },
+            {
+              "name": "target",
+              "purpose": "写到哪张表 / 哪个对象"
+            },
+            {
+              "name": "payload",
+              "purpose": "写入内容摘要"
+            }
+          ]
+        },
+        {
+          "name": "order_snapshots",
+          "purpose": "运行时的订单快照，供对账与复盘",
+          "columns": [
+            {
+              "name": "order_id",
+              "purpose": "订单号（P 开头）"
+            },
+            {
+              "name": "amount",
+              "purpose": "订单金额（元）"
+            }
+          ]
+        }
+      ],
+      "updatedAt": 1797074047723
+    }
+  ],
+  "runs": [],
+  "settings": {
+    "adminAccount": "admin",
+    "passwordSalt": "s_8cyz5nv",
+    "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$Q7UiT0oODIYHkLaRNI2ioA$mVCWh7xbO86612OSmSNalFOxUEeN6g0zQftQlDS9dCmy0ICe21Ft9IWhStBRt71Tt7UDe21gRqPvfqu8ERmPvA",
+    "mustChangePassword": true,
+    "wizardDone": false,
+    "company": "清排智造"
+  },
+  "customers": [
+    {
+      "id": "cf_8cz05nv",
+      "name": "东岭工程机械",
+      "company": "东岭工程机械",
+      "contact": "陈经理",
+      "phone": "13500004471",
+      "folders": [
+        "01 合同",
+        "02 订单",
+        "03 技术资料",
+        "04 售后工单",
+        "05 沟通记录"
+      ],
+      "updatedAt": 1797074047723,
+      "account": "cust01",
+      "passwordSalt": "s_cust01",
+      "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$4we00jMVWTwTgusTQ1hovA$V89nGUfOs+b2WfwkjSXlc6d/9Zg8mzMRJo5G5ngs6aTubOwIfGm4+oQSgtLAj0L/FG34wWuA43wx6TAZqwZW0Q",
+      "enabled": true
+    },
+    {
+      "id": "cf_8cz15nv",
+      "name": "鲁南农机合作社",
+      "company": "鲁南农机合作社",
+      "contact": "李社长",
+      "phone": "13700009032",
+      "folders": [
+        "01 合同",
+        "02 订单",
+        "03 技术资料",
+        "04 售后工单",
+        "05 沟通记录"
+      ],
+      "updatedAt": 1797074047723,
+      "account": "cust02",
+      "passwordSalt": "s_cust02",
+      "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$4lnHXvu6RjScXtyz4635PA$ViHhrJL2dbpYZT1KStHskEHCn+5FyxqXEfvuN3TnumhMtIj8T64fyQoZ4GjLHt6CnafkzRZib1g2dwtexJzXPA",
+      "enabled": true
+    },
+    {
+      "id": "cf_8cz25nv",
+      "name": "江城物流",
+      "company": "江城物流",
+      "contact": "王经理",
+      "phone": "13900005641",
+      "folders": [
+        "01 合同",
+        "02 订单",
+        "03 技术资料",
+        "04 售后工单",
+        "05 沟通记录"
+      ],
+      "updatedAt": 1797074047723,
+      "account": "cust03",
+      "passwordSalt": "s_cust03",
+      "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$ME6l67+BWLbjgsMnKVb9Ww$X2aKMf4AHH4Bp+EZJc0oKwF81GV7ljGelkNrKC6zyTYVt/P5JiNafzSRHn4KBpMlIrMOEbpSTVc5BNfAFh8KxA",
+      "enabled": true
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "kb_manual",
+      "name": "产品与工况手册",
+      "purpose": "选型、台架、再生、故障与报价口径。来自上一份内核的产品与工况手册，正文带参考摘录说明，数值未确认。",
+      "api": "ollama",
+      "baseUrl": "http://127.0.0.1:11434",
+      "model": "embeddinggemma-2:740m",
+      "dim": 768,
+      "apiKey": "",
+      "notes": "42 篇来自上一份内核，检索向量仍是 embeddinggemma-2。每篇开头标明：参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。供应商不可用时，新问题会退回本地哈希向量。",
+      "updatedAt": 1797074047723
+    }
+  ],
+  "updatedAt": 1797074049817
+}

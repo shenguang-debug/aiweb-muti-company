@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763036593",
+  "at": 1795763036593,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "压差传感器多少钱一个？DPF 堵塞了怎么处理？",
+  "answer": "压差传感器的参考价为¥4,500起。DPF堵塞的处理需要根据具体情况判断，主要取决于背压的升高程度和故障码。\n\n如果出现背压升高，需要检查是否是D P F滤芯总成（DEMO-DPF-CORE）堵塞或压差管（DEMO-DPS-TUBE）异常。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1758.1,
+  "contextChars": 3313,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.02,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 0.72,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 0.63,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

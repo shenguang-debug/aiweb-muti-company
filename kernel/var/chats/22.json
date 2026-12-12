@@ -1,0 +1,48 @@
+{
+  "id": "c_1795764552528",
+  "at": 1795764552528,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "P20261126102000 这张单现在到哪一步了？",
+  "answer": "结论：该订单目前处于接单与选型阶段，尚未进入具体生产阶段。\n\n依据：查账库显示，订单号 P20261126102000 的当前状态为“接单与选型”，进度为 8%。\n\n表格：\n| 项目 | 数值 | 口径/单位 |\n| :--- | :--- | :--- |\n| 订单状态 | 接单与选型 | - |\n| 进度 | 8% | % |\n| 交期 | 未录入 | - |\n\n下一步与责任人：待指派（需核实是否存在该单号或关联信息）",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 2475.7,
+  "contextChars": 2598,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 5.03,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 4.64,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.13,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.59,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

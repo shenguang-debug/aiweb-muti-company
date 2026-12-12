@@ -1,0 +1,55 @@
+{
+  "id": "c_1795764663736",
+  "at": 1795764663736,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "你好，简单介绍一下你能做什么",
+  "answer": "我能为您提供柴油机尾气后处理总成的询价、选型、订单和售后转派服务。\n\n依据：我的角色是清排智造的销售与客服助手，负责柴油机尾气后处理总成（DOC、DPF、SCR、ASC；筒式、U 型、箱式侧抽）的询价、选型、订单与售后转派。\n\n表格：\n| 服务内容 | 描述 | 依据来源 |\n| :--- | :--- | :--- |\n| 产品咨询 | 提供DOC、DPF、SCR、ASC等后处理总成介绍，包括外形结构（直筒、U型、箱式侧抽）和适用机型选型建议。 | 清排产品目录 |\n| 询价与选型 | 根据客户需求进行产品选型建议，并提供参考价格。 | 零件价格表与产品目录 |\n| 订单管理 | 接收明确的采购意向后，生成订单草稿并挂到看板。 | 销售规范（rule1） |\n| 售后转派 | 处理质保、故障咨询等售后问题，并根据情况判断是否需要建工单。 | 售后规范（rule2） |\n\n下一步与责任人：请告知您具体需要咨询哪种后处理总成或有何采购需求。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 4290.6,
+  "contextChars": 3823,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 4.43,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 4.12,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "memory.read",
+      "name": "读部门记忆",
+      "ms": 0.07,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.02,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.09,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

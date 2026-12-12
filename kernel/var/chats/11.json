@@ -1,0 +1,48 @@
+{
+  "id": "c_1795763690251",
+  "at": 1795763690251,
+  "role": "employee",
+  "name": "陈默",
+  "staffId": "stf_8cyq5vz",
+  "customerId": "",
+  "deptId": "cs",
+  "deptName": "客服 · 销售",
+  "question": "氮氧传感器和 DPF 滤芯分别多少钱？",
+  "answer": "氮氧传感器的参考价格为160.0元起，DPF滤芯总成的参考价格为4200.0元起，最终价格以报价单为准。该部件的料号分别为DEMO-NOX-SENSOR和DEMO-DPF-CORE。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 1463.5,
+  "contextChars": 2943,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "orders.lookup",
+      "name": "查订单",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品",
+      "ms": 0.13,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.62,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "faults.lookup",
+      "name": "查故障处理",
+      "ms": 2.1,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}

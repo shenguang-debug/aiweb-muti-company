@@ -1,0 +1,55 @@
+{
+  "id": "c_1795772215199",
+  "at": 1795772215199,
+  "role": "customer",
+  "name": "陈经理",
+  "staffId": "",
+  "customerId": "cf_8cyr5w1",
+  "deptId": "cs",
+  "deptName": "东岭工程机械",
+  "question": "箱式侧抽的报价包含安装吗？",
+  "answer": "结论是：箱式侧抽总成参考价为¥22,400起，但具体是否包含安装请以报价单为准。\n\n依据：根据《清排产品目录 · EGP-BOX · 箱式 / 侧抽》的描述，该结构“参考价：¥22,400 起”。\n\n表格：\n\n| 项目 | 数值 | 口径/单位 |\n| :--- | :--- | :--- |\n| 产品名称 | 箱式 / 侧抽 (EGP-BOX) | - |\n| 参考价格 | ¥22,400起 | 参考价，最终以报价单为准 |\n\n下一步与责任人：等待客户提供具体订单信息或确认是否需要建单。",
+  "model": "gemma4:kb",
+  "used": true,
+  "latencyMs": 13587.4,
+  "contextChars": 3292,
+  "sources": 6,
+  "tools": [
+    {
+      "id": "bills.lookup",
+      "name": "查账单",
+      "ms": 5.25,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "chats.read",
+      "name": "读聊天记录",
+      "ms": 6.05,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "memory.read",
+      "name": "读部门记忆",
+      "ms": 0.06,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "parts.lookup",
+      "name": "查零件价",
+      "ms": 1.25,
+      "ok": true,
+      "cached": false
+    },
+    {
+      "id": "catalog.search",
+      "name": "查产品目录",
+      "ms": 0.12,
+      "ok": true,
+      "cached": false
+    }
+  ],
+  "error": ""
+}
