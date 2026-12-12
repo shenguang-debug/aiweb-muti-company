@@ -1,0 +1,9 @@
+---
+import Document from '../../layouts/Document.astro';
+---
+<Document title="文件工作台">
+  <meta slot="head" http-equiv="refresh" content="0; url=/workspace/agent/?pane=files" />
+  <script is:inline>
+    location.replace('/workspace/agent/?pane=files');
+  </script>
+</Document>

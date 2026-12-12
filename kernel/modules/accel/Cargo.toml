@@ -1,0 +1,14 @@
+[package]
+name = "ma-accel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "关键加速层：C11 写的多模式子串扫描 / 订单号识别 / UTF-8 计数，经 FFI 暴露给 Rust 内核"
+build = "build.rs"
+links = "ma_accel"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"

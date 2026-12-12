@@ -1,0 +1,104 @@
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+const TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+};
+export function splitEntry(pathname, entries) {
+    const prefixed = entries
+        .filter((entry) => entry.path !== "/")
+        .sort((left, right) => right.path.length - left.path.length);
+    for (const entry of prefixed) {
+        if (pathname === entry.path || pathname.startsWith(`${entry.path}/`)) {
+            const rest = pathname.slice(entry.path.length) || "/";
+            return { prefix: entry.path, rest: rest.startsWith("/") ? rest : `/${rest}` };
+        }
+    }
+    return { prefix: "", rest: pathname };
+}
+export function rewriteHtml(html, prefix, entries = []) {
+    if (!prefix)
+        return html;
+    return html.replace(/\b(href|src|action)="(\/(?!\/)[^"]*)"/g, (match, attr, target) => {
+        if (isEntryPath(target, entries))
+            return match;
+        return `${attr}="${prefix}${target}"`;
+    });
+}
+function isEntryPath(pathname, entries) {
+    const trimmed = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+    return entries.some((entry) => entry.path === pathname || entry.path === trimmed);
+}
+export function isApiPath(pathname) {
+    return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/");
+}
+export function tryServeStatic(req, res, staticRoot, entries) {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (isApiPath(url.pathname))
+        return false;
+    if (req.method !== "GET" && req.method !== "HEAD") {
+        res.writeHead(405, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        res.end("方法不被允许");
+        return true;
+    }
+    const { prefix, rest } = splitEntry(url.pathname, entries);
+    const file = resolveFile(staticRoot, rest);
+    if (!file) {
+        const missing = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>找不到页面</title><body><p>找不到页面。</p><p><a href="${prefix || ""}/">回到入口</a></p></body></html>`;
+        res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+        res.end(req.method === "HEAD" ? undefined : missing);
+        return true;
+    }
+    const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+    let body = fs.readFileSync(file);
+    if (type.startsWith("text/html"))
+        body = Buffer.from(rewriteHtml(body.toString("utf8"), prefix, entries));
+    res.writeHead(200, {
+        "content-type": type,
+        "content-length": body.length,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+    });
+    res.end(req.method === "HEAD" ? undefined : body);
+    return true;
+}
+function resolveFile(root, pathname) {
+    const candidates = [pathname];
+    if (pathname.endsWith("/"))
+        candidates.push(`${pathname}index.html`);
+    else
+        candidates.push(`${pathname}/index.html`, `${pathname}.html`);
+    for (const candidate of candidates) {
+        const file = safeFile(root, candidate);
+        if (file && fs.existsSync(file) && fs.statSync(file).isFile())
+            return file;
+    }
+    return null;
+}
+function safeFile(root, pathname) {
+    let decoded = pathname;
+    try {
+        decoded = decodeURIComponent(pathname);
+    }
+    catch {
+        return null;
+    }
+    if (decoded.includes("\0"))
+        return null;
+    const relative = decoded.replace(/^\/+/, "");
+    const full = path.resolve(root, relative);
+    const fromRoot = path.relative(root, full);
+    if (fromRoot.startsWith("..") || path.isAbsolute(fromRoot))
+        return null;
+    return full;
+}

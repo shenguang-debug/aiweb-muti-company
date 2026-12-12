@@ -1,0 +1,13 @@
+[package]
+name = "ma-state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "状态内核：订单/审批/会话/事件的读写与演示种子数据"
+
+[dependencies]
+ma-model = { workspace = true }
+ma-flow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

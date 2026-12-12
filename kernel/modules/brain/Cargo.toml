@@ -1,0 +1,15 @@
+[package]
+name = "ma-brain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "部门应答内核：关键词规则、选型判定、A2A 交接（用 C 加速层扫描）"
+
+[dependencies]
+ma-model = { workspace = true }
+ma-accel = { workspace = true }
+ma-flow = { workspace = true }
+
+[dev-dependencies]
+ma-state = { workspace = true }

@@ -1,0 +1,29 @@
+{
+  "id": "cs",
+  "name": "客服 · 销售",
+  "role": "销售与客服",
+  "description": "询价、选型、订单与交期、售后转派",
+  "version": "0.1.0",
+  "model": {
+    "kind": "offline",
+    "baseUrl": "http://127.0.0.1:11434",
+    "name": "gemma4:kb",
+    "temperature": 0.3,
+    "timeoutMs": 90000
+  },
+  "memory": {
+    "maxFacts": 200,
+    "maxTurns": 20
+  },
+  "tools": [
+    "memory.search",
+    "memory.write",
+    "calc",
+    "now",
+    "text.stats"
+  ],
+  "fsAllow": [
+    "memory",
+    "notes"
+  ]
+}

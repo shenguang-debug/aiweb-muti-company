@@ -1,0 +1,39 @@
+---
+import Workspace from '../../../layouts/Workspace.astro';
+---
+
+<Workspace title="部门 Agent" active="agents">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">DEPARTMENT AGENTS · A2A BUS</div>
+      <h1>部门 Agent</h1>
+      <p class="sub">每个部门有自己的规则、技能、数据与接口。列表按当前账号可见范围加载，员工只能看到本部门。</p>
+    </div>
+  </div>
+
+  <div class="agent-cards" data-cards>
+    <div class="empty"><b>正在加载</b><span>按当前账号读取可见的部门 Agent…</span></div>
+  </div>
+
+  <div class="stack-gap" data-custom-section hidden>
+    <div class="section-head plain">
+      <h3>自定义部门</h3>
+      <a href="/workspace/flow/">任务交接</a>
+    </div>
+    <div class="agent-cards" data-custom-cards></div>
+  </div>
+
+  <section class="panel stack-gap">
+    <div class="section-head">
+      <h3>接口一览</h3>
+      <span class="small faint">每个部门一个基础路径，三个动作</span>
+    </div>
+    <div class="api-index" data-api-index>
+      <div class="empty"><b>正在加载</b><span>读取当前账号可访问的接口…</span></div>
+    </div>
+  </section>
+</Workspace>
+
+<script>
+  import '../../../scripts/agents.ts';
+</script>

@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { saveSandbox } from "../src/file-mirror.ts";
+import { packOffice } from "../src/office-pack.ts";
+import { request, startHarness } from "./harness.ts";
+
+process.env.SANDBOX_MIRROR_ENGINE = "node";
+
+const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "infrastructure", "sandbox", "mirror-file.mjs");
+
+test("mirror script writes only a version inside the sandbox tree", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-script-"));
+  const source = path.join(root, "source.md");
+  fs.writeFileSync(source, "源文件不要动");
+  const id = randomUUID();
+  const rel = `user/${id}/笔记.md.001`;
+  const ok = spawnSync(process.execPath, [script, path.join(root, "tree")], {
+    input: JSON.stringify({ rel, text: "副本" }),
+    encoding: "utf8",
+  });
+  assert.equal(ok.status, 0);
+  assert.equal(JSON.parse(ok.stdout).ok, true);
+  assert.equal(fs.readFileSync(path.join(root, "tree", "user", id, "笔记.md.001"), "utf8"), "副本");
+  assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
+
+  const escaped = spawnSync(process.execPath, [script, path.join(root, "tree")], {
+    input: JSON.stringify({ rel: "../source.md", text: "改源文件" }),
+    encoding: "utf8",
+  });
+  assert.equal(JSON.parse(escaped.stdout).ok, false);
+  assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("sandbox save and rollback stay on the copy", async () => {
+  const harness = await startHarness();
+  try {
+    const box = randomUUID();
+    const id = randomUUID();
+    const source = path.join(harness.dataRoot, "source.md");
+    fs.writeFileSync(source, "源文件不要动");
+    const saved = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+      op: "save",
+      box,
+      id,
+      folder: "user",
+      name: "客户需求.sandbox.md",
+      orderId: "P20261126102000",
+      sourceName: "客户需求.md",
+      text: "第一版",
+    });
+    assert.equal(saved.status, 200, saved.text);
+    const again = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+      op: "save",
+      box,
+      id,
+      folder: "user",
+      name: "客户需求.sandbox.md",
+      orderId: "P20261126102000",
+      sourceName: "客户需求.md",
+      text: "第二版",
+    });
+    assert.equal(again.status, 200, again.text);
+    const rolled = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+      op: "rollback",
+      box,
+      id,
+      version: 0,
+    });
+    assert.equal(rolled.status, 200, rolled.text);
+    const file = (rolled.json as { file: { versions: Array<{ text: string; engine: string; label: string }> } }).file;
+    assert.deepEqual(file.versions.map((item) => item.text), ["第一版", "第二版", "第一版"]);
+    assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001", "客户需求.sandbox.md.002", "客户需求.sandbox.md.003"]);
+    assert.equal(file.versions.every((item) => item.engine === "node"), true);
+    assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
+    const outside = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+      op: "save",
+      box,
+      folder: "user",
+      name: "../session.key",
+      text: "nope",
+    });
+    assert.equal(outside.status, 400);
+    assert.equal(fs.existsSync(path.join(harness.dataRoot, "session.key")), false);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("office files pack as zip and pdf copies stay read only", async () => {
+  for (const ext of ["docx", "xlsx", "pptx"]) {
+    const bytes = packOffice(ext, "第一行\t第二列\n下一行");
+    assert.equal(bytes.subarray(0, 2).toString(), "PK");
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "office-mirror-"));
+  const box = randomUUID();
+  const id = randomUUID();
+  const first = await saveSandbox(root, {
+    box,
+    id,
+    folder: "user",
+    name: "手册.sandbox.pdf",
+    orderId: "",
+    sourceName: "手册.pdf",
+    text: "可复制",
+  });
+  assert.equal(first.file.versions.length, 1);
+  await assert.rejects(
+    () => saveSandbox(root, { box, id, folder: "user", name: "手册.sandbox.pdf", text: "改写" }),
+    /PDF/,
+  );
+  fs.rmSync(root, { recursive: true, force: true });
+});

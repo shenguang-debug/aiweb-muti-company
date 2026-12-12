@@ -1,0 +1,225 @@
+---
+import Portal from '../layouts/Portal.astro';
+import Icon from '../components/Icon.astro';
+import { PRODUCTS, MODULES, FLOW, FAQ } from '../data/catalog';
+import { STATUSES } from '../data/types';
+---
+
+<Portal title="柴油尾气后处理 · 选型与订单进度" active="home">
+  <section class="p-hero">
+    <div class="p-wrap p-hero-in">
+      <div>
+        <span class="kicker">DIESEL AFTER-TREATMENT · ORDER TO DELIVERY</span>
+        <h1>选型有人答，<br />交付<em>全程可查</em></h1>
+        <p class="lead">
+          柴油尾气后处理总成的选型、报价、制造与交付。客户登录后问选型、下单、查进度；内部五个部门 Agent
+          在同一份订单上接力，从实验批到量产，每一步都有记录、有审批。
+        </p>
+        <div class="p-ctas">
+          <a class="p-btn" href="/login/?role=customer&next=%2Fservice%2F">
+            客户登录咨询
+            <Icon name="arrow" size={14} />
+          </a>
+          <a class="p-btn line" href="/login/?role=customer&next=%2Ftrack%2F">登录查订单进度</a>
+        </div>
+        <div class="p-stats">
+          <div><b>3<i>种</i></b><span>封装外形</span></div>
+          <div><b>5<i>个</i></b><span>部门 Agent</span></div>
+          <div><b>5<i>个</i></b><span>订单状态</span></div>
+          <div><b>24<i>h</i></b><span>售后首次响应</span></div>
+        </div>
+      </div>
+
+      <div class="hero-card" aria-label="订单进度示例">
+        <div class="hc-top">
+          <span class="oid">P20261124001</span>
+          <span class="pill pill-blue"><i></i>制造中</span>
+        </div>
+        <div class="hc-body">
+          <h3>华北矿运集团 · 箱式侧抽 40 套</h3>
+          <div class="sub">矿卡 10L · 高粉尘 · ¥1,284,000 · 预计 12-18 交付</div>
+          <div class="hc-progress">
+            <div class="hc-step done"><span class="d"></span><span class="t"><b>待支付</b><i>定金 30% 已到账</i></span></div>
+            <div class="hc-step now"><span class="d"></span><span class="t"><b>制造中</b><i>台架 12 项通过 · 爬坡 18/40</i></span></div>
+            <div class="hc-step"><span class="d"></span><span class="t"><b>待交付</b><i>分两批：12-12 / 12-16</i></span></div>
+            <div class="hc-step"><span class="d"></span><span class="t"><b>售后中</b><i>签收后 30 天内跟踪</i></span></div>
+            <div class="hc-step"><span class="d"></span><span class="t"><b>完成交付</b><i>签收与售后关闭</i></span></div>
+          </div>
+        </div>
+        <div class="hc-foot">
+          <span>A2A · 5 个部门已交接</span>
+          <span>1 项审批待处理</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec" id="products">
+    <div class="p-wrap">
+      <div class="sec-head">
+        <span class="kicker">PRODUCT · 三种封装</span>
+        <h2>先选怎么装上车，<b>再谈内部模块</b></h2>
+        <p>三种外形装的是同一套净化功能，差别在占位、绕障碍和好不好保养。选型只看两件事：车型与排量。</p>
+      </div>
+      <div class="prod-grid">
+        {PRODUCTS.map((p) => (
+          <article class="prod">
+            <span class="tag">{p.sku}</span>
+            <h3>{p.name}</h3>
+            <div class="alias">{p.alias}</div>
+            <p>{p.summary}</p>
+            <div class="fit"><span>{p.fit}</span><b>{p.tags[0]}</b></div>
+          </article>
+        ))}
+      </div>
+
+      <div class="module-row" id="modules">
+        {MODULES.map((m, i) => (
+          <div class="module">
+            <div class="no">0{i + 1} · {m.code}</div>
+            <b>{m.name}</b>
+            <p>{m.desc}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec alt" id="flow">
+    <div class="p-wrap">
+      <div class="sec-head row">
+        <div>
+          <span class="kicker">FLOW · 订单到交付</span>
+          <h2>五个部门接力，<b>每一步都能查</b></h2>
+          <p>从报价到发运，内部由五个部门 Agent 接手；转段、超额度、发货都要人签字。你看到的是同一份进度。</p>
+        </div>
+        <a class="p-btn line" href="/login/?role=employee&next=%2Fworkspace%2Fflow%2F">看内部流程设置</a>
+      </div>
+      <div class="flow-row">
+        {FLOW.map((f, i) => (
+          <div class="flow-cell">
+            <div class="step">STEP 0{i + 1}</div>
+            <h4>{f.name}</h4>
+            <p>{f.desc}</p>
+            <div class="owner">{f.owner} Agent</div>
+          </div>
+        ))}
+      </div>
+      <div class="flow-note">
+        <span class="pill pill-green"><i></i>A2A 交接</span>
+        <span>部门之间只传结构化摘要与订单号，不共享整段对话。</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec" id="service">
+    <div class="p-wrap">
+      <div class="sec-head">
+        <span class="kicker">SERVICE · 人在后面</span>
+        <h2>AI 先接住，<b>复杂问题转人工</b></h2>
+        <p>销售与售后两个入口共用同一套知识库；报价、质保与现场维修由人工复核，AI 不编数字、不承诺修好。</p>
+      </div>
+      <div class="svc-grid">
+        <div class="svc-card">
+          <span class="ico"><Icon name="chat" size={18} /></span>
+          <h3>销售咨询 · 选型与报价</h3>
+          <p>说车型和排量就能给外形倾向；需要下单直接在对话里填一张表。价格与交期由财务人工核价。</p>
+          <div class="acts">
+            <a href="/login/?role=customer&next=%2Fservice%2F">打开销售助手 <Icon name="arrow" size={12} /></a>
+            <a href="#products">先看产品</a>
+          </div>
+        </div>
+        <div class="svc-card">
+          <span class="ico"><Icon name="truck" size={18} /></span>
+          <h3>售后与报修 · 先初判再建单</h3>
+          <p>再生灯、压差、尿素结晶先按现象初判；客户同意后才建维修工单，24 小时内首次响应。</p>
+          <div class="acts">
+            <a href="/login/?role=customer&next=%2Fservice%2F%3Fchannel%3Dafter">打开售后助手 <Icon name="arrow" size={12} /></a>
+            <a href="/login/?role=customer&next=%2Ftrack%2F">查已有订单</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec alt" style="padding-top:0">
+    <div class="p-wrap" style="padding-top:0">
+      <div class="lookup-band">
+        <div>
+          <h3>订单走到哪了？</h3>
+          <p>客户登录后，在「订单进度」能看到待支付、制造中、待交付、售后中、完成交付五个状态，以及每一次交接与物流节点。</p>
+        </div>
+        <div>
+          <form class="lookup-form" data-lookup>
+            <label class="sr" for="lookup-no">订单号</label>
+            <input id="lookup-no" name="no" placeholder="例如 P20261124001" autocomplete="off" />
+            <button type="submit">查询</button>
+          </form>
+          <div class="lookup-demo">
+            订单号
+            <a href="/track/?no=P20261124001">P20261124001</a>
+            <a href="/track/?no=P20261120004">P20261120004</a>
+            <a href="/track/?no=P20261112006">P20261112006</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec" id="login">
+    <div class="p-wrap">
+      <div class="sec-head">
+        <span class="kicker">TWO DOORS · 分开登录</span>
+        <h2>客户看进度，员工看流程</h2>
+        <p>同一个系统两套身份：客户只能看到自己的订单与对话；员工进入协同工作台，按部门处理订单与审批。</p>
+      </div>
+      <div class="svc-grid">
+        <div class="svc-card">
+          <span class="ico"><Icon name="user" size={18} /></span>
+          <h3>客户登录</h3>
+          <p>咨询选型、提交订单、查看五个状态与物流节点、报修。账号在登录页，一点即填。</p>
+          <div class="acts"><a href="/login/?role=customer">进入客户登录 <Icon name="arrow" size={12} /></a></div>
+        </div>
+        <div class="svc-card">
+          <span class="ico"><Icon name="grid" size={18} /></span>
+          <h3>员工登录</h3>
+          <p>五个部门 Agent 的工作台：订单看板、审批、部门对话、每个部门的接口，以及可自定义的流程。</p>
+          <div class="acts"><a href="/login/?role=employee">进入员工登录 <Icon name="arrow" size={12} /></a></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-sec alt" id="faq">
+    <div class="p-wrap">
+      <div class="sec-head row">
+        <div>
+          <span class="kicker">FAQ · 对客口径</span>
+          <h2>常见问题</h2>
+        </div>
+        <div class="small muted">报价与质保以人工复核为准</div>
+      </div>
+      <div class="faq">
+        {FAQ.map((f, i) => (
+          <details open={i === 0}>
+            <summary><span class="q">Q{i + 1}</span>{f.q}</summary>
+            <div class="a">{f.a}</div>
+          </details>
+        ))}
+      </div>
+      <div class="flow-note" style="margin-top:22px">
+        <span class="tag">订单状态</span>
+        {STATUSES.map((s) => <span class="tag">{s.name}</span>)}
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const form = document.querySelector<HTMLFormElement>('[data-lookup]');
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const no = String(new FormData(form).get('no') || '').trim();
+      location.href = no ? `/track/?no=${encodeURIComponent(no)}` : '/track/';
+    });
+  </script>
+</Portal>

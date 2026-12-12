@@ -1,0 +1,16 @@
+[package]
+name = "ma-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "接口口径：/api/v1/agents/{id} 的 chat / orders / handoff 信封"
+
+[dependencies]
+ma-model = { workspace = true }
+ma-flow = { workspace = true }
+ma-brain = { workspace = true }
+ma-state = { workspace = true }
+ma-accel = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

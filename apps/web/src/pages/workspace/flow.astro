@@ -1,0 +1,56 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+---
+
+<Workspace title="任务交接" active="flow">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">TASK HANDOFF</div>
+      <h1>任务交接</h1>
+      <p class="sub">每一环节由下一部门验收。最后一环节由五个部门一起评判，都通过才算交付。也可以改选其他部门做自定义提交。源文件不会因为提交、验收或打回被改掉。</p>
+    </div>
+  </div>
+
+  <p class="sandbox-note">交出去的文本文件如果是沙箱提案，只代表任务副本。接收方收下或回退，都不等于把提案写回源文件。</p>
+
+  <div class="flow-grid">
+    <section class="panel">
+      <div class="section-head"><h3>提交</h3><span class="small faint">本部门发出</span></div>
+      <form class="stack" data-ho-form>
+        <label class="field">
+          <span>订单</span>
+          <select class="select" name="order" data-ho-order required></select>
+        </label>
+        <div class="field">
+          <span>文件</span>
+          <div class="file-checks" data-ho-files></div>
+        </div>
+        <label class="field">
+          <span>交给 <i>默认是工作流的下一部门</i></span>
+          <select class="select" name="to" data-ho-to required></select>
+        </label>
+        <div class="handoff-standard" data-ho-standard></div>
+        <label class="field">
+          <span>说明</span>
+          <textarea class="textarea" name="note" maxlength="300" placeholder="对方需要先看什么"></textarea>
+        </label>
+        <button class="btn primary" type="submit">提交交接</button>
+      </form>
+    </section>
+
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head"><h3>待接收</h3><span class="small faint">打回要写原因</span></div>
+        <div class="stack" data-ho-inbox></div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h3>已发出</h3></div>
+        <div class="stack" data-ho-out></div>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+  import '../../scripts/handoff.ts';
+</script>

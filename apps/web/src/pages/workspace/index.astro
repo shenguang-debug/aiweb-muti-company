@@ -1,0 +1,79 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="总览" active="overview">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">TODAY · <span data-today>—</span></div>
+      <h1>协同总览</h1>
+      <p class="sub">接单、核价、齐套、制造到交付，各环节的 Agent 在同一份订单上接力。这里只显示当前账号可见的订单和需要人决定的事。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />订单看板</a>
+      <a class="btn primary" href="/workspace/approvals/"><Icon name="check" size={14} />处理审批</a>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="lab">进行中订单 <i>未完成交付</i></div>
+      <b data-stat="open">—</b>
+    </div>
+    <div class="stat">
+      <div class="lab">待支付 <i>等待定金 / 全款</i></div>
+      <b data-stat="unpaid">—</b>
+    </div>
+    <div class="stat">
+      <div class="lab">待审批 <i>需要人签字</i></div>
+      <b data-stat="pending">—</b>
+    </div>
+    <div class="stat">
+      <div class="lab">完成交付 <i>已签收</i></div>
+      <b data-stat="done">—</b>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head">
+          <h3>待你处理</h3>
+          <a href="/workspace/approvals/">全部审批 →</a>
+        </div>
+        <div data-todo-list></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h3>最近动态</h3>
+          <a href="/workspace/orders/">订单事件 →</a>
+        </div>
+        <div data-a2a-list></div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head">
+          <h3>部门状态</h3>
+          <a href="/workspace/flow/">查看流程 →</a>
+        </div>
+        <div data-agent-rows></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h3>订单状态</h3>
+          <span class="small faint">共 <span data-order-total>—</span> 单</span>
+        </div>
+        <div class="dist" data-dist></div>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+  import '../../scripts/overview.ts';
+</script>

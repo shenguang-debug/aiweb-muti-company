@@ -1,0 +1,4957 @@
+//! 路由：先给 `/api/v1/*` 分派接口，其余全部当静态网页发出去。
+
+use crate::http::{Request, Response};
+use crate::{appdb, memory, monitor, web, Ctx};
+use ma_api as api;
+use ma_model::*;
+use ma_studio::{
+    optimize as opt, provider as prov, tools as tool_run, KnowledgeBase, LoginInfo, LoginRole,
+    ProviderConfig, SetupRequest, ToolSpec,
+};
+use ma_state::ops::{self, NewOrder};
+use serde_json::{json, Value};
+use std::path::Path;
+
+pub fn route(req: &Request, ctx: &Ctx) -> Response {
+    if let Some(resp) = crate::security::guard(req, &ctx.rate) {
+        return resp;
+    }
+    let setup_done = wizard_done(ctx);
+    let web_ready = ctx.web_root.join("index.html").is_file();
+
+    // 首次进入：先欢迎页与向导；装好之后才是公司页。全部页面来自 Astro 构建产物。
+    if req.path == "/index.html" {
+        return redirect("/");
+    }
+    if req.path == "/" && web_ready {
+        if !setup_done {
+            return redirect("/welcome");
+        }
+        return web::serve(&ctx.web_root, "/index.html");
+    }
+    if req.path == "/welcome" || req.path.starts_with("/welcome/") {
+        if !web_ready {
+            return Response::text(404, "text/plain; charset=utf-8", "Astro 构建产物缺失");
+        }
+        return if setup_done {
+            redirect("/login")
+        } else {
+            web::serve(&ctx.web_root, "/welcome/index.html")
+        };
+    }
+    if req.path == "/login" || req.path.starts_with("/login/") {
+        if !web_ready {
+            return Response::text(404, "text/plain; charset=utf-8", "Astro 构建产物缺失");
+        }
+        return if setup_done {
+            // Astro 登录页：登录成功时同步写入 qp.session.v1。
+            web::serve(&ctx.web_root, "/login/index.html")
+        } else {
+            redirect("/welcome")
+        };
+    }
+    if req.path == "/workspace" {
+        return redirect("/workspace/");
+    }
+    if req.path == "/workspace/ide" {
+        return redirect("/workspace/ide/");
+    }
+    if req.path == "/workspace/" || req.path.starts_with("/workspace/") {
+        if !web_ready {
+            return Response::text(404, "text/plain; charset=utf-8", "Astro 构建产物缺失");
+        }
+        return match current_login(req, ctx) {
+            Some(info) if info.role == LoginRole::Owner => redirect("/studio/"),
+            Some(_) => {
+                let rel = req.path.trim_start_matches("/workspace/").trim_end_matches('/');
+                let target = if rel.is_empty() { "/workspace/index.html".to_string() } else { format!("/workspace/{rel}/index.html") };
+                web::serve(&ctx.web_root, &target)
+            }
+            None => redirect("/login?next=/workspace/"),
+        };
+    }
+    if req.path == "/customer" {
+        return redirect("/customer/");
+    }
+    if req.path == "/customer/" || req.path.starts_with("/customer/") {
+        if !web_ready {
+            return Response::text(404, "text/plain; charset=utf-8", "Astro 构建产物缺失");
+        }
+        return match current_login(req, ctx) {
+            Some(info) if info.role == LoginRole::Customer => {
+                web::serve(&ctx.web_root, "/customer/index.html")
+            }
+            Some(info) => redirect(home_for(info.role)),
+            None => redirect("/login?next=/customer/"),
+        };
+    }
+    if req.path == "/ide" || req.path == "/ide/" || req.path.starts_with("/ide/") {
+        return redirect("/workspace/agent/?pane=files");
+    }
+    // Astro 迁移预览：/preview/... 直接读 web/dist，不影响现有 portal 入口。
+    if req.path.starts_with("/preview/") {
+        if req.method != "GET" && req.method != "HEAD" {
+            return Response::text(405, "text/plain; charset=utf-8", "静态资源只支持 GET");
+        }
+        let rest = &req.path["/preview".len()..];
+        return web::serve(&ctx.web_root, if rest.is_empty() { "/" } else { rest });
+    }
+    if req.path.starts_with("/portal/") {
+        return redirect("/");
+    }
+    if req.path == "/studio" {
+        let mut res = Response::text(308, "text/plain; charset=utf-8", "");
+        res.headers.push(("Location".into(), "/studio/".into()));
+        return res;
+    }
+    if req.path == "/studio/" || req.path.starts_with("/studio/") {
+        if setup_done && !is_owner(req, ctx) {
+            return redirect("/login?next=/studio/");
+        }
+        if req.method != "GET" && req.method != "HEAD" {
+            return Response::text(405, "text/plain; charset=utf-8", "工作台只支持 GET");
+        }
+        let rest = &req.path["/studio".len()..];
+        let target = if rest.is_empty() || rest == "/" || rest == "/index.html" {
+            "/studio/index.html"
+        } else {
+            rest
+        };
+        return web::serve(&ctx.web_root, target);
+    }
+    if req.path.starts_with("/api/") {
+        match api_route(req, ctx) {
+            Some(res) => res,
+            None => Response::json(
+                404,
+                &json!({"error":"not_found","message": format!("没有这个接口：{} {}", req.method, req.path)}),
+            ),
+        }
+    } else if req.method != "GET" && req.method != "HEAD" {
+        Response::text(405, "text/plain; charset=utf-8", "静态资源只支持 GET")
+    } else {
+        web::serve(&ctx.web_root, &req.path)
+    }
+}
+
+fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
+    let tail = req
+        .path
+        .trim_start_matches("/api/v1")
+        .trim_start_matches('/');
+    let seg: Vec<&str> = tail.split('/').filter(|s| !s.is_empty()).collect();
+    let method = req.method.as_str();
+
+    if seg.first().copied() == Some("ide") {
+        return Some(crate::ide::handle(req, ctx, &seg));
+    }
+
+    if seg.first().copied() == Some("studio") && wizard_done(ctx) && !is_owner(req, ctx) {
+        return Some(Response::json(
+            401,
+            &json!({"error":"unauthorized","message":"建设 agent 台只对管理员开放，请先登录"}),
+        ));
+    }
+    let public_api = matches!(
+        seg.first().copied(),
+        Some("public") | Some("setup") | Some("auth") | Some("health") | Some("me")
+    );
+    if wizard_done(ctx) && !public_api && current_login(req, ctx).is_none() {
+        return Some(Response::json(
+            401,
+            &json!({"error":"unauthorized","message":"请先登录后再访问这个接口"}),
+        ));
+    }
+
+    match (method, seg.as_slice()) {
+        ("GET", ["health"]) => Some(Response::json(200, &health(ctx))),
+        ("POST", ["public", "chat"]) => Some(public_chat(req, ctx)),
+        ("GET", ["public", "catalog"]) => Some(Response::json(
+            200,
+            &json!({"ok": true, "products": ma_model::products()}),
+        )),
+        ("GET", ["public", "order"]) => Some(public_order(req, ctx)),
+        ("GET", ["studio", "monitor"]) => Some(studio_monitor(ctx)),
+        ("GET", ["studio", "admin", "summary"]) => {
+            let (chats, bills) = crate::summary::run(ctx);
+            Some(Response::json(200, &json!({"ok": true, "chatGroups": chats, "bills": bills})))
+        }
+        ("POST", ["studio", "admin", "summary"]) => {
+            let (chats, bills) = crate::summary::run(ctx);
+            Some(Response::json(200, &json!({"ok": true, "chatGroups": chats, "bills": bills})))
+        }
+        ("GET", ["studio", "parts"]) => Some(parts_api(req, ctx)),
+        ("POST", ["studio", "parts"]) => Some(parts_api(req, ctx)),
+        ("DELETE", ["studio", "parts", id]) => Some(parts_delete(id, ctx)),
+        ("GET", ["studio", "faults"]) => Some(faults_api(req, ctx)),
+        ("POST", ["studio", "faults"]) => Some(faults_api(req, ctx)),
+        ("DELETE", ["studio", "faults", id]) => Some(faults_delete(id, ctx)),
+        ("GET", ["setup", "status"]) => Some(setup_status(ctx)),
+        ("GET", ["setup", "preview"]) => Some(setup_preview(ctx)),
+        ("POST", ["setup", "apply"]) => Some(setup_apply(req, ctx)),
+        ("POST", ["auth", "login"]) => Some(auth_login(req, ctx)),
+        ("POST", ["auth", "remember"]) => Some(auth_remember(req, ctx)),
+        ("POST", ["auth", "logout"]) => Some(auth_logout(req, ctx)),
+        ("GET", ["auth", "me"]) => Some(auth_me(req, ctx)),
+        ("POST", ["auth", "password"]) => Some(auth_password(req, ctx)),
+        ("POST", ["me", "password"]) => Some(me_password(req, ctx)),
+        ("GET", ["me", "profile"]) => Some(me_profile(req, ctx)),
+        ("POST", ["me", "profile"]) => Some(me_profile_update(req, ctx)),
+        ("POST", ["me", "cancel"]) => Some(me_cancel(req, ctx)),
+        ("GET", ["me", "overview"]) => Some(me_overview(req, ctx)),
+        ("GET", ["me", "orders"]) => Some(me_orders(req, ctx)),
+        ("GET", ["me", "chats"]) => Some(me_chats(req, ctx)),
+        ("GET", ["me", "history"]) => Some(me_history(req, ctx)),
+        ("GET", ["studio", "memory"]) => Some(memory_api("list", "", req, ctx)),
+        ("POST", ["studio", "memory"]) => Some(memory_api("add", "", req, ctx)),
+        ("POST", ["studio", "memory", "clear"]) => Some(memory_api("clear", "", req, ctx)),
+        ("POST", ["studio", "memory", id]) => Some(memory_api("update", id, req, ctx)),
+        ("DELETE", ["studio", "memory", id]) => Some(memory_api("del", id, req, ctx)),
+        ("POST", ["me", "chat"]) => Some(me_chat(req, ctx)),
+        ("GET", ["me", "thread"]) => Some(me_thread(req, ctx)),
+        ("GET", ["cs", "inbox"]) => Some(cs_inbox(req, ctx, "", "")),
+        ("GET", ["cs", "inbox", customer]) => Some(cs_inbox(req, ctx, customer, "open")),
+        ("POST", ["cs", "inbox", customer, "takeover"]) => Some(cs_inbox(req, ctx, customer, "takeover")),
+        ("POST", ["cs", "inbox", customer, "release"]) => Some(cs_inbox(req, ctx, customer, "release")),
+        ("POST", ["cs", "inbox", customer, "reply"]) => Some(cs_inbox(req, ctx, customer, "reply")),
+        ("GET", ["studio"]) => Some(studio_api("doc", "", None, ctx)),
+        ("POST", ["studio", "agents"]) => Some(studio_api("agent.save", "", Some(req), ctx)),
+        ("DELETE", ["studio", "agents", id]) => {
+            Some(studio_api("agent.delete", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "workflows"]) => Some(studio_api("workflow.save", "", Some(req), ctx)),
+        ("DELETE", ["studio", "workflows", id]) => {
+            Some(studio_api("workflow.delete", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "sql"]) => Some(studio_api("sql.save", "", Some(req), ctx)),
+        ("DELETE", ["studio", "sql", id]) => Some(studio_api("sql.delete", id, Some(req), ctx)),
+        ("GET", ["studio", "sql", id, "schema"]) => Some(studio_api("sql.schema", id, None, ctx)),
+        ("POST", ["studio", "sql", id, "schema"]) => {
+            Some(studio_api("sql.schema.edit", id, Some(req), ctx))
+        }
+        ("GET", ["studio", "sql", id, "audit"]) => Some(studio_api("sql.audit", id, None, ctx)),
+        ("POST", ["studio", "sql", id, "execute"]) => {
+            Some(studio_api("sql.execute", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "sql", id, "rebuild"]) => {
+            Some(studio_api("sql.rebuild", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "optimize"]) => Some(studio_api("optimize", "", Some(req), ctx)),
+        ("POST", ["studio", "agents", id, "staff"]) => Some(staff_add(id, req, ctx)),
+        ("POST", ["studio", "agents", id, "staff", sid]) => Some(staff_update(id, sid, req, ctx)),
+        ("POST", ["studio", "agents", id, "staff", sid, "password"]) => {
+            Some(staff_password(id, sid, req, ctx))
+        }
+        ("POST", ["studio", "agents", id, "staff", sid, "toggle"]) => {
+            Some(staff_toggle(id, sid, req, ctx))
+        }
+        ("DELETE", ["studio", "agents", id, "staff", sid]) => Some(staff_delete(id, sid, ctx)),
+        ("POST", ["studio", "customers", id, "password"]) => {
+            Some(customer_password(id, req, ctx))
+        }
+        ("POST", ["studio", "agents", id, "provider", "test"]) => {
+            Some(studio_api("provider.test", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "agents", id, "tools", "run"]) => {
+            Some(studio_api("tools.run", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "agents", id, "chat"]) => Some(agent_chat(id, req, ctx)),
+        ("GET", ["studio", "knowledge"]) => Some(studio_api("kb.list", "", None, ctx)),
+        ("POST", ["studio", "knowledge"]) => Some(studio_api("kb.save", "", Some(req), ctx)),
+        ("DELETE", ["studio", "knowledge", id]) => Some(studio_api("kb.delete", id, Some(req), ctx)),
+        ("POST", ["studio", "knowledge", id, "ingest"]) => {
+            Some(studio_api("kb.ingest", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "knowledge", id, "search"]) => {
+            Some(studio_api("kb.search", id, Some(req), ctx))
+        }
+        ("GET", ["studio", "knowledge", id, "docs"]) => Some(studio_api("kb.docs", id, None, ctx)),
+        ("POST", ["studio", "knowledge", id, "delete-doc"]) => {
+            Some(studio_api("kb.delete_doc", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "knowledge", id, "reset"]) => {
+            Some(studio_api("kb.reset", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "workflows", id, "run"]) => {
+            Some(studio_api("workflow.run", id, Some(req), ctx))
+        }
+        ("POST", ["studio", "workflows", id, "handoff"]) => Some(workflow_handoff(req, id, ctx)),
+        ("GET", ["studio", "skills", "local"]) => Some(local_skills(ctx)),
+        ("GET", ["studio", "workbench", "templates"]) => Some(workbench_templates()),
+        ("POST", ["studio", "workbench", "generate"]) => Some(workbench_generate(req, ctx)),
+        ("GET", ["studio", "handoffs"]) => {
+            let store = ctx.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+            let data = store.list(None);
+            Some(Response::json(200, &json!({"ok":true,"count":data.len(),"data":data})))
+        }
+        ("GET", ["studio", "runs"]) => Some(studio_api("runs", "", None, ctx)),
+        ("GET", ["agents"]) => {
+            let Some(info) = current_login(req, ctx) else {
+                return Some(Response::json(401, &json!({"error":"unauthorized","message":"请先登录"})));
+            };
+            let mut index = api::agents_index();
+            if info.role == LoginRole::Employee && !info.dept_id.is_empty() {
+                let mut keep = 0usize;
+                if let Some(data) = index.get_mut("data").and_then(|v| v.as_array_mut()) {
+                    data.retain(|a| a.get("id").and_then(|v| v.as_str()) == Some(info.dept_id.as_str()));
+                    keep = data.len();
+                }
+                if let Some(count) = index.get_mut("count") { *count = json!(keep); }
+            } else if info.role == LoginRole::Customer {
+                return Some(Response::json(403, &json!({"error":"forbidden","message":"客户不能读取部门 Agent 清单"})));
+            }
+            Some(Response::json(200, &index))
+        }
+        ("GET", ["agents", id]) => {
+            let Some(info) = current_login(req, ctx) else {
+                return Some(Response::json(401, &json!({"error":"unauthorized","message":"请先登录"})));
+            };
+            if info.role == LoginRole::Customer || (info.role != LoginRole::Owner && info.dept_id != *id) {
+                return Some(Response::json(403, &json!({"error":"forbidden","message":"只能访问自己部门的 Agent"})));
+            }
+            Some(match api::agent_detail(id) {
+                Some(v) => Response::json(200, &v),
+                None => agent_missing(id),
+            })
+        }
+        ("GET", ["mechanisms"]) => Some(Response::json(200, &api::mechanisms())),
+        ("GET", ["flow"]) => Some(Response::json(200, &flow_json(ctx))),
+        ("GET", ["stats"]) => Some(Response::json(200, &stats_json(ctx))),
+        ("GET", ["state"]) => Some(scoped_state(req, ctx)),
+        ("POST", ["state", "reset"]) => Some(reset(req, ctx)),
+        ("GET", ["orders"]) => Some(list_orders(req, ctx)),
+        ("POST", ["orders"]) => Some(create_order(req, ctx)),
+        ("GET", ["orders", id]) => Some(get_order(id, req, ctx)),
+        ("POST", ["orders", id, "advance"]) => Some(advance_order(req, id, ctx)),
+        ("POST", ["orders", id, "status"]) => Some(set_order_status(req, id, ctx)),
+        ("GET", ["approvals"]) => Some(list_approvals(req, ctx)),
+        ("POST", ["approvals", id, "decide"]) => Some(decide(req, id, ctx)),
+        ("GET", ["portal", customer_id]) => Some(portal_thread(customer_id, req, ctx)),
+        ("POST", ["portal", "chat"]) => Some(portal_chat(req, ctx)),
+        ("POST", ["agents", id, "chat"])
+        | ("GET", ["agents", id, "orders"])
+        | ("POST", ["agents", id, "handoff"]) => Some(agent_api(req, id, ctx)),
+        _ => None,
+    }
+}
+
+fn body_or_400(req: &Request) -> Result<Value, Response> {
+    req.json().ok_or_else(|| {
+        Response::json(
+            400,
+            &json!({"error":"invalid_json","message":"请求体必须是合法 JSON"}),
+        )
+    })
+}
+
+pub fn health(ctx: &Ctx) -> Value {
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let studio = studio_counts(ctx);
+    json!({
+        "ok": true,
+        "service": "multi-agents-kernel",
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime_s": ctx.started.elapsed().as_secs(),
+        "modules": {
+            "model": "0.1.0",
+            "accel": ma_accel::version(),
+            "flow": "0.1.0",
+            "brain": "0.1.0",
+            "state": "0.1.0",
+            "studio": "0.1.0",
+            "api": "0.1.0",
+            "server": env!("CARGO_PKG_VERSION"),
+        },
+        "accel_backend": ma_brain::backend(),
+        "keyword_patterns": ma_brain::pattern_count(),
+        "web_root": ctx.web_root.display().to_string(),
+        "web_root_exists": ctx.web_root.is_dir(),
+        "studio_root": ctx.web_root.display().to_string(),
+        "studio": studio,
+        "seed": {
+            "orders": state.orders.len(),
+            "approvals": state.approvals.len(),
+            "agents": agents().len(),
+            "flow_stages": state.flow.len(),
+        }
+    })
+}
+
+/* ------------------------------------------------------------ 工作台接口 */
+
+fn studio_counts(ctx: &Ctx) -> Value {
+    let st = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = st.doc();
+    json!({
+        "agents": doc.agents.len(),
+        "rules": doc.agents.iter().map(|a| a.rules.len()).sum::<usize>(),
+        "skills": doc.agents.iter().map(|a| a.skills.len()).sum::<usize>(),
+        "workflows": doc.workflows.len(),
+        "steps": doc.workflows.iter().map(|w| w.steps.len()).sum::<usize>(),
+        "sqlProjects": doc.sql_projects.len(),
+        "runs": doc.runs.len(),
+    })
+}
+
+fn studio_doc_json(st: &ma_studio::StudioStore) -> Value {
+    json!({
+        "object": "studio",
+        "doc": serde_json::to_value(st.doc()).unwrap_or(Value::Null),
+        "stats": {
+            "agents": st.doc().agents.len(),
+            "rules": st.doc().agents.iter().map(|a| a.rules.len()).sum::<usize>(),
+            "skills": st.doc().agents.iter().map(|a| a.skills.len()).sum::<usize>(),
+            "workflows": st.doc().workflows.len(),
+            "steps": st.doc().workflows.iter().map(|w| w.steps.len()).sum::<usize>(),
+            "sqlProjects": st.doc().sql_projects.len(),
+            "runs": st.doc().runs.len(),
+        }
+    })
+}
+
+fn bad(msg: impl Into<String>) -> Response {
+    Response::json(
+        422,
+        &json!({"error":"invalid_request","message": msg.into()}),
+    )
+}
+
+fn studio_api(action: &str, id: &str, req: Option<&Request>, ctx: &Ctx) -> Response {
+    let body = match req {
+        Some(r) => match r.json() {
+            Some(v) => v,
+            None => return bad("请求体必须是合法 JSON"),
+        },
+        None => json!({}),
+    };
+    let mut st = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    match action {
+        "doc" => Response::json(200, &studio_doc_json(&st)),
+
+        "agent.save" => {
+            let mut agent: ma_studio::AgentSpec = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return bad(format!("Agent 字段不合法：{e}")),
+            };
+            if agent.id.trim().is_empty() {
+                agent.id = ma_model::uid("ag_");
+            }
+            if agent.name.trim().is_empty() {
+                return bad("Agent 名称不能为空");
+            }
+            let new_dept = !agent.id.trim().is_empty() && !st.doc().agents.iter().any(|a| a.id == agent.id);
+            let dept_id = agent.id.clone();
+            match st.upsert_agent(agent) {
+                Ok(()) => {
+                    if new_dept { crate::ide::mark_dept_welcome(ctx, &dept_id); }
+                    Response::json(200, &studio_doc_json(&st))
+                }
+                Err(e) => bad(e),
+            }
+        }
+        "agent.delete" => match st.delete_agent(id) {
+            Ok(()) => Response::json(200, &studio_doc_json(&st)),
+            Err(e) => bad(e),
+        },
+
+        "workflow.save" => {
+            let mut wf: ma_studio::Workflow = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return bad(format!("工作流字段不合法：{e}")),
+            };
+            if wf.id.trim().is_empty() {
+                wf.id = ma_model::uid("wf_");
+            }
+            if wf.name.trim().is_empty() {
+                return bad("工作流名称不能为空");
+            }
+            if wf.steps.is_empty() {
+                return bad("工作流至少要有一个步骤");
+            }
+            match st.upsert_workflow(wf) {
+                Ok(()) => Response::json(200, &studio_doc_json(&st)),
+                Err(e) => bad(e),
+            }
+        }
+        "workflow.delete" => match st.delete_workflow(id) {
+            Ok(()) => Response::json(200, &studio_doc_json(&st)),
+            Err(e) => bad(e),
+        },
+
+        "sql.save" => {
+            let mut p: ma_studio::SqlProject = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return bad(format!("SQL 项目字段不合法：{e}")),
+            };
+            if p.id.trim().is_empty() {
+                p.id = ma_model::uid("sp_");
+            }
+            if p.name.trim().is_empty() {
+                return bad("SQL 项目名称不能为空");
+            }
+            if p.dialect.trim().is_empty() {
+                p.dialect = "sqlite".into();
+            }
+            match st.upsert_sql_project(p) {
+                Ok(()) => Response::json(200, &studio_doc_json(&st)),
+                Err(e) => bad(e),
+            }
+        }
+        "sql.delete" => match st.delete_sql_project(id) {
+            Ok(()) => Response::json(200, &studio_doc_json(&st)),
+            Err(e) => bad(e),
+        },
+        "sql.schema" => {
+            let Some(project) = st.project(id).cloned() else {
+                return Response::json(
+                    404,
+                    &json!({"error":"sql_project_not_found","message": id}),
+                );
+            };
+            match st.sql_engine().schema(&project) {
+                Ok(tables) => Response::json(200, &json!({"object":"schema","tables": tables})),
+                Err(e) => bad(e),
+            }
+        }
+        "sql.schema.edit" => {
+            let Some(mut project) = st.project(id).cloned() else {
+                return Response::json(
+                    404,
+                    &json!({"error":"sql_project_not_found","message": id}),
+                );
+            };
+            let action: ma_studio::schema::SchemaAction = match serde_json::from_value(body) {
+                Ok(a) => a,
+                Err(e) => return bad(format!("结构变更参数不合法：{e}")),
+            };
+            match ma_studio::schema::apply(st.sql_engine(), &mut project, &action) {
+                Ok(()) => {
+                    if let Err(e) = st.upsert_sql_project(project.clone()) {
+                        return bad(e);
+                    }
+                    match st.sql_engine().schema(&project) {
+                        Ok(tables) => Response::json(
+                            200,
+                            &json!({
+                                "ok": true,
+                                "doc": studio_doc_json(&st)["doc"],
+                                "tables": tables
+                            }),
+                        ),
+                        Err(e) => bad(e),
+                    }
+                }
+                Err(e) => Response::json(
+                    422,
+                    &json!({"ok":false,"error":"schema_failed","message": e}),
+                ),
+            }
+        }
+        "sql.audit" => {
+            let Some(project) = st.project(id).cloned() else {
+                return Response::json(
+                    404,
+                    &json!({"error":"sql_project_not_found","message": id}),
+                );
+            };
+            match st.sql_engine().audit_log(&project, 30) {
+                Ok(entries) => Response::json(200, &json!({"object":"audit","entries": entries})),
+                Err(e) => bad(e),
+            }
+        }
+        "sql.execute" => {
+            let Some(project) = st.project(id).cloned() else {
+                return Response::json(
+                    404,
+                    &json!({"error":"sql_project_not_found","message": id}),
+                );
+            };
+            let sql = body
+                .get("sql")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if sql.is_empty() {
+                return bad("sql 不能为空");
+            }
+            let actor = body
+                .get("actor")
+                .and_then(|v| v.as_str())
+                .unwrap_or("工作台");
+            match st.sql_engine().execute(&project, &sql, actor) {
+                Ok(result) => Response::json(200, &json!({"ok":true,"result": result})),
+                Err(e) => {
+                    Response::json(422, &json!({"ok":false,"error":"sql_failed","message": e}))
+                }
+            }
+        }
+        "sql.rebuild" => {
+            let Some(project) = st.project(id).cloned() else {
+                return Response::json(
+                    404,
+                    &json!({"error":"sql_project_not_found","message": id}),
+                );
+            };
+            // 重建前先备份当前库，避免演示数据被误删
+            let db = ctx.var_dir.join("sql").join(format!("{}.db", project.id));
+            if db.exists() {
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let bak = db.with_extension(format!("db.bak-{stamp}"));
+                let _ = std::fs::copy(&db, &bak);
+            }
+            match st.sql_engine().rebuild(&project) {
+                Ok(()) => match st.sql_engine().schema(&project) {
+                    Ok(tables) => Response::json(200, &json!({"ok":true,"tables": tables})),
+                    Err(e) => bad(e),
+                },
+                Err(e) => bad(e),
+            }
+        }
+        "workflow.run" => {
+            let context = body.get("context").cloned();
+            match ma_studio::run_workflow(&mut st, id, context) {
+                Ok(run) => Response::json(
+                    200,
+                    &json!({"ok":true,"run": run,"stats": studio_doc_json(&st)["stats"]}),
+                ),
+                Err(e) => {
+                    Response::json(422, &json!({"ok":false,"error":"run_failed","message": e}))
+                }
+            }
+        }
+        "optimize" => {
+            let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("prompt");
+            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let agent_id = body.get("agentId").and_then(|v| v.as_str()).unwrap_or("");
+            let (name, provider) = {
+                let agent = st.doc().agents.iter().find(|a| a.id == agent_id);
+                let override_cfg: Option<ProviderConfig> =
+                    serde_json::from_value(body.get("provider").cloned().unwrap_or(Value::Null)).ok();
+                (
+                    agent.map(|a| a.name.clone()).unwrap_or_else(|| "Agent".into()),
+                    override_cfg.or_else(|| agent.map(|a| a.provider.clone())),
+                )
+            };
+            let result = opt::optimize(kind, text, &name, provider.as_ref());
+            Response::json(200, &json!({"ok": true, "result": result}))
+        }
+        "provider.test" => {
+            let Some(agent) = st.doc().agents.iter().find(|a| a.id == id) else {
+                return Response::json(404, &json!({"error":"agent_not_found","message": id}));
+            };
+            let cfg: ProviderConfig = serde_json::from_value(
+                body.get("provider").cloned().unwrap_or(Value::Null),
+            )
+            .unwrap_or_else(|_| agent.provider.clone());
+            drop(st);
+            Response::json(200, &json!({"ok": true, "result": prov::test(&cfg)}))
+        }
+        "tools.run" => {
+            let Some(agent) = st.doc().agents.iter().find(|a| a.id == id) else {
+                return Response::json(404, &json!({"error":"agent_not_found","message": id}));
+            };
+            let selected: Vec<String> = body
+                .get("toolIds")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let override_tools: Vec<ToolSpec> =
+                serde_json::from_value(body.get("tools").cloned().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let source_tools = if override_tools.is_empty() { agent.tools.clone() } else { override_tools };
+            let tools: Vec<ToolSpec> = source_tools
+                .iter()
+                .filter(|t| t.enabled && agent_tool_allowed(&agent.id, &t.id))
+                .filter(|t| selected.is_empty() || selected.contains(&t.id))
+                .cloned()
+                .collect();
+            let input = body.get("input").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let agent_id = agent.id.clone();
+            drop(st);
+            let state = ctx.store.lock().unwrap_or_else(|e| e.into_inner()).state().clone();
+            let started = std::time::Instant::now();
+            let mut results = Vec::new();
+            let mut http_tools = Vec::new();
+            for tool in tools {
+                if tool.kind == "builtin" {
+                    if let Some(run) = run_builtin(&tool, &input, &state, ctx, &agent_id) {
+                        results.push(run);
+                    }
+                } else {
+                    http_tools.push(tool);
+                }
+            }
+            let mut cache = ctx.tool_cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (mut http_results, _, merged) = tool_run::run_parallel(http_tools, input, cache.clone());
+            cache = merged;
+            *ctx.tool_cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
+            results.append(&mut http_results);
+            let ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+            Response::json(200, &json!({"ok": true, "ms": ms, "tools": results}))
+        }
+        "kb.list" => {
+            let mut data = Vec::new();
+            for kb in &st.doc().knowledge {
+                let stats = st.vector_store().stats(kb).unwrap_or_else(|_| json!({}));
+                data.push(json!({"kb": kb, "stats": stats}));
+            }
+            Response::json(200, &json!({"ok": true, "count": data.len(), "data": data}))
+        }
+        "kb.save" => {
+            let mut kb: KnowledgeBase = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return bad(format!("知识库字段不合法：{e}")),
+            };
+            if kb.id.trim().is_empty() {
+                kb.id = uid("kb_");
+            }
+            if kb.name.trim().is_empty() {
+                return bad("知识库名称不能为空");
+            }
+            if kb.model.trim().is_empty() {
+                kb.model = "embeddinggemma-2:740m".into();
+            }
+            if kb.dim == 0 {
+                kb.dim = 768;
+            }
+            if kb.api.trim().is_empty() {
+                kb.api = "ollama".into();
+            }
+            match st.upsert_knowledge(kb.clone()) {
+                Ok(()) => Response::json(
+                    200,
+                    &json!({"ok":true,"doc": studio_doc_json(&st)["doc"], "knowledge": kb}),
+                ),
+                Err(e) => bad(e),
+            }
+        }
+        "kb.delete" => {
+            let _ = st.delete_knowledge(id);
+            Response::json(200, &json!({"ok":true,"doc": studio_doc_json(&st)["doc"]}))
+        }
+        "kb.ingest" => {
+            let Some(kb) = st.knowledge(id).cloned() else {
+                return Response::json(404, &json!({"error":"knowledge_not_found","message": id}));
+            };
+            let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("未命名文档");
+            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let max_chars = body.get("maxChars").and_then(|v| v.as_u64()).unwrap_or(600) as usize;
+            let overlap = body.get("overlap").and_then(|v| v.as_u64()).unwrap_or(80) as usize;
+            let allow = body.get("allowFallback").and_then(|v| v.as_bool()).unwrap_or(true);
+            match st
+                .vector_store()
+                .ingest(&kb, title, text, max_chars, overlap, allow)
+            {
+                Ok(result) => {
+                    let docs = st.vector_store().docs(&kb).unwrap_or_default();
+                    let stats = st.vector_store().stats(&kb).unwrap_or_else(|_| json!({}));
+                    Response::json(
+                        200,
+                        &json!({"ok":true,"result":result,"docs":docs,"stats":stats}),
+                    )
+                }
+                Err(e) => Response::json(422, &json!({"ok":false,"error":"ingest_failed","message": e})),
+            }
+        }
+        "kb.search" => {
+            let Some(kb) = st.knowledge(id).cloned() else {
+                return Response::json(404, &json!({"error":"knowledge_not_found","message": id}));
+            };
+            let query = body.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if query.is_empty() {
+                return bad("query 不能为空");
+            }
+            let top_k = body.get("topK").and_then(|v| v.as_u64()).unwrap_or(4) as usize;
+            let allow = body.get("allowFallback").and_then(|v| v.as_bool()).unwrap_or(true);
+            match st.vector_store().search(&kb, &query, top_k, allow) {
+                Ok(hits) => Response::json(
+                    200,
+                    &json!({"ok":true,"query":query,"hits":hits,"model":kb.model,"dim":kb.dim}),
+                ),
+                Err(e) => Response::json(422, &json!({"ok":false,"error":"search_failed","message": e})),
+            }
+        }
+        "kb.docs" => {
+            let Some(kb) = st.knowledge(id).cloned() else {
+                return Response::json(404, &json!({"error":"knowledge_not_found","message": id}));
+            };
+            match st.vector_store().docs(&kb) {
+                Ok(docs) => {
+                    let stats = st.vector_store().stats(&kb).unwrap_or_else(|_| json!({}));
+                    Response::json(200, &json!({"ok":true,"docs":docs,"stats":stats}))
+                }
+                Err(e) => bad(e),
+            }
+        }
+        "kb.delete_doc" => {
+            let Some(kb) = st.knowledge(id).cloned() else {
+                return Response::json(404, &json!({"error":"knowledge_not_found","message": id}));
+            };
+            let doc_id = body.get("docId").and_then(|v| v.as_str()).unwrap_or("");
+            match st.vector_store().delete_doc(&kb, doc_id) {
+                Ok(()) => {
+                    let docs = st.vector_store().docs(&kb).unwrap_or_default();
+                    Response::json(200, &json!({"ok":true,"docs":docs}))
+                }
+                Err(e) => bad(e),
+            }
+        }
+        "kb.reset" => {
+            let Some(kb) = st.knowledge(id).cloned() else {
+                return Response::json(404, &json!({"error":"knowledge_not_found","message": id}));
+            };
+            match st.vector_store().reset(&kb) {
+                Ok(()) => Response::json(200, &json!({"ok":true})),
+                Err(e) => bad(e),
+            }
+        }
+        "runs" => {
+            let doc = st.doc();
+            Response::json(
+                200,
+                &json!({"object":"runs","count": doc.runs.len(),"data": doc.runs}),
+            )
+        }
+        _ => Response::json(404, &json!({"error":"not_found","message": action})),
+    }
+}
+
+fn flow_json(ctx: &Ctx) -> Value {
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    json!({
+        "object": "flow",
+        "data": state.flow.iter().enumerate().map(|(i, s)| json!({
+            "index": i,
+            "id": s.id,
+            "name": s.name,
+            "desc": s.desc,
+            "owner": s.owner,
+            "status": s.status,
+            "approval": s.approval,
+            "approval_type": ma_flow::approval_type(s),
+            "progress": ma_flow::progress(&state.flow, &s.id),
+            "topic": s.topic,
+        })).collect::<Vec<_>>()
+    })
+}
+
+fn stats_json(ctx: &Ctx) -> Value {
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let s = store.state();
+    let counts = ma_state::stats::counts(s);
+    json!({
+        "object": "stats",
+        "counts": {
+            "unpaid": counts.unpaid, "making": counts.making, "ready": counts.ready,
+            "aftersales": counts.aftersales, "done": counts.done
+        },
+        "open_orders": counts.open(),
+        "pending_approvals": ma_state::stats::pending(s).len(),
+        "month_delivered": ma_state::stats::month_delivered(s),
+        "amount_total": s.orders.iter().map(|o| o.amount).sum::<i64>(),
+    })
+}
+
+fn delivery_satisfied(agent_id: &str, summary: &str) -> bool {
+    let custom = summary.split("自定义提交：").nth(1).map(|s| s.trim().chars().count() >= 4).unwrap_or(false);
+    if custom {
+        return true;
+    }
+    let keys: &[&str] = match agent_id {
+        "cs" => &["客户", "机型", "数量", "工况"],
+        "finance" => &["金额", "信用"],
+        "procurement" => &["缺料", "到货"],
+        "manufacturing" => &["开工", "完工", "风险"],
+        "delivery" => &["承运", "到达"],
+        _ => &[],
+    };
+    !keys.is_empty() && keys.iter().all(|key| summary.contains(key))
+}
+
+fn scoped_state(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"客户不能读取内部交接"}),
+        );
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let events: Vec<_> = store
+        .state()
+        .events
+        .iter()
+        .filter(|event| {
+            info.role == LoginRole::Owner || event.from == info.dept_id || event.to == info.dept_id
+        })
+        .cloned()
+        .collect();
+    Response::json(200, &json!({ "events": events }))
+}
+
+fn reset(req: &Request, ctx: &Ctx) -> Response {
+    if !is_owner(req, ctx) {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"只有管理员能重置演示数据"}),
+        );
+    }
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    store.reset();
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    Response::json(200, &json!({"ok": true, "message": "已重置为演示种子"}))
+}
+
+fn agent_missing(id: &str) -> Response {
+    Response::json(
+        404,
+        &json!({"error":"agent_not_found","message": format!("没有 {id} 这个部门 Agent")}),
+    )
+}
+
+fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    // 机器凭证（Authorization: Bearer qp_…）只在本 Agent 的接口使用；
+    // 浏览器会话必须遵守部门边界：员工只能打开自己部门的 Agent。
+    // 客户没有部门，不能通过员工 Agent API 读订单或聊天。
+    if req.header("authorization").is_none() {
+        let Some(info) = current_login(req, ctx) else {
+            return unauthorized("请先登录员工账号，或使用 Agent 令牌");
+        };
+        if info.role == LoginRole::Customer
+            || (info.role != LoginRole::Owner && info.dept_id != id)
+        {
+            return Response::json(
+                403,
+                &json!({"error":"forbidden","message":"只能访问本部门的 Agent"}),
+            );
+        }
+    }
+    let action = match (
+        req.method.as_str(),
+        req.path.rsplit('/').next().unwrap_or(""),
+    ) {
+        ("POST", "chat") => api::Action::Chat,
+        ("GET", "orders") => api::Action::Orders,
+        ("POST", "handoff") => api::Action::Handoff,
+        _ => return agent_missing(id),
+    };
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    if action == api::Action::Handoff {
+        let topic = body.get("topic").and_then(|v| v.as_str()).unwrap_or("");
+        let summary = body.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+        if topic == "task.handoff" && !delivery_satisfied(id, summary) {
+            return Response::json(
+                422,
+                &json!({"error":"delivery_incomplete","message":"按工作流交接要写齐本部门交付项。自定义提交要写明原因。"}),
+            );
+        }
+    }
+    let auth = req.header("authorization");
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let result = api::api_response(store.state_mut(), id, action, &body, auth);
+    // 交接会写事件；聊天/查询不落盘
+    if action == api::Action::Handoff {
+        if let Err(e) = store.persist() {
+            return Response::json(500, &json!({"error":"persist_failed","message": e}));
+        }
+    }
+    Response::json(result.status, &result.body)
+}
+
+/// 部门当前能看到的订单：管理员看全部；员工只看流程当前阶段属于自己部门的订单。
+/// 订单一旦交接给下一部门，上一部门就不再从该接口看到客户与订单详情。
+fn order_visible_to(info: &LoginInfo, state: &AppState, order: &Order) -> bool {
+    if info.role == LoginRole::Owner { return true; }
+    if info.role != LoginRole::Employee || info.dept_id.is_empty() { return false; }
+    // 只以流程当前阶段的 owner 为准；订单上的历史 owner 不能继续放行。
+    state.flow.iter()
+        .find(|s| s.id == order.stage_id)
+        .map(|s| s.owner == info.dept_id)
+        .unwrap_or(false)
+}
+
+fn list_orders(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能读取员工订单接口"}));
+    }
+    let owner = req.query_param("owner");
+    let status = req.query_param("status");
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let data: Vec<Value> = state
+        .orders
+        .iter()
+        .filter(|o| order_visible_to(&info, state, o))
+        .filter(|o| owner.as_deref().map(|w| o.owner == w).unwrap_or(true))
+        .filter(|o| {
+            status
+                .as_deref()
+                .map(|w| o.status.as_str() == w)
+                .unwrap_or(true)
+        })
+        .filter_map(|o| serde_json::to_value(o).ok())
+        .collect();
+    Response::json(
+        200,
+        &json!({"object":"list","count": data.len(),"data": data}),
+    )
+}
+
+fn get_order(id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    match state.order(id) {
+        Some(o) if order_visible_to(&info, state, o) => {
+            Response::json(200, &serde_json::to_value(o).unwrap_or(Value::Null))
+        }
+        Some(_) => Response::json(403, &json!({"error":"forbidden","message":"订单尚未流转到你所在部门"})),
+        None => Response::json(
+            404,
+            &json!({"error":"order_not_found","message": format!("没有订单 {id}")}),
+        ),
+    }
+}
+
+fn advance_order(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能推进员工流程"}));
+    }
+    if info.role != LoginRole::Owner {
+        let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+        let state = store.state();
+        let visible = state.order(id)
+            .and_then(|o| state.flow.iter().find(|s| s.id == o.stage_id))
+            .map(|s| s.owner == info.dept_id)
+            .unwrap_or(false);
+        if !visible {
+            return Response::json(403, &json!({"error":"forbidden","message":"这个订单还没有流转到你所在部门"}));
+        }
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let actor = body
+        .get("by")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| req.header("x-actor").map(|s| s.to_string()))
+        .unwrap_or_else(|| "林川".to_string());
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = ops::advance(store.state_mut(), id, &actor);
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    let order = store
+        .state()
+        .order(id)
+        .and_then(|o| serde_json::to_value(o).ok())
+        .unwrap_or(Value::Null);
+    Response::json(
+        if outcome.ok { 200 } else { 409 },
+        &json!({
+            "ok": outcome.ok,
+            "message": outcome.message,
+            "approval": outcome.approval,
+            "order": order
+        }),
+    )
+}
+
+fn set_order_status(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能修改订单状态"}));
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let status = match body.get("status").and_then(|v| v.as_str()) {
+        Some("unpaid") => OrderStatus::Unpaid,
+        Some("making") => OrderStatus::Making,
+        Some("ready") => OrderStatus::Ready,
+        Some("aftersales") => OrderStatus::Aftersales,
+        Some("done") => OrderStatus::Done,
+        _ => {
+            return Response::json(
+                422,
+                &json!({"error":"invalid_request","message":"status 只能是 unpaid / making / ready / aftersales / done"}),
+            )
+        }
+    };
+    if info.role != LoginRole::Owner {
+        let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+        let state = store.state();
+        let visible = state.order(id)
+            .and_then(|o| state.flow.iter().find(|s| s.id == o.stage_id))
+            .map(|s| s.owner == info.dept_id)
+            .unwrap_or(false);
+        if !visible {
+            return Response::json(403, &json!({"error":"forbidden","message":"这个订单还没有流转到你所在部门"}));
+        }
+    }
+    let actor = body
+        .get("by")
+        .and_then(|v| v.as_str())
+        .unwrap_or("员工")
+        .to_string();
+    let note = body.get("note").and_then(|v| v.as_str());
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(()) = ops::set_status(store.state_mut(), id, status, &actor, note) else {
+        return Response::json(404, &json!({"error":"order_not_found","message": format!("没有订单 {id}")}));
+    };
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    let order = store
+        .state()
+        .order(id)
+        .and_then(|o| serde_json::to_value(o).ok())
+        .unwrap_or(Value::Null);
+    Response::json(200, &json!({"ok":true,"order":order}))
+}
+
+fn list_approvals(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能读取员工审批接口"}));
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let pending: Vec<Value> = state
+        .approvals
+        .iter()
+        .filter(|a| a.status == ApprovalStatus::Pending)
+        .filter(|a| state.order(&a.order_id).map(|o| order_visible_to(&info, state, o)).unwrap_or(false))
+        .filter_map(|a| serde_json::to_value(a).ok())
+        .collect();
+    let mut decided: Vec<&Approval> = state
+        .approvals
+        .iter()
+        .filter(|a| a.status != ApprovalStatus::Pending)
+        .filter(|a| state.order(&a.order_id).map(|o| order_visible_to(&info, state, o)).unwrap_or(false))
+        .collect();
+    decided.sort_by(|a, b| b.decided_at.unwrap_or(b.at).cmp(&a.decided_at.unwrap_or(a.at)));
+    let recent: Vec<Value> = decided
+        .into_iter()
+        .take(5)
+        .filter_map(|a| serde_json::to_value(a).ok())
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "object":"list",
+            "pending": pending.len(),
+            "data": pending,
+            "recent": recent
+        }),
+    )
+}
+
+fn decide(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role != LoginRole::Owner {
+        let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+        let state = store.state();
+        let ap = state.approval(id);
+        let visible = ap.and_then(|a| state.order(&a.order_id))
+            .map(|o| order_visible_to(&info, state, o)).unwrap_or(false);
+        if !visible {
+            return Response::json(403, &json!({"error":"forbidden","message":"这个审批还在其他部门"}));
+        }
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let decision = match body.get("decision").and_then(|v| v.as_str()) {
+        Some("approved") => ApprovalStatus::Approved,
+        Some("rejected") => ApprovalStatus::Rejected,
+        _ => {
+            return Response::json(
+                422,
+                &json!({"error":"invalid_request","message":"decision 只能是 approved 或 rejected"}),
+            )
+        }
+    };
+    let actor = body
+        .get("by")
+        .and_then(|v| v.as_str())
+        .unwrap_or("林川")
+        .to_string();
+    let note = body.get("note").and_then(|v| v.as_str());
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    match ops::decide(store.state_mut(), id, decision, &actor, note) {
+        Some(()) => {
+            if let Err(e) = store.persist() {
+                return Response::json(500, &json!({"error":"persist_failed","message": e}));
+            }
+            let approval = store
+                .state()
+                .approval(id)
+                .and_then(|a| serde_json::to_value(a).ok())
+                .unwrap_or(Value::Null);
+            Response::json(200, &json!({"ok":true,"approval": approval}))
+        }
+        None => Response::json(
+            404,
+            &json!({"error":"approval_not_found","message": format!("没有审批 {id}")}),
+        ),
+    }
+}
+
+fn create_order(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录后再建单"}));
+    };
+    let mut body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    // 客户只能给自己建单；员工/管理员按现有部门权限建单。
+    if info.role == LoginRole::Customer {
+        let requested = body
+            .get("customer_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if !requested.is_empty() && requested != info.customer_id {
+            return Response::json(403, &json!({"error":"forbidden","message":"客户只能给自己建单"}));
+        }
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("customer_id".into(), json!(info.customer_id));
+            if !info.customer_name.is_empty() {
+                obj.insert("customer".into(), json!(info.customer_name));
+            }
+        }
+    }
+    let sku = body
+        .get("sku")
+        .and_then(|v| v.as_str())
+        .unwrap_or("EGP-BOX");
+    let product = products().iter().find(|p| p.sku == sku);
+    let product_name = body
+        .get("product_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| product.map(|p| p.name.clone()))
+        .unwrap_or_else(|| "箱式 / 侧抽".into());
+    let unit_price = body
+        .get("unit_price")
+        .and_then(|v| v.as_i64())
+        .or_else(|| product.map(|p| p.price))
+        .unwrap_or(22400);
+    let qty = body.get("qty").and_then(|v| v.as_i64()).unwrap_or(1);
+    if qty <= 0 {
+        return Response::json(
+            422,
+            &json!({"error":"invalid_request","message":"qty 必须是正整数"}),
+        );
+    }
+    let source = match body.get("source").and_then(|v| v.as_str()) {
+        Some("workspace") => OrderSource::Workspace,
+        _ => OrderSource::Portal,
+    };
+    let customer_name = body
+        .get("customer")
+        .and_then(|v| v.as_str())
+        .unwrap_or("演示客户")
+        .to_string();
+    let mut customer_id = body
+        .get("customer_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("cust01")
+        .to_string();
+    if info.role != LoginRole::Customer {
+        if let Some(account) = ctx.appdb.account_for_company(&customer_name) {
+            customer_id = account;
+        }
+    }
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let order = ops::create(
+        store.state_mut(),
+        NewOrder {
+            customer: customer_name.clone(),
+            customer_id,
+            contact: body
+                .get("contact")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .into(),
+            phone: body
+                .get("phone")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .into(),
+            sku: sku.into(),
+            product_name,
+            qty,
+            unit_price,
+            scenario: body
+                .get("scenario")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .into(),
+            displacement: body
+                .get("displacement")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .into(),
+            source,
+            by: body
+                .get("by")
+                .and_then(|v| v.as_str())
+                .unwrap_or("客服 · 销售")
+                .into(),
+        },
+    );
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    Response::json(201, &serde_json::to_value(&order).unwrap_or(Value::Null))
+}
+
+fn portal_thread(customer_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    if let Some(info) = current_login(req, ctx) {
+        if info.role == LoginRole::Customer && info.customer_id != customer_id {
+            return Response::json(403, &json!({"error":"forbidden","message":"客户只能读取自己的会话"}));
+        }
+    }
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let thread = ops::portal_thread(store.state_mut(), customer_id);
+    Response::json(
+        200,
+        &json!({"object":"list","customer_id": customer_id,"count": thread.len(),"data": thread}),
+    )
+}
+
+fn portal_chat(req: &Request, ctx: &Ctx) -> Response {
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let customer_id = body
+        .get("customer_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let message = body
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if customer_id.is_empty() || message.is_empty() {
+        return Response::json(
+            422,
+            &json!({"error":"invalid_request","message":"customer_id 与 message 必填"}),
+        );
+    }
+    if let Some(info) = current_login(req, ctx) {
+        if info.role == LoginRole::Customer && info.customer_id != customer_id {
+            return Response::json(403, &json!({"error":"forbidden","message":"客户只能给自己发消息"}));
+        }
+    }
+    let channel = match body.get("channel").and_then(|v| v.as_str()) {
+        Some("after") => Channel::After,
+        _ => Channel::Sales,
+    };
+    let account = ma_state::seed::accounts()
+        .customer
+        .iter()
+        .find(|c| c.id == customer_id);
+    let Some(account) = account else {
+        return Response::json(
+            404,
+            &json!({"error":"customer_not_found","message": format!("没有客户 {customer_id}")}),
+        );
+    };
+    let session = Session {
+        role: SessionRole::Customer,
+        id: account.id.clone(),
+        name: account.name.clone(),
+        company: Some(account.company.clone()),
+        title: None,
+        contact: Some(account.contact.clone()),
+        phone: Some(account.phone.clone()),
+        at: now_ms(),
+    };
+
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let reply = ma_brain::portal_reply(store.state(), &session, channel, &message);
+    {
+        let thread = ops::portal_thread(store.state_mut(), customer_id);
+        thread.push(PortalMessage {
+            id: uid("pm"),
+            at: now_ms(),
+            role: PortalRole::Customer,
+            channel,
+            text: message.clone(),
+            order_id: None,
+            card: None,
+        });
+        thread.push(PortalMessage {
+            id: uid("pm"),
+            at: now_ms(),
+            role: PortalRole::Agent,
+            channel,
+            text: reply.text.clone(),
+            order_id: reply.order_id.clone(),
+            card: None,
+        });
+    }
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    Response::json(
+        200,
+        &json!({
+            "object": "portal.reply",
+            "customer_id": customer_id,
+            "channel": channel,
+            "reply": { "text": reply.text, "order_id": reply.order_id }
+        }),
+    )
+}
+
+/* --------------------------------------------------- AI 能力：工具与对话 */
+
+/// 数据边界：销售只能账单读写 / 聊天记录 / 部门记忆 / 价格表；管理员只读账单与聊天。
+pub fn agent_tool_allowed(agent_id: &str, tool_id: &str) -> bool {
+    match agent_id {
+        "cs" => matches!(
+            tool_id,
+            "bills.lookup" | "bills.write" | "chats.read" | "memory.read" | "parts.lookup"
+                | "catalog.search"
+        ),
+        "admin" => matches!(tool_id, "bills.lookup" | "chats.read" | "memory.read"),
+        _ => true,
+    }
+}
+
+fn run_builtin(
+    tool: &ToolSpec,
+    input: &str,
+    state: &AppState,
+    ctx: &Ctx,
+    agent_id: &str,
+) -> Option<tool_run::ToolRun> {
+    let started = std::time::Instant::now();
+    let (ok, body, error) = match tool.id.as_str() {
+        "orders.lookup" => {
+            if let Some(o) = ma_brain::find_order(state, input) {
+                (
+                    true,
+                    json!({
+                        "order_id": o.id,
+                        "customer": o.customer,
+                        "product": o.product_name,
+                        "qty": o.qty,
+                        "status": o.status,
+                        "stage": state.stage(&o.stage_id).map(|s| s.name.clone()),
+                        "amount": o.amount,
+                        "owner": o.owner,
+                        "next": ma_flow::next_stage(&state.flow, &o.stage_id).map(|s| s.name.clone()),
+                    })
+                    .to_string(),
+                    String::new(),
+                )
+            } else {
+                let recent: Vec<Value> = state
+                    .orders
+                    .iter()
+                    .take(3)
+                    .map(|o| json!({"order_id": o.id, "customer": o.customer, "status": o.status}))
+                    .collect();
+                (
+                    true,
+                    json!({"hint": "消息里没有可识别的账单 ID（b+14位时间）或客户名", "recent": recent}).to_string(),
+                    String::new(),
+                )
+            }
+        }
+        "catalog.search" => {
+            let q = input.to_lowercase();
+            let mut hits: Vec<(i32, &ma_model::Product)> = ma_model::products()
+                .iter()
+                .map(|p| {
+                    let s = appdb::text_score(&q, &p.sku)
+                        .max(appdb::text_score(&q, &p.name))
+                        .max(appdb::text_score(&q, &p.alias))
+                        .max(appdb::text_score(&q, &p.fit) / 2)
+                        .max(appdb::text_score(&q, &p.summary) / 2);
+                    (s, p)
+                })
+                .filter(|(s, _)| q.is_empty() || *s >= 2)
+                .collect();
+            hits.sort_by(|a, b| b.0.cmp(&a.0));
+            let matched: Vec<Value> = hits
+                .into_iter()
+                .map(|(_, p)| {
+                    json!({
+                        "sku": p.sku, "name": p.name, "alias": p.alias,
+                        "price": p.price, "fit": p.fit, "pros": p.pros
+                    })
+                })
+                .collect();
+            (
+                true,
+                json!({"query": input, "count": matched.len(), "products": matched}).to_string(),
+                String::new(),
+            )
+        }
+        "bills.lookup" => {
+            let q = input.trim().to_uppercase();
+            // 从自然语言里抠订单号（b + 14 位时间；兼容老的 P 单号）
+            let token = {
+                let chars: Vec<char> = q.chars().collect();
+                let mut found = String::new();
+                let mut i = 0;
+                while i < chars.len() {
+                    if chars[i] == 'B' || chars[i] == 'P' {
+                        let mut j = i + 1;
+                        while j < chars.len() && chars[j].is_ascii_digit() {
+                            j += 1;
+                        }
+                        if j - i - 1 >= 6 {
+                            found = chars[i..j].iter().collect();
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                found
+            };
+            let rows = ctx.appdb.bills(None).unwrap_or_default();
+            let items: Vec<Value> = rows
+                .iter()
+                .filter(|b| {
+                    if !token.is_empty() {
+                        return b.bill_no.to_uppercase().contains(&token);
+                    }
+                    q.is_empty()
+                        || q.contains(&b.bill_no.to_uppercase())
+                        || (!b.company.is_empty() && input.contains(&b.company))
+                        || (!b.contact.is_empty() && input.contains(&b.contact))
+                })
+                .take(5)
+                .map(|b| {
+                    json!({
+                        "billId": b.bill_id, "customer": b.company, "contact": b.contact,
+                        "product": b.product, "qty": b.amount, "status": b.status,
+                        "stage": b.stage, "deposit": b.deposit, "amount": b.purchase_amount,
+                        "remark": serde_json::from_str::<Value>(&b.extra).ok()
+                            .and_then(|v| v.get("remark").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                            .unwrap_or_default(),
+                        "dueAt": b.estimated_delivery_time, "clientAccount": b.client_account,
+                    })
+                })
+                .collect();
+            (
+                true,
+                json!({"count": items.len(), "bills": items}).to_string(),
+                String::new(),
+            )
+        }
+        "bills.write" => {
+            let body = input
+                .trim()
+                .trim_start_matches("```json")
+                .trim_start_matches("```")
+                .trim_end_matches("```")
+                .trim();
+            let v: Value = match serde_json::from_str(body) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Some(tool_run::ToolRun {
+                        id: tool.id.clone(),
+                        name: tool.name.clone(),
+                        ok: false,
+                        status: 400,
+                        ms: 0.0,
+                        body: String::new(),
+                        error: "改账单需要 JSON：{\"billId\":\"b2026…\",\"status\":\"making\",\"eta\":1798…}".into(),
+                        cached: false,
+                    })
+                }
+            };
+            let bill_id = v
+                .get("billId")
+                .or_else(|| v.get("billNo"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim();
+            if bill_id.is_empty() {
+                (false, String::new(), "billId 不能为空".to_string())
+            } else {
+                let status = v.get("status").and_then(|x| x.as_str());
+                let eta = v.get("eta").and_then(|x| x.as_i64());
+                match ctx.appdb.update_bill(bill_id, status, None, eta) {
+                    Ok(true) => (
+                        true,
+                        json!({"billId": bill_id, "updated": true}).to_string(),
+                        String::new(),
+                    ),
+                    Ok(false) => (false, String::new(), "没有这个账单 ID".into()),
+                    Err(e) => (false, String::new(), e),
+                }
+            }
+        }
+        "memory.read" => {
+            let store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            let mut body = String::from("部门长期记忆（可直接引用）：\n");
+            let items: Vec<_> = store.visible(agent_id, "").into_iter().take(6).collect();
+            if items.is_empty() {
+                body.push_str("（还没有记忆）");
+            }
+            for (i, m) in items.iter().enumerate() {
+                body.push_str(&format!("{}. {}\n", i + 1, clip(&m.text, 180)));
+            }
+            (true, body, String::new())
+        }
+        "chats.read" => {
+            let dept_filter = if agent_id == "admin" { "" } else { agent_id };
+            let mut body = String::from("最近聊天记录：\n");
+            for c in ctx
+                .appdb
+                .chats(200)
+                .into_iter()
+                .filter(|c| dept_filter.is_empty() || c.dept_id == dept_filter)
+                .take(8)
+            {
+                body.push_str(&format!(
+                    "- [{}] {} 问「{}」答「{}」\n",
+                    c.dept_name,
+                    c.name,
+                    clip(&c.question, 60),
+                    clip(&c.answer, 90)
+                ));
+            }
+            (true, body, String::new())
+        }
+        "parts.lookup" => {
+            let items = ctx.appdb.search_parts(input, 5);
+            let hint = if items.iter().all(|p| p.cost <= 0.0) {
+                "本表单价未录入：只能给料号与名称，禁止报任何金额，统一说「价格待财务确认」"
+            } else {
+                ""
+            };
+            (
+                true,
+                json!({"query": input, "count": items.len(), "hint": hint, "parts": items})
+                    .to_string(),
+                String::new(),
+            )
+        }
+        "faults.lookup" => {
+            let items = ctx.appdb.search_faults(input, 3);
+            (
+                true,
+                json!({"query": input, "count": items.len(), "faults": items}).to_string(),
+                String::new(),
+            )
+        }
+        "clock" => (
+            true,
+            json!({"at": ma_model::iso8601(ma_model::now_ms())}).to_string(),
+            String::new(),
+        ),
+        _ => return None,
+    };
+    Some(tool_run::ToolRun {
+        id: tool.id.clone(),
+        name: tool.name.clone(),
+        ok,
+        status: if ok { 200 } else { 500 },
+        ms: (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        body,
+        error,
+        cached: false,
+    })
+}
+
+/// 只抹掉「提到零件名的句子」里的金额，避免误伤产品目录报价。
+fn scrub_part_prices(text: &str, names: &[String]) -> String {
+    let mut out = String::new();
+    let mut sentence = String::new();
+    let flush = |sentence: &mut String, out: &mut String| {
+        if sentence.is_empty() {
+            return;
+        }
+        let hit = names
+            .iter()
+            .any(|n| !n.is_empty() && sentence.contains(n.as_str()));
+        if hit {
+            out.push_str(&scrub_money(sentence));
+        } else {
+            out.push_str(sentence);
+        }
+        sentence.clear();
+    };
+    for c in text.chars() {
+        sentence.push(c);
+        if matches!(c, '。' | '！' | '？' | '\n') {
+            flush(&mut sentence, &mut out);
+        }
+    }
+    flush(&mut sentence, &mut out);
+    out
+}
+
+fn scrub_money(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '¥' || c == '￥' {
+            let mut j = i + 1;
+            while j < chars.len()
+                && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.')
+            {
+                j += 1;
+            }
+            if j > i + 1 {
+                out.push_str("价格待财务确认");
+                i = j;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// 逐句校正零件价格：句子里提到哪个零件，就把这句话里的金额换成该零件的 cost。
+fn fix_part_prices(text: &str, parts: &[(String, f64)]) -> String {
+    let mut out = String::new();
+    let mut sentence = String::new();
+    let mut flush = |sentence: &mut String, out: &mut String| {
+        if sentence.is_empty() {
+            return;
+        }
+        let chars: Vec<char> = sentence.chars().collect();
+        // 去掉空格后再找名字，避免「DPF 滤芯」和「DPF滤芯」对不上
+        let compact: String = chars
+            .iter()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let map: Vec<usize> = chars
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_whitespace())
+            .map(|(i, _)| i)
+            .collect();
+        let mut starts: Vec<(usize, f64)> = parts
+            .iter()
+            .filter(|(_, c)| *c > 0.0)
+            .filter_map(|(name, cost)| {
+                let key: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+                if key.is_empty() {
+                    return None;
+                }
+                compact
+                    .find(&key)
+                    .map(|byte_pos| compact[..byte_pos].chars().count())
+                    .map(|pos| (*map.get(pos).unwrap_or(&0), *cost))
+            })
+            .collect();
+        if starts.is_empty() {
+            out.push_str(sentence);
+            sentence.clear();
+            return;
+        }
+        starts.sort_by_key(|(i, _)| *i);
+        starts.dedup_by_key(|(i, _)| *i);
+        let mut rebuilt = String::new();
+        let mut idx = 0usize;
+        for (k, (start, cost)) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).map(|(i, _)| *i).unwrap_or(chars.len());
+            if *start > idx {
+                rebuilt.push_str(&chars[idx..*start].iter().collect::<String>());
+            }
+            let seg: String = chars[*start..end].iter().collect();
+            rebuilt.push_str(&replace_money(&seg, *cost));
+            idx = end;
+        }
+        if idx < chars.len() {
+            rebuilt.push_str(&chars[idx..].iter().collect::<String>());
+        }
+        out.push_str(&rebuilt);
+        sentence.clear();
+    };
+    for c in text.chars() {
+        sentence.push(c);
+        if matches!(c, '。' | '！' | '？' | '\n') {
+            flush(&mut sentence, &mut out);
+        }
+    }
+    flush(&mut sentence, &mut out);
+    out
+}
+
+fn fmt_price(v: f64) -> String {
+    if (v - v.round()).abs() < 0.01 {
+        format!("¥{}", v.round() as i64)
+    } else {
+        format!("¥{v:.2}")
+    }
+}
+
+fn replace_money(seg: &str, cost: f64) -> String {
+    let want = fmt_price(cost);
+    let chars: Vec<char> = seg.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut changed = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '¥' || c == '￥' {
+            let mut j = i + 1;
+            while j < chars.len()
+                && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.')
+            {
+                j += 1;
+            }
+            if j > i + 1 {
+                out.push_str(&want);
+                changed = true;
+                i = j;
+                continue;
+            }
+        }
+        if c.is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == ',' || chars[i] == '.')
+            {
+                i += 1;
+            }
+            let num: String = chars[start..i].iter().collect();
+            let mut j = i;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '元' {
+                out.push_str(want.trim_start_matches('¥'));
+                out.push('元');
+                changed = true;
+                i = j + 1;
+                continue;
+            }
+            out.push_str(&num);
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    let _ = changed;
+    out
+}
+
+fn tail_chars(text: &str, max: usize) -> String {
+    let n = text.chars().count();
+    if n <= max {
+        return text.to_string();
+    }
+    text.chars().skip(n - max).collect()
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+fn tool_result_empty(t: &tool_run::ToolRun) -> bool {
+    if !t.ok {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&t.body) else {
+        let body = t.body.trim();
+        return body.is_empty()
+            || body == "最近聊天记录："
+            || body.contains("（还没有记忆）");
+    };
+    for key in ["count", "bills", "parts", "products", "faults"] {
+        if let Some(c) = v.get(key) {
+            if let Some(n) = c.as_i64() {
+                if n == 0 {
+                    return true;
+                }
+            }
+            if let Some(a) = c.as_array() {
+                if a.is_empty() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn build_system(
+    agent: &ma_studio::AgentSpec,
+    context: &str,
+    tools: &[tool_run::ToolRun],
+    skills_dir: &Path,
+) -> String {
+    let mut s = String::new();
+    s.push_str(agent.system_prompt.trim());
+    if !agent.rules.is_empty() {
+        s.push_str("\n\n【必须遵守的规则】\n");
+        for r in agent.rules.iter().filter(|r| r.enabled) {
+            s.push_str(&format!("- {}\n", r.content));
+        }
+    }
+    if !agent.skills.is_empty() {
+        s.push_str("\n【技能】\n每个技能先读本地 SKILL.md，再按里面的步骤执行。\n");
+        for k in agent.skills.iter().filter(|k| k.enabled) {
+            let body = if let Some(rel) = k.config.trim().strip_prefix("file:") {
+                match std::fs::read_to_string(skills_dir.join(rel.trim())) {
+                    Ok(text) => text,
+                    Err(_) => format!("（本地技能文件缺失：{}）", rel.trim()),
+                }
+            } else {
+                k.config.clone()
+            };
+            s.push_str(&format!("\n## 技能 {}\n{}\n", k.name, clip(&body, 12000)));
+        }
+    }
+    if !agent.context.instructions.trim().is_empty() {
+        s.push_str(&format!("\n【额外上下文】\n{}\n", agent.context.instructions.trim()));
+    }
+    if !context.trim().is_empty() {
+        s.push_str(&format!("\n【检索到的知识片段（引用时写明来源）】\n{context}\n"));
+    }
+    if !tools.is_empty() {
+        s.push_str("\n【工具结果】\n");
+        for t in tools {
+            s.push_str(&format!("- {}：{}\n", t.name, clip(&t.body, 1200)));
+        }
+    }
+    s.push_str("\n回答要求：结论先行；只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。");
+    s
+}
+
+/// 对话发起人（留档用）：管理员自测 / 员工 / 访客。
+#[derive(Clone)]
+struct ChatActor {
+    role: &'static str,
+    name: String,
+    staff_id: String,
+    customer_id: String,
+    dept_id: String,
+    dept_name: String,
+}
+
+fn owner_key_of(a: &ChatActor) -> Option<String> {
+    match a.role {
+        "employee" => Some(format!("staff:{}", a.staff_id)),
+        "customer" => Some(format!("cust:{}", a.customer_id)),
+        "owner" => Some("owner".into()),
+        _ => None,
+    }
+}
+
+/// 给某个 agent 的检索做查询向量（沿用该 agent 绑定的知识库嵌入配置）。
+pub(crate) fn embed_for_agent(ctx: &Ctx, agent_id: &str, text: &str) -> Option<Vec<f32>> {
+    let (kb, dir) = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = studio.doc();
+        let agent = doc.agents.iter().find(|a| a.id == agent_id)?;
+        let kb = doc
+            .knowledge
+            .iter()
+            .find(|k| agent.context.knowledge_ids.iter().any(|x| x == &k.id))
+            .or_else(|| doc.knowledge.first())
+            .cloned()?;
+        (kb, studio.dir().join("vector"))
+    };
+    ma_studio::VectorStore::new(dir).embed_one(&kb, text).ok()
+}
+
+pub(crate) fn fmt_day(ms: i64) -> String {
+    if ms <= 0 {
+        return "—".into();
+    }
+    let days = ms / 86_400_000;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 把这个客户名下的订单压成几行，作为客户对话的业务数据。
+fn customer_orders_block(ctx: &Ctx, customer: &str) -> String {
+    let rows = ctx.appdb.bills(None).unwrap_or_default();
+    if !rows.is_empty() {
+        let mut out = String::new();
+        for b in rows.iter().filter(|b| b.company == customer).take(6) {
+            out.push_str(&format!(
+                "{} · {} · {} 套 · {} · 阶段 {} · 交期 {}\n",
+                b.bill_id,
+                b.product,
+                b.amount,
+                status_label(if b.status.is_empty() { "unpaid" } else { b.status.as_str() }),
+                if b.stage.is_empty() { "—" } else { &b.stage },
+                fmt_day(b.estimated_delivery_time)
+            ));
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let mut out = String::new();
+    for o in state.orders.iter().filter(|o| o.customer == customer).take(6) {
+        let stage = state
+            .flow
+            .iter()
+            .find(|s| s.id == o.stage_id)
+            .map(|s| s.name.as_str())
+            .unwrap_or("—");
+        out.push_str(&format!(
+            "{} · {} · {} 套 · {} · 阶段 {} · 进度 {}% · 交期 {}\n",
+            o.id,
+            o.product_name,
+            o.qty,
+            status_label(o.status.as_str()),
+            stage,
+            o.progress,
+            fmt_day(o.due_at)
+        ));
+    }
+    out
+}
+
+fn agent_chat(id: &str, req: &Request, ctx: &Ctx) -> Response {
+    agent_chat_as(id, req, ctx, None, true, None)
+}
+
+fn agent_chat_as(
+    id: &str,
+    req: &Request,
+    ctx: &Ctx,
+    actor: Option<ChatActor>,
+    allow_orders: bool,
+    extra: Option<String>,
+) -> Response {
+    let visitor = actor
+        .as_ref()
+        .map(|a| a.role == "visitor")
+        .unwrap_or(false);
+    let body = match req.json() {
+        Some(v) => v,
+        None => return bad("请求体必须是合法 JSON"),
+    };
+    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if message.is_empty() {
+        return bad("message 不能为空");
+    }
+    let (agent, kbs, vector_dir) = {
+        let st = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(agent) = st.doc().agents.iter().find(|a| a.id == id).cloned() else {
+            return Response::json(404, &json!({"error":"agent_not_found","message": id}));
+        };
+        let kbs: Vec<KnowledgeBase> = st
+            .doc()
+            .knowledge
+            .iter()
+            .filter(|k| agent.context.knowledge_ids.iter().any(|x| x == &k.id))
+            .cloned()
+            .collect();
+        (agent, kbs, st.dir().join("vector"))
+    };
+
+    let started = std::time::Instant::now();
+    let store = ma_studio::VectorStore::new(vector_dir.clone());
+    let mut hits = Vec::new();
+    for kb in &kbs {
+        if let Ok(mut h) = store.search(kb, &message, agent.context.top_k, true) {
+            hits.append(&mut h);
+        }
+    }
+    hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    hits.retain(|h| h.score > 0.01);
+    hits.truncate(agent.context.top_k.clamp(1, 8));
+    let mut context = String::new();
+    for h in &hits {
+        if context.chars().count() >= agent.context.max_chars {
+            break;
+        }
+        context.push_str(&format!("《{}·{}》{}\n\n", h.title, h.chunk_index, clip(&h.text, 500)));
+    }
+    if context.chars().count() > agent.context.max_chars {
+        context = clip(&context, agent.context.max_chars);
+    }
+
+    let state = ctx.store.lock().unwrap_or_else(|e| e.into_inner()).state().clone();
+    let route = crate::routing::plan(&message, &agent.tools, allow_orders);
+    let mut tool_results = Vec::new();
+    let mut http_tools = Vec::new();
+    for tool in agent
+        .tools
+        .iter()
+        .filter(|t| route.tools.iter().any(|id| id == &t.id))
+        .filter(|t| t.enabled && agent_tool_allowed(id, &t.id))
+        .filter(|t| allow_orders || !t.id.starts_with("orders"))
+    {
+        if tool.kind == "builtin" {
+            // 改账单必须显式给 JSON，不在普通问答里自动跑
+            if tool.id == "bills.write" && !message.trim_start().starts_with('{') {
+                continue;
+            }
+            if let Some(run) = run_builtin(tool, &message, &state, ctx, id) {
+                tool_results.push(run);
+            }
+        } else {
+            http_tools.push(tool.clone());
+        }
+    }
+    let mut cache = ctx.tool_cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (mut http_runs, _, merged) = tool_run::run_parallel(http_tools, message.clone(), cache.clone());
+    cache = merged;
+    *ctx.tool_cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
+    tool_results.append(&mut http_runs);
+    // 没查到东西的工具结果不注入提示词，避免“空结果”干扰模型
+    tool_results.retain(|t| !tool_result_empty(t));
+
+    let owner_key = actor.as_ref().and_then(owner_key_of);
+    let mem_vec = if owner_key.is_some() {
+        kbs.first()
+            .and_then(|kb| ma_studio::VectorStore::new(&vector_dir).embed_one(kb, &message).ok())
+    } else {
+        None
+    };
+    let mut mem_chars = 0usize;
+    let mut hist_chars = 0usize;
+    if let Some(owner) = &owner_key {
+        let (mem, hist) = {
+            let store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            store.context_for(id, owner, mem_vec.as_deref(), 700, 1200)
+        };
+        mem_chars = mem.chars().count();
+        hist_chars = hist.chars().count();
+        if !hist.is_empty() {
+            context.push_str("\n## 最近对话\n");
+            context.push_str(&hist);
+        }
+        if !mem.is_empty() {
+            context.push_str("\n## 长期记忆（回答部门情况、客户偏好、历史结论时必须先用这里）\n");
+            context.push_str(&mem);
+        }
+    }
+    if let Some(extra) = &extra {
+        if !extra.trim().is_empty() {
+            context.push_str("\n## 业务数据（真实，可直接引用）\n");
+            context.push_str(extra);
+            context.push('\n');
+        }
+    }
+
+    // 上下文硬上限 256k 字符：超了先丢最早的内容，只保留最近的检索/对话/记忆。
+    const CONTEXT_LIMIT_CHARS: usize = 256 * 1024;
+    if context.chars().count() > CONTEXT_LIMIT_CHARS {
+        context = tail_chars(&context, CONTEXT_LIMIT_CHARS.saturating_sub(2000));
+        context.push_str("\n（上下文超过 256k，较早的内容已压缩）\n");
+    }
+    let skills_dir = ctx.var_dir.join("skills");
+    let mut system = build_system(&agent, &context, &tool_results, &skills_dir);
+    if system.chars().count() > CONTEXT_LIMIT_CHARS {
+        context = tail_chars(&context, CONTEXT_LIMIT_CHARS / 2);
+        context.push_str("\n（上下文超过 256k，旧片段已压缩）\n");
+        system = build_system(&agent, &context, &tool_results, &skills_dir);
+    }
+    // Token 预算：按模型 tokenizer 计数，超预算先丢工具结果，再压上下文。
+    let budget = crate::tokenizer::budget(&agent.provider.model);
+    let reserve = agent.provider.max_tokens.max(512) as usize;
+    let mut context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
+    if context_tokens + reserve > budget {
+        system = build_system(&agent, &context, &[], &skills_dir);
+        context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
+    }
+    for _ in 0..4 {
+        if context_tokens + reserve <= budget {
+            break;
+        }
+        let keep = context.chars().count() / 2;
+        context = tail_chars(&context, keep);
+        context.push_str("\n（上下文超出 token 预算，旧片段已压缩）\n");
+        system = build_system(&agent, &context, &[], &skills_dir);
+        context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
+    }
+    let (answer, used, provider_error) = match prov::chat(&agent.provider, &system, &message) {
+        Ok(out) => (out.text, true, String::new()),
+        Err(e) => {
+            let reply = ma_brain::agent_reply(&state, id, &message);
+            (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+        }
+    };
+
+    let sources: Vec<Value> = hits
+        .iter()
+        .map(|h| json!({"docId": h.doc_id, "title": h.title, "chunkIndex": h.chunk_index, "score": h.score}))
+        .collect();
+    let latency_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+    // 对客页面不展示内核的模型错误细节，只给可用的答案；错误仍留在监控留档里。
+    // 对客与员工页面都不展示内核的模型错误细节，错误留在监控留档里。
+    let mut shown_answer = answer
+        .split("（未调用模型：")
+        .next()
+        .unwrap_or(&answer)
+        .trim_end()
+        .to_string();
+    // 零件单价没录入时，模型偶尔会自己编金额：按工具提示直接抹掉数字
+    let part_names: Vec<String> = tool_results
+        .iter()
+        .filter(|t| t.id == "parts.lookup")
+        .flat_map(|t| {
+            serde_json::from_str::<Value>(&t.body)
+                .ok()
+                .and_then(|v| {
+                    v.get("parts").and_then(|p| p.as_array()).map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    let part_prices: Vec<(String, f64)> = tool_results
+        .iter()
+        .filter(|t| t.id == "parts.lookup")
+        .flat_map(|t| {
+            serde_json::from_str::<Value>(&t.body)
+                .ok()
+                .and_then(|v| {
+                    v.get("parts").and_then(|p| p.as_array()).map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| {
+                                Some((
+                                    x.get("name")?.as_str()?.to_string(),
+                                    x.get("cost")?.as_f64().unwrap_or(0.0),
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    if !part_names.is_empty()
+        && tool_results
+            .iter()
+            .any(|t| t.id == "parts.lookup" && t.body.contains("禁止报任何金额"))
+    {
+        shown_answer = scrub_part_prices(&shown_answer, &part_names);
+    }
+    // 模型可能把 A 的价写到 B 上：按工具里的 name→cost 逐句校正
+    if !part_prices.is_empty() {
+        shown_answer = fix_part_prices(&shown_answer, &part_prices);
+    }
+    // 小模型偶尔会拒绝回答「部门最近在聊什么」：记忆已经取到了，就直接用摘要回答。
+    if shown_answer.contains("无法查询") || shown_answer.contains("没有工具") || shown_answer.contains("没有权限") {
+        if let Some(body) = tool_results
+            .iter()
+            .find(|t| t.id == "memory.read" && t.body.contains("【"))
+            .map(|t| t.body.clone())
+        {
+            let digest: Vec<&str> = body
+                .lines()
+                .filter(|l| l.contains('【') || l.starts_with("1.") || l.starts_with("2.") || l.starts_with("3."))
+                .take(4)
+                .collect();
+            if !digest.is_empty() {
+                shown_answer = format!(
+                    "根据管理员 agent 汇总的部门记忆：\n{}\n（需要展开哪一条，我可以按部门继续整理。）",
+                    digest.join("\n")
+                );
+            }
+        }
+    }
+    if let Some(who) = actor {
+        let traces: Vec<monitor::ToolTrace> = tool_results
+            .iter()
+            .map(|t| monitor::ToolTrace {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                ms: t.ms,
+                ok: t.ok,
+                cached: t.cached,
+            })
+            .collect();
+        let at = monitor::now_ms();
+        let entry = monitor::ChatEntry {
+            id: format!("c_{at}"),
+            at,
+            role: who.role.to_string(),
+            name: who.name,
+            staff_id: who.staff_id,
+            customer_id: who.customer_id,
+            dept_id: who.dept_id,
+            dept_name: who.dept_name,
+            question: clip(&message, 400),
+            answer: clip(&answer, 1600),
+            model: agent.provider.model.clone(),
+            used,
+            latency_ms,
+            context_chars: context.chars().count(),
+            sources: sources.len(),
+            tools: traces,
+            error: provider_error.clone(),
+        };
+        if let Err(e) = ctx.appdb.archive_chat(&entry) {
+            eprintln!("聊天留档失败：{e}");
+        }
+        if let Ok(mut mon) = ctx.monitor.lock() {
+            mon.push(entry);
+        }
+    }
+    if let Some(owner) = &owner_key {
+        let mut store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+        store.push_turn(owner, id, "user", &message);
+        store.push_turn(owner, id, "assistant", &shown_answer);
+        if let Some(fact) = memory::extract_memory(&message) {
+            store.remember(id, owner, "agent", &fact, mem_vec.clone().unwrap_or_default());
+        }
+    }
+    Response::json(
+        200,
+        &json!({
+            "object": "agent.chat",
+            "agent": id,
+            "answer": shown_answer,
+            "provider": {
+                "used": used,
+                "vendor": agent.provider.vendor,
+                "model": agent.provider.model,
+                "error": provider_error,
+            },
+            "sources": sources,
+            "contextChars": context.chars().count(),
+            "memory": {
+                "longTermChars": mem_chars,
+                "historyChars": hist_chars,
+            },
+            "tools": tool_results,
+            "routing": route,
+            "contextTokens": context_tokens,
+            "tokenBudget": budget,
+            "latencyMs": latency_ms,
+        }),
+    )
+}
+
+
+/* ------------------------------------------------------------ 门户 / 登录 */
+
+/// 向导是否已完成（读 studio 的设置）。
+fn wizard_done(ctx: &Ctx) -> bool {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    studio.doc().settings.wizard_done
+}
+
+fn cookie_value(req: &Request, name: &str) -> Option<String> {
+    let raw = req.header("cookie")?;
+    for part in raw.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn current_login(req: &Request, ctx: &Ctx) -> Option<LoginInfo> {
+    let token = cookie_value(req, "ma_sid")?;
+    let now = ma_model::now_ms();
+    let expired = {
+        let meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.get(&token).map(|item| item.expires_at <= now).unwrap_or(false)
+    };
+    if expired {
+        {
+            let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.remove(&token);
+        }
+        {
+            let mut meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner());
+            meta.remove(&token);
+        }
+        persist_sessions(ctx);
+        return None;
+    }
+    let sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    sessions.get(&token).cloned()
+}
+
+fn is_owner(req: &Request, ctx: &Ctx) -> bool {
+    current_login(req, ctx)
+        .map(|i| i.role == LoginRole::Owner)
+        .unwrap_or(false)
+}
+
+fn home_for(role: LoginRole) -> &'static str {
+    match role {
+        LoginRole::Owner => "/studio/",
+        LoginRole::Employee => "/workspace/",
+        LoginRole::Customer => "/customer/",
+    }
+}
+
+/// 账号库登录结果 → 会话信息（部门名、客户公司仍以 studio 为准，兼容老数据）。
+fn login_from_db(doc: &ma_studio::Studio, u: appdb::DbUser) -> LoginInfo {
+    let wizard_done = doc.settings.wizard_done;
+    match u.kind.as_str() {
+        "owner" => LoginInfo {
+            role: LoginRole::Owner,
+            name: "管理员".into(),
+            staff_id: String::new(),
+            dept_id: String::new(),
+            dept_name: String::new(),
+            customer_id: String::new(),
+            customer_name: String::new(),
+            must_change_password: doc.settings.must_change_password,
+            wizard_done,
+        },
+        "employee" => {
+            let found = doc.agents.iter().find_map(|a| {
+                a.staff
+                    .iter()
+                    .find(|s| s.account == u.account)
+                    .map(|s| (a, s))
+            });
+            match found {
+                Some((a, st)) => LoginInfo {
+                    role: LoginRole::Employee,
+                    name: st.name.clone(),
+                    staff_id: st.id.clone(),
+                    dept_id: a.id.clone(),
+                    dept_name: a.name.clone(),
+                    customer_id: String::new(),
+                    customer_name: String::new(),
+                    must_change_password: false,
+                    wizard_done,
+                },
+                None => LoginInfo {
+                    role: LoginRole::Employee,
+                    name: u.name,
+                    staff_id: u.db_id.clone(),
+                    dept_id: String::new(),
+                    dept_name: u.company,
+                    customer_id: String::new(),
+                    customer_name: String::new(),
+                    must_change_password: false,
+                    wizard_done,
+                },
+            }
+        }
+        _ => {
+            let found = doc.customers.iter().find(|c| c.account == u.account);
+            match found {
+                Some(c) => LoginInfo {
+                    role: LoginRole::Customer,
+                    name: c.contact.clone(),
+                    staff_id: String::new(),
+                    dept_id: String::new(),
+                    dept_name: String::new(),
+                    customer_id: c.id.clone(),
+                    customer_name: c.company.clone(),
+                    must_change_password: false,
+                    wizard_done,
+                },
+                None => LoginInfo {
+                    role: LoginRole::Customer,
+                    name: u.name,
+                    staff_id: String::new(),
+                    dept_id: String::new(),
+                    dept_name: String::new(),
+                    customer_id: u.db_id.clone(),
+                    customer_name: u.company,
+                    must_change_password: false,
+                    wizard_done,
+                },
+            }
+        }
+    }
+}
+
+/// 把 studio 里刚改过的账号镜像到账号库（失败只打日志，不阻断 UI）。
+fn sync_accounts(ctx: &Ctx) {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = ctx.appdb.sync_accounts(studio.doc()) {
+        eprintln!("账号同步失败：{e}");
+    }
+}
+
+fn new_token() -> String {
+    ma_studio::random_token()
+}
+
+fn persist_sessions(ctx: &Ctx) {
+    let sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    crate::session::save(&ctx.var_dir, &sessions, &meta);
+}
+
+fn store_session(ctx: &Ctx, token: &str, info: LoginInfo, remember: bool) {
+    {
+        let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.insert(token.to_string(), info);
+    }
+    {
+        let mut meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.insert(
+            token.to_string(),
+            crate::session::Meta {
+                expires_at: crate::session::expiry_ms(),
+                remember,
+            },
+        );
+    }
+    persist_sessions(ctx);
+}
+
+fn attach_session(res: &mut Response, token: &str, remember: bool) {
+    res.headers.push((
+        "Set-Cookie".into(),
+        crate::session::cookie(token, remember),
+    ));
+    res.headers
+        .push(("Cache-Control".into(), "no-store".into()));
+}
+
+fn redirect(loc: &str) -> Response {
+    let mut res = Response::text(302, "text/plain; charset=utf-8", "");
+    res.headers.push(("Location".into(), loc.to_string()));
+    res.headers.push(("Cache-Control".into(), "no-store".into()));
+    res
+}
+
+fn unauthorized(message: &str) -> Response {
+    Response::json(401, &json!({"error":"unauthorized","message":message}))
+}
+
+fn setup_status(ctx: &Ctx) -> Response {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let st = &studio.doc().settings;
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "setup": st.wizard_done,
+            "company": st.company,
+            "adminAccount": st.admin_account,
+            "mustChangePassword": st.must_change_password,
+            "portalReady": ctx.web_root.join("welcome/index.html").is_file(),
+            "webReady": ctx.web_root.join("index.html").is_file(),
+        }),
+    )
+}
+
+fn setup_preview(ctx: &Ctx) -> Response {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = studio.doc();
+    if doc.settings.wizard_done {
+        return Response::json(
+            409,
+            &json!({"error":"already_setup","message":"向导已经完成，请直接登录"}),
+        );
+    }
+    let agents: Vec<Value> = doc
+        .agents
+        .iter()
+        .map(|a| {
+            json!({
+                "id": a.id,
+                "name": a.name,
+                "role": a.role,
+                "enabled": a.enabled,
+                "staff": a.staff.iter().map(|s| json!({
+                    "name": s.name, "account": s.account, "title": s.title, "phone": s.phone
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let workflows: Vec<Value> = doc
+        .workflows
+        .iter()
+        .map(|w| json!({"id": w.id, "name": w.name, "enabled": w.enabled, "steps": w.steps.len()}))
+        .collect();
+    let project = doc.sql_projects.first().map(|p| {
+        json!({"id": p.id, "name": p.name, "purpose": p.purpose, "tables": p.tables.len()})
+    });
+    let customers: Vec<Value> = doc
+        .customers
+        .iter()
+        .map(|c| json!({"name": c.name, "contact": c.contact, "phone": c.phone, "account": c.account, "folders": c.folders}))
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "company": doc.settings.company,
+            "adminAccount": doc.settings.admin_account,
+            "agents": agents,
+            "workflows": workflows,
+            "project": project,
+            "customers": customers,
+            "defaultFolders": ["01 合同", "02 订单", "03 技术资料", "04 售后工单", "05 沟通记录"],
+        }),
+    )
+}
+
+fn setup_apply(req: &Request, ctx: &Ctx) -> Response {
+    let body: SetupRequest = match serde_json::from_slice(&req.body) {
+        Ok(v) => v,
+        Err(e) => {
+            return Response::json(
+                400,
+                &json!({"error":"invalid_request","message": format!("请求体不是合法 JSON：{e}")}),
+            )
+        }
+    };
+    if body.password.chars().count() < 6 {
+        return Response::json(
+            400,
+            &json!({"error":"weak_password","message":"管理员密码至少 6 位"}),
+        );
+    }
+    let password = body.password.clone();
+    {
+        let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        if studio.doc().settings.wizard_done {
+            return Response::json(
+                409,
+                &json!({"error":"already_setup","message":"向导已经完成，不能重复初始化"}),
+            );
+        }
+        if let Err(e) = studio.apply_setup(body) {
+            return Response::json(400, &json!({"error":"setup_failed","message": e}));
+        }
+    }
+    sync_accounts(ctx);
+    let info = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        studio.login_owner("", &password)
+    };
+    match info {
+        Some(info) => {
+            let token = new_token();
+            store_session(ctx, &token, info.clone(), true);
+            let mut res = Response::json(
+                200,
+                &json!({"ok":true,"user":info,"redirect":"/studio/"}),
+            );
+            attach_session(&mut res, &token, true);
+            res
+        }
+        None => Response::json(
+            500,
+            &json!({"error":"login_failed","message":"初始化完成，但自动登录失败，请到 /login 手动登录"}),
+        ),
+    }
+}
+
+fn auth_login(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct LoginBody {
+        account: String,
+        password: String,
+        remember: Option<bool>,
+    }
+    let body: LoginBody = serde_json::from_slice(&req.body).unwrap_or_default();
+    let account = body.account.trim();
+    if account.is_empty() || body.password.is_empty() {
+        return Response::json(
+            400,
+            &json!({"error":"missing_fields","message":"账号与密码都要填"}),
+        );
+    }
+    // 账号库（staff/client/admin）是登录的第一来源；studio 文档只做兜底
+    let from_db = ctx
+        .appdb
+        .authenticate(account, &body.password)
+        .map(|u| {
+            let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+            login_from_db(studio.doc(), u)
+        });
+    let info = match from_db {
+        Some(info) => Some(info),
+        None => {
+            // 账号库已有该账号但密码错/已停用：不再回退 studio，避免注销后还能登录
+            if ctx.appdb.account_state(account).is_some() {
+                None
+            } else {
+                let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+                studio
+                    .login_owner(account, &body.password)
+                    .or_else(|| studio.login_staff(account, &body.password))
+                    .or_else(|| studio.login_customer(account, &body.password))
+            }
+        }
+    };
+    match info {
+        Some(info) => {
+            let remember = body.remember.unwrap_or(true);
+            let token = new_token();
+            store_session(ctx, &token, info.clone(), remember);
+            let target = home_for(info.role);
+            let mut res = Response::json(
+                200,
+                &json!({"ok":true,"user":info,"redirect":target,"remember": remember}),
+            );
+            attach_session(&mut res, &token, remember);
+            res
+        }
+        None => Response::json(
+            401,
+            &json!({"error":"bad_credentials","message":"账号或密码不对。初始口令见向导，或问管理员重置。"}),
+        ),
+    }
+}
+
+fn auth_remember(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Body {
+        remember: bool,
+    }
+    let token = match cookie_value(req, "ma_sid") {
+        Some(token) => token,
+        None => return unauthorized("未登录"),
+    };
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    store_session(ctx, &token, info, body.remember);
+    let mut res = Response::json(200, &json!({"ok": true, "remember": body.remember, "days": 30}));
+    attach_session(&mut res, &token, body.remember);
+    res
+}
+
+fn auth_logout(req: &Request, ctx: &Ctx) -> Response {
+    if let Some(token) = cookie_value(req, "ma_sid") {
+        {
+            let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.remove(&token);
+        }
+        {
+            let mut meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner());
+            meta.remove(&token);
+        }
+        persist_sessions(ctx);
+    }
+    let mut res = Response::json(200, &json!({"ok":true}));
+    res.headers.push((
+        "Set-Cookie".into(),
+        "ma_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".into(),
+    ));
+    res.headers.push(("Cache-Control".into(), "no-store".into()));
+    res
+}
+
+fn auth_me(req: &Request, ctx: &Ctx) -> Response {
+    match current_login(req, ctx) {
+        Some(info) => {
+            let target = home_for(info.role);
+            Response::json(200, &json!({"ok":true,"user":info,"redirect":target}))
+        }
+        None => unauthorized("未登录"),
+    }
+}
+
+fn auth_password(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct PwdBody {
+        current: String,
+        #[serde(alias = "newPassword", alias = "next")]
+        new_password: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Owner {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"目前只有管理员能在这里改密码"}),
+        );
+    }
+    let body: PwdBody = serde_json::from_slice(&req.body).unwrap_or_default();
+    if body.new_password.chars().count() < 6 {
+        return Response::json(400, &json!({"error":"weak_password","message":"新密码至少 6 位"}));
+    }
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let account = studio.doc().settings.admin_account.clone();
+    if studio.login_owner(&account, &body.current).is_none() {
+        return Response::json(401, &json!({"error":"bad_password","message":"当前密码不对"}));
+    }
+    let outcome = studio.set_admin_password(&body.new_password);
+    drop(studio);
+    if outcome.is_ok() {
+        sync_accounts(ctx);
+    }
+    match outcome {
+        Ok(()) => Response::json(200, &json!({"ok":true})),
+        Err(e) => Response::json(400, &json!({"error":"weak_password","message": e})),
+    }
+}
+
+fn me_overview(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role == LoginRole::Customer {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = studio.doc();
+        let Some(c) = doc.customers.iter().find(|c| c.id == info.customer_id) else {
+            return Response::json(
+                404,
+                &json!({"error":"customer_missing","message":"客户档案已不存在，请联系销售"}),
+            );
+        };
+        let dbp = ctx.appdb.customer_profile(&c.id, &c.company).unwrap_or_else(|| json!({}));
+        let pick = |key: &str, fallback: &str| {
+            dbp.get(key).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).unwrap_or(fallback).to_string()
+        };
+        return Response::json(
+            200,
+            &json!({
+                "ok": true,
+                "company": doc.settings.company,
+                "user": info,
+                "customer": {
+                    "id": c.id, "name": c.name, "company": c.company,
+                    "contact": pick("contact", &c.contact), "phone": pick("phone", &c.phone),
+                    "email": pick("email", ""), "address": pick("address", ""),
+                    "account": pick("account", &c.account), "folders": c.folders,
+                    "updatedAt": c.updated_at,
+                },
+            }),
+        );
+    }
+    if info.role != LoginRole::Employee {
+        return Response::json(
+            403,
+            &json!({"error":"not_employee","message":"管理员请用工作台 /studio/"}),
+        );
+    }
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = studio.doc();
+    let agent = doc.agents.iter().find(|a| a.id == info.dept_id);
+    let Some(agent) = agent else {
+        return Response::json(404, &json!({"error":"dept_missing","message":"你所属的部门已不存在"}));
+    };
+    let workflows: Vec<Value> = doc
+        .workflows
+        .iter()
+        .filter(|w| w.enabled)
+        .map(|w| json!({"id": w.id, "name": w.name, "steps": w.steps.len()}))
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "company": doc.settings.company,
+            "user": info,
+            "agent": serde_json::to_value(agent).unwrap_or(Value::Null),
+            "workflows": workflows,
+            "customers": doc.customers.iter().map(|c| json!({
+                "name": c.name, "contact": c.contact, "phone": c.phone
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+fn stage_owner(stage: &str) -> &'static str {
+    match stage {
+        "接单与选型" => "cs",
+        "核价与信用" => "finance",
+        "采购与齐套" => "procurement",
+        "量产与质检" => "manufacturing",
+        "发运与签收" => "delivery",
+        _ => "cs",
+    }
+}
+
+fn status_label(code: &str) -> &'static str {
+    match code {
+        "unpaid" => "待付款",
+        "making" => "生产中",
+        "ready" => "待交付",
+        "aftersales" => "售后中",
+        "done" => "已完成",
+        _ => "处理中",
+    }
+}
+
+fn staff_doc(ctx: &Ctx) -> Value {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    serde_json::to_value(studio.doc()).unwrap_or(Value::Null)
+}
+
+fn staff_add(agent_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let body = req.json().unwrap_or(Value::Null);
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let account = body.get("account").and_then(|v| v.as_str()).unwrap_or("");
+    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let phone = body.get("phone").and_then(|v| v.as_str()).unwrap_or("");
+    let password = body
+        .get("password")
+        .and_then(|v| v.as_str())
+        .unwrap_or("123456");
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.add_staff(agent_id, name, account, phone, title, password);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"staff_add_failed","message": e})),
+    }
+}
+
+fn staff_update(agent_id: &str, staff_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let body = req.json().unwrap_or(Value::Null);
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let account = body.get("account").and_then(|v| v.as_str()).unwrap_or("");
+    let phone = body.get("phone").and_then(|v| v.as_str()).unwrap_or("");
+    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.update_staff(agent_id, staff_id, name, account, phone, title);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"staff_update_failed","message": e})),
+    }
+}
+
+fn staff_password(agent_id: &str, staff_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let body = req.json().unwrap_or(Value::Null);
+    let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.set_staff_password(agent_id, staff_id, password);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"staff_password_failed","message": e})),
+    }
+}
+
+fn staff_toggle(agent_id: &str, staff_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let body = req.json().unwrap_or(Value::Null);
+    let enabled = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.set_staff_enabled(agent_id, staff_id, enabled);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"staff_toggle_failed","message": e})),
+    }
+}
+
+fn staff_delete(agent_id: &str, staff_id: &str, ctx: &Ctx) -> Response {
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.delete_staff(agent_id, staff_id);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"staff_delete_failed","message": e})),
+    }
+}
+
+fn customer_password(customer_id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let body = req.json().unwrap_or(Value::Null);
+    let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = studio.set_customer_password(customer_id, password);
+    drop(studio);
+    match outcome {
+        Ok(()) => {
+            sync_accounts(ctx);
+            Response::json(200, &json!({"ok": true, "doc": staff_doc(ctx)}))
+        }
+        Err(e) => Response::json(400, &json!({"error":"customer_password_failed","message": e})),
+    }
+}
+
+/// 员工自己改密码（登录态）。
+fn me_profile(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer {
+        return Response::json(403, &json!({"error":"not_customer","message":"只有客户账号有个人资料"}));
+    }
+    match ctx.appdb.customer_profile(&info.customer_id, &info.customer_name) {
+        Some(p) => Response::json(200, &json!({"ok":true,"profile":p})),
+        None => Response::json(404, &json!({"error":"customer_missing","message":"客户资料不存在"})),
+    }
+}
+
+fn me_profile_update(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Body {
+        contact: String,
+        phone: String,
+        email: String,
+        address: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer {
+        return Response::json(403, &json!({"error":"not_customer","message":"只有客户账号可以改个人资料"}));
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    if let Err(e) = ctx.appdb.update_customer_profile(
+        &info.customer_id,
+        &info.customer_name,
+        &body.contact,
+        &body.phone,
+        &body.email,
+        &body.address,
+    ) {
+        return Response::json(400, &json!({"error":"profile_update_failed","message":e}));
+    }
+    Response::json(200, &json!({"ok":true,"profile": ctx.appdb.customer_profile(&info.customer_id, &info.customer_name)}))
+}
+
+fn me_cancel(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Body {
+        password: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer {
+        return Response::json(403, &json!({"error":"not_customer","message":"只有客户账号可以注销"}));
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    if let Err(e) = ctx.appdb.cancel_customer(&info.customer_id, &info.customer_name, &body.password) {
+        return Response::json(400, &json!({"error":"cancel_failed","message":e}));
+    }
+    {
+        let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, v| v.customer_id != info.customer_id);
+    }
+    {
+        let sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let mut meta = ctx.session_meta.lock().unwrap_or_else(|e| e.into_inner());
+        meta.retain(|token, _| sessions.contains_key(token));
+    }
+    persist_sessions(ctx);
+    let mut res = Response::json(200, &json!({"ok":true,"message":"账号已注销"}));
+    res.headers.push((
+        "Set-Cookie".into(),
+        "ma_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".into(),
+    ));
+    res.headers.push(("Cache-Control".into(), "no-store".into()));
+    res
+}
+
+fn me_password(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Pwd {
+        current: String,
+        #[serde(alias = "newPassword")]
+        new_password: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    let body: Pwd = serde_json::from_slice(&req.body).unwrap_or_default();
+    let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = match info.role {
+        LoginRole::Employee => {
+            studio.change_staff_password(&info.staff_id, &body.current, &body.new_password)
+        }
+        LoginRole::Customer => {
+            studio.change_customer_password(&info.customer_id, &body.current, &body.new_password)
+        }
+        LoginRole::Owner => {
+            return Response::json(
+                403,
+                &json!({"error":"forbidden","message":"管理员请用 /api/v1/auth/password"}),
+            )
+        }
+    };
+    if outcome.is_ok() {
+        drop(studio);
+        sync_accounts(ctx);
+    }
+    match outcome {
+        Ok(()) => Response::json(200, &json!({"ok": true})),
+        Err(e) => Response::json(
+            400,
+            &json!({"error":"password_failed","message": e}),
+        ),
+    }
+}
+
+fn workbench_templates() -> Response {
+    let ids = ["cs", "finance", "procurement", "manufacturing", "delivery", "admin", "custom"];
+    let data: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            let w = ma_studio::preset_workbench(id);
+            json!({"agentId": id, "workbench": w})
+        })
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "layouts": [
+                {"id":"three-pane","name":"三栏：文件 / 编辑 / 对话"},
+                {"id":"split","name":"双栏：工作区 / 对话"},
+                {"id":"editor-first","name":"编辑器优先"},
+                {"id":"board-first","name":"看板优先"}
+            ],
+            "modules": [
+                {"id":"files","name":"文件树"},{"id":"editor","name":"编辑器"},
+                {"id":"chat","name":"Agent 对话"},{"id":"orders","name":"订单"},
+                {"id":"sql","name":"SQL"},{"id":"approvals","name":"审批"},
+                {"id":"knowledge","name":"知识库"},{"id":"monitor","name":"监控"},
+                {"id":"map","name":"物流地图"},{"id":"terminal","name":"终端"}
+            ],
+            "previewPlugins": [
+                {"id":"text","name":"文本 / Markdown","exts":["txt","md"]},
+                {"id":"image","name":"图片","exts":["png","jpg","jpeg","webp","svg"]},
+                {"id":"pdf","name":"PDF","exts":["pdf"]},
+                {"id":"office","name":"Office","exts":["docx","xlsx","pptx"]},
+                {"id":"data","name":"CSV / JSON","exts":["csv","json"]},
+                {"id":"cad","name":"CAD / 3D","exts":["dwg","dxf","step","stp"]}
+            ],
+            "templates": data
+        }),
+    )
+}
+
+fn workbench_generate(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Body {
+        agent_id: String,
+        template: String,
+        layout: String,
+        modules: Vec<String>,
+        preview_types: Vec<String>,
+        custom_extensions: Vec<String>,
+        theme: String,
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    let allowed_layouts = ["three-pane", "split", "editor-first", "board-first"];
+    let allowed_modules = ["files", "editor", "chat", "orders", "sql", "approvals", "knowledge", "monitor", "map", "terminal"];
+    let base = if !body.template.trim().is_empty() {
+        ma_studio::preset_workbench(body.template.trim())
+    } else {
+        ma_studio::preset_workbench(if body.agent_id.trim().is_empty() { "custom" } else { body.agent_id.trim() })
+    };
+    let layout = if allowed_layouts.contains(&body.layout.trim()) { body.layout.trim().to_string() } else { base.layout.clone() };
+    let mut modules: Vec<String> = body
+        .modules
+        .into_iter()
+        .filter(|m| allowed_modules.contains(&m.as_str()))
+        .collect();
+    modules.sort();
+    modules.dedup();
+    if modules.is_empty() {
+        modules = base.modules.clone();
+    }
+    let mut preview_types: Vec<String> = body
+        .preview_types
+        .into_iter()
+        .chain(body.custom_extensions.into_iter())
+        .map(|x| x.trim().trim_start_matches('.').to_lowercase())
+        .filter(|x| !x.is_empty() && x.len() <= 12 && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .collect();
+    preview_types.sort();
+    preview_types.dedup();
+    if preview_types.is_empty() {
+        preview_types = base.preview_types.clone();
+    }
+    let file_plugin = if preview_types.iter().any(|x| ["dwg", "dxf", "step", "stp"].contains(&x.as_str())) {
+        "cad"
+    } else if preview_types.iter().any(|x| ["docx", "xlsx", "pptx"].contains(&x.as_str())) {
+        "office"
+    } else {
+        "builtin"
+    };
+    let wb = ma_studio::Workbench {
+        template: if body.template.trim().is_empty() { "admin-generated".into() } else { body.template.trim().to_string() },
+        layout,
+        modules,
+        file_plugin: file_plugin.into(),
+        preview_types,
+        custom_extensions: vec![],
+        theme: if body.theme.trim().is_empty() { base.theme.clone() } else { body.theme.trim().to_string() },
+        generated_by: "admin-agent".into(),
+    };
+    let agent_id = body.agent_id.trim();
+    if !agent_id.is_empty() {
+        let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(agent) = studio.doc().agents.iter().find(|a| a.id == agent_id).cloned() {
+            let mut agent = agent;
+            agent.workbench = wb.clone();
+            if let Err(e) = studio.upsert_agent(agent) {
+                return Response::json(500, &json!({"error":"workbench_save_failed","message":e}));
+            }
+        }
+    }
+    Response::json(200, &json!({"ok":true,"workbench":wb,"generatedBy":"admin-agent"}))
+}
+
+fn local_skills(ctx: &Ctx) -> Response {
+    let root = ctx.var_dir.join("skills");
+    let mut items = Vec::new();
+    let mut push_skill = |path: &Path, rel: String| {
+        if !path.is_file() {
+            return;
+        }
+        let raw = std::fs::read_to_string(path).unwrap_or_default();
+        let mut title = String::new();
+        let mut desc = String::new();
+        for line in raw.lines().take(80) {
+            let t = line.trim();
+            if t.is_empty() || t == "---" {
+                continue;
+            }
+            if t.starts_with("# ") && title.is_empty() {
+                title = t.trim_start_matches('#').trim().to_string();
+                continue;
+            }
+            if (t.starts_with("name:") || t.starts_with("title:")) && title.is_empty() {
+                title = t.splitn(2, ':').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
+                continue;
+            }
+            if !t.starts_with('#') && !t.starts_with("- ") && !t.starts_with("* ") && desc.is_empty() {
+                desc = t.chars().take(160).collect();
+            }
+        }
+        let dir_name = rel
+            .trim_end_matches("/SKILL.md")
+            .trim_end_matches(".md")
+            .to_string();
+        let name = if dir_name.is_empty() { "根目录技能".into() } else { dir_name };
+        let updated = path
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        items.push(json!({
+            "name": name,
+            "title": if title.is_empty() { name.clone() } else { title },
+            "desc": desc,
+            "path": rel,
+            "bytes": raw.len(),
+            "updatedAt": updated,
+        }));
+    };
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                let skill = path.join("SKILL.md");
+                if skill.is_file() {
+                    let rel = format!("{}/SKILL.md", e.file_name().to_string_lossy());
+                    push_skill(&skill, rel);
+                }
+            } else if path.extension().map(|x| x == "md").unwrap_or(false) {
+                let rel = e.file_name().to_string_lossy().to_string();
+                push_skill(&path, rel);
+            }
+        }
+    }
+    items.sort_by(|a, b| a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or("")));
+    // 标记每个本地技能被哪些 agent 引用
+    let assigned: Vec<(String, Vec<String>)> = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        studio
+            .doc()
+            .agents
+            .iter()
+            .map(|a| {
+                let paths: Vec<String> = a
+                    .skills
+                    .iter()
+                    .filter_map(|s| s.config.trim().strip_prefix("file:").map(|x| x.trim().to_string()))
+                    .collect();
+                (a.id.clone(), paths)
+            })
+            .collect()
+    };
+    for item in items.iter_mut() {
+        let path = item["path"].as_str().unwrap_or("");
+        let who: Vec<&str> = assigned
+            .iter()
+            .filter(|(_, paths)| paths.iter().any(|p| p == path))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert("assignedAgents".into(), json!(who));
+        }
+    }
+    Response::json(200, &json!({"ok":true,"root":"kernel/var/skills","count":items.len(),"data":items}))
+}
+
+fn workflow_handoff(req: &Request, workflow_id: &str, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Body {
+        step_id: String,
+        payload: Value,
+        note: String,
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    if body.step_id.trim().is_empty() {
+        return bad("缺少 stepId");
+    }
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = studio.doc();
+    let Some(wf) = doc.workflows.iter().find(|w| w.id == workflow_id) else {
+        return Response::json(404, &json!({"error":"workflow_missing","message":"工作流不存在"}));
+    };
+    let Some((idx, step)) = wf
+        .steps
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.id == body.step_id)
+    else {
+        return Response::json(404, &json!({"error":"step_missing","message":"工作流步骤不存在"}));
+    };
+    let to_agent = if !step.handoff_to.trim().is_empty() {
+        step.handoff_to.trim().to_string()
+    } else {
+        wf.steps
+            .iter()
+            .skip(idx + 1)
+            .find(|s| s.enabled)
+            .map(|s| s.agent_id.clone())
+            .unwrap_or_else(|| step.agent_id.clone())
+    };
+    let to_name = doc
+        .agents
+        .iter()
+        .find(|a| a.id == to_agent)
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| to_agent.clone());
+    let from_name = doc
+        .agents
+        .iter()
+        .find(|a| a.id == step.agent_id)
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| step.agent_id.clone());
+    let payload = match body.payload {
+        Value::Object(m) => m,
+        Value::Null => serde_json::Map::new(),
+        _ => return bad("payload 必须是对象，例如 {\"customer\":\"东岭工程机械\"}"),
+    };
+    let (checks, issues) = crate::handoff::evaluate(&step.handoff_required, &step.handoff_accept, &payload);
+    let accepted = issues.is_empty();
+    let at = ma_model::now_ms();
+    let record = crate::handoff::HandoffRecord {
+        id: format!("ho_{at}_{}", step.id),
+        workflow_id: wf.id.clone(),
+        step_id: step.id.clone(),
+        step_name: step.name.clone(),
+        from_agent: step.agent_id.clone(),
+        to_agent: to_agent.clone(),
+        status: if accepted { "accepted".into() } else { "returned".into() },
+        payload: Value::Object(payload),
+        issues: issues.clone(),
+        checks: checks.clone(),
+        note: body.note.trim().to_string(),
+        at,
+    };
+    {
+        let mut store = ctx.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        store.push(record.clone());
+    }
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "accepted": accepted,
+            "status": record.status,
+            "fromAgent": step.agent_id,
+            "fromName": from_name,
+            "toAgent": to_agent,
+            "toName": to_name,
+            "issues": issues,
+            "checks": checks,
+            "note": if accepted { "接收方检查通过，已接手。".to_string() } else { "接收方检查未通过，已退回提交方，请按问题清单修改后重交。".to_string() },
+            "record": record,
+        }),
+    )
+}
+
+fn me_orders(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    // 订单以 bill 表为准（SQL 项目「订单bill」），extra 里保留页面要的场景/事件等字段
+    let rows = ctx.appdb.bills(None).unwrap_or_default();
+    if !rows.is_empty() {
+        let flow: Vec<(String, String)> = {
+            let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+            store
+                .state()
+                .flow
+                .iter()
+                .map(|s| (s.id.clone(), s.name.clone()))
+                .collect()
+        };
+        let mut data: Vec<Value> = rows
+            .iter()
+            .filter(|b| match info.role {
+                LoginRole::Owner => true,
+                LoginRole::Employee => stage_owner(&b.stage) == info.dept_id.as_str(),
+                LoginRole::Customer => {
+                    (!b.company.is_empty() && b.company == info.customer_name)
+                        || (!b.client_account.is_empty() && b.client_account == info.customer_id)
+                }
+            })
+            .map(|b| {
+                let mut v = bill_value(b, &flow);
+                if let Some(obj) = v.as_object_mut() {
+                    let wos = ctx.appdb.work_orders(&b.bill_no).unwrap_or_default();
+                    obj.insert("workOrders".into(), json!(wos));
+                }
+                v
+            })
+            .collect();
+        // 新建订单先写 state，SQL 账单同步前也要能在客户进度里看到。
+        if info.role == LoginRole::Customer {
+            let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+            let state = store.state();
+            for o in state.orders.iter().filter(|o| {
+                o.customer_id == info.customer_id || o.customer == info.customer_name
+            }) {
+                let id = o.id.clone();
+                let key = id.trim_start_matches('P').trim_start_matches('b');
+                if data.iter().any(|v| {
+                    let other = v.get("billId").and_then(|x| x.as_str()).or_else(|| v.get("id").and_then(|x| x.as_str())).unwrap_or("");
+                    let same_id = other == id || other.trim_start_matches('P').trim_start_matches('b') == key;
+                    let same_business = v.get("customer").and_then(|x| x.as_str()) == Some(o.customer.as_str())
+                        && v.get("amount").and_then(|x| x.as_i64()) == Some(o.amount)
+                        && v.get("qty").and_then(|x| x.as_i64()) == Some(o.qty)
+                        && v.get("createdAt").and_then(|x| x.as_i64()) == Some(o.created_at);
+                    same_id || same_business
+                }) {
+                    continue;
+                }
+                let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
+                if let Some(obj) = v.as_object_mut() {
+                    let stage = state.flow.iter().find(|s| s.id == o.stage_id).map(|s| s.name.clone()).unwrap_or_default();
+                    obj.insert("billId".into(), json!(id));
+                    obj.insert("stageName".into(), json!(stage));
+                    obj.insert("statusLabel".into(), json!(status_label(o.status.as_str())));
+                }
+                data.push(v);
+            }
+        }
+        return Response::json(
+            200,
+            &json!({"object":"list","count": data.len(),"data": data}),
+        );
+    }
+    // 业务库还没数据时沿用 state（兼容旧库/未同步）
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let data: Vec<Value> = state
+        .orders
+        .iter()
+        .filter(|o| match info.role {
+            LoginRole::Owner => true,
+            LoginRole::Employee => o.owner == info.dept_id,
+            LoginRole::Customer => {
+                o.customer_id == info.customer_id || o.customer == info.customer_name
+            }
+        })
+        .filter_map(|o| {
+            let mut v = serde_json::to_value(o).ok()?;
+            let stage = state
+                .flow
+                .iter()
+                .find(|s| s.id == o.stage_id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("stageName".into(), json!(stage));
+                obj.insert("statusLabel".into(), json!(status_label(o.status.as_str())));
+            }
+            Some(v)
+        })
+        .collect();
+    Response::json(
+        200,
+        &json!({"object":"list","count": data.len(),"data": data}),
+    )
+}
+
+/// bill 行 + extra（原订单 JSON）→ 前端用的订单对象。
+fn bill_value(b: &appdb::BillRow, flow: &[(String, String)]) -> Value {
+    let mut v: Value = serde_json::from_str(&b.extra).unwrap_or_else(|_| json!({}));
+    if !v.is_object() {
+        v = json!({});
+    }
+    let status = if b.status.is_empty() { "unpaid" } else { b.status.as_str() };
+    let unit = if b.amount > 0 { b.purchase_amount / b.amount } else { 0 };
+    let stage_name = if !b.stage.is_empty() {
+        b.stage.clone()
+    } else {
+        let sid = v.get("stageId").and_then(|x| x.as_str()).unwrap_or("");
+        flow.iter()
+            .find(|(id, _)| id == sid)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| sid.to_string())
+    };
+    let obj = v.as_object_mut().unwrap();
+    obj.insert("id".into(), json!(b.bill_no));
+    obj.insert("billId".into(), json!(b.bill_id));
+    obj.insert("customer".into(), json!(b.company));
+    obj.insert("contact".into(), json!(b.contact));
+    obj.insert("phone".into(), json!(b.tel));
+    obj.insert("product".into(), json!(b.product_number));
+    obj.insert("productName".into(), json!(b.product));
+    obj.insert("qty".into(), json!(b.amount));
+    obj.insert("amount".into(), json!(b.purchase_amount));
+    obj.insert("unitPrice".into(), json!(unit));
+    obj.insert("deposit".into(), json!(b.deposit));
+    obj.insert("balance".into(), json!((b.purchase_amount - b.deposit).max(0)));
+    obj.insert("status".into(), json!(status));
+    obj.insert("statusLabel".into(), json!(status_label(status)));
+    obj.insert("stageName".into(), json!(stage_name));
+    obj.insert("progress".into(), json!(b.progress));
+    obj.insert("createdAt".into(), json!(b.creation_time));
+    obj.insert("dueAt".into(), json!(b.estimated_delivery_time));
+    if let Some(actual) = b.actual_delivery_time {
+        obj.insert("actualDeliveredAt".into(), json!(actual));
+    }
+    v
+}
+
+fn me_thread(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer || info.customer_id.is_empty() {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以看自己的这通对话"}));
+    }
+    let channel = crate::inbox::channel_of(req.query_param("channel").as_deref());
+    crate::inbox::customer_thread(ctx, &info.customer_id, channel)
+}
+
+fn cs_inbox(req: &Request, ctx: &Ctx, customer: &str, action: &str) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    if info.role != LoginRole::Employee || info.dept_id != "cs" {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客服可以查看和接管客户对话"}));
+    }
+    if action.is_empty() {
+        return crate::inbox::list(ctx);
+    }
+    let body_channel = req
+        .json()
+        .and_then(|v| v.get("channel").and_then(|c| c.as_str()).map(|s| s.to_string()));
+    let channel = if req.query_param("channel").as_deref() == Some("after") || body_channel.as_deref() == Some("after") {
+        "after"
+    } else {
+        "sales"
+    };
+    let (name, company) = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let found = studio
+            .doc()
+            .customers
+            .iter()
+            .find(|c| c.id == customer)
+            .map(|c| (c.contact.clone(), c.company.clone()));
+        let Some(found) = found else {
+            return Response::json(404, &json!({"error":"customer_not_found","message":"没有这个客户"}));
+        };
+        found
+    };
+    match action {
+        "open" => crate::inbox::open(ctx, customer, channel),
+        "takeover" => crate::inbox::takeover(ctx, customer, &name, &company, channel, &info.staff_id, &info.name),
+        "release" => crate::inbox::release(ctx, customer, channel, &info.staff_id),
+        "reply" => {
+            let text = req.json().and_then(|v| v.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())).unwrap_or_default();
+            crate::inbox::reply(ctx, customer, channel, &info.staff_id, &info.name, &text)
+        }
+        _ => Response::json(404, &json!({"error":"not_found","message":"没有这个动作"})),
+    }
+}
+
+fn me_chat(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = studio.doc();
+
+    if info.role == LoginRole::Customer {
+        let who = doc
+            .customers
+            .iter()
+            .find(|c| c.id == info.customer_id && c.enabled)
+            .map(|c| (c.id.clone(), c.contact.clone(), c.company.clone()));
+        let Some((customer_id, contact, company)) = who else {
+            return Response::json(
+                403,
+                &json!({"error":"forbidden","message":"账号已停用，请联系销售"}),
+            );
+        };
+        let raw_orders = customer_orders_block(ctx, &company);
+        let orders_block = if raw_orders.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "客户「{company}」名下订单（真实数据）：\n{raw_orders}\n客户问进度或交期时，先按上面订单回答：状态、阶段、交期；不要反问订单号。只谈这一家客户的订单。"
+            )
+        };
+        let agent_id = doc
+            .agents
+            .iter()
+            .find(|a| a.id == "cs" && a.enabled)
+            .or_else(|| doc.agents.iter().find(|a| a.enabled))
+            .map(|a| a.id.clone());
+        drop(studio);
+        let Some(agent_id) = agent_id else {
+            return Response::json(
+                503,
+                &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
+            );
+        };
+        let body = req.json().unwrap_or(Value::Null);
+        let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+        if message.is_empty() {
+            return bad("message 不能为空");
+        }
+        if crate::inbox::is_human(ctx, &customer_id, channel) {
+            crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &message);
+            return Response::json(200, &json!({
+                "object": "agent.chat",
+                "agent": agent_id,
+                "answer": "",
+                "takenOver": true
+            }));
+        }
+        let response = agent_chat_as(
+            &agent_id,
+            req,
+            ctx,
+            Some(ChatActor {
+                role: "customer",
+                name: contact.clone(),
+                staff_id: String::new(),
+                customer_id: customer_id.clone(),
+                dept_id: agent_id.clone(),
+                dept_name: company.clone(),
+            }),
+            false,
+            Some(orders_block),
+        );
+        if response.status == 200 {
+            if let Ok(parsed) = serde_json::from_slice::<Value>(&response.body) {
+                let answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("");
+                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, answer);
+            }
+        }
+        return response;
+    }
+
+    let allowed = doc
+        .agents
+        .iter()
+        .find(|a| a.id == info.dept_id)
+        .map(|a| {
+            a.enabled
+                && a.staff
+                    .iter()
+                    .any(|s| s.id == info.staff_id && s.enabled)
+        })
+        .unwrap_or(false);
+    drop(studio);
+    if !allowed {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"账号已停用，或所属部门已关闭"}),
+        );
+    }
+    agent_chat_as(
+        &info.dept_id,
+        req,
+        ctx,
+        Some(ChatActor {
+            role: "employee",
+            name: info.name.clone(),
+            staff_id: info.staff_id.clone(),
+            customer_id: String::new(),
+            dept_id: info.dept_id.clone(),
+            dept_name: info.dept_name.clone(),
+        }),
+        true,
+        None,
+    )
+}
+
+/// 管理员维护长期记忆：list / add / del / clear。
+fn memory_api(action: &str, id: &str, req: &Request, ctx: &Ctx) -> Response {
+    match action {
+        "list" => {
+            let agent = req
+                .query_param("agent")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "cs".into());
+            let owner = req.query_param("owner").unwrap_or_default();
+            let store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            let mut items = store.all_for_agent(&agent);
+            if !owner.is_empty() {
+                items.retain(|m| m.scope != "owner" || m.owner == owner);
+            }
+            let counts = memory::stats(store.items());
+            let turns = store.agent_turns(&agent, 40);
+            Response::json(
+                200,
+                &json!({
+                    "ok": true,
+                    "agent": agent,
+                    "items": items,
+                    "counts": counts,
+                    "turns": turns,
+                }),
+            )
+        }
+        "add" => {
+            let body = req.json().unwrap_or(Value::Null);
+            let agent = body
+                .get("agentId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("cs");
+            let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if text.is_empty() {
+                return bad("记忆内容不能为空");
+            }
+            let scope = body.get("scope").and_then(|v| v.as_str()).unwrap_or("agent");
+            let owner = body.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+            let vec = embed_for_agent(ctx, agent, text).unwrap_or_default();
+            let mut store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            store.remember(agent, owner, scope, text, vec);
+            Response::json(200, &json!({"ok": true, "items": store.all_for_agent(agent)}))
+        }
+        "update" => {
+            let body = req.json().unwrap_or(Value::Null);
+            let agent = body.get("agentId").and_then(|v| v.as_str()).unwrap_or("cs");
+            let scope = body.get("scope").and_then(|v| v.as_str()).unwrap_or("agent");
+            let owner = body.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+            let mut store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            let ok = store.set_scope(id, scope, owner);
+            Response::json(200, &json!({"ok": ok, "items": store.all_for_agent(agent)}))
+        }
+        "del" => {
+            let mut store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            let removed = store.forget(id);
+            Response::json(200, &json!({"ok": removed}))
+        }
+        "clear" => {
+            let body = req.json().unwrap_or(Value::Null);
+            let agent = body.get("agentId").and_then(|v| v.as_str()).unwrap_or("cs");
+            let owner = body.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+            let mut store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+            store.clear_history(owner, agent);
+            Response::json(200, &json!({"ok": true}))
+        }
+        _ => bad("未知的记忆操作"),
+    }
+}
+
+/// 员工 / 客户把自己的对话历史读回来（换设备、重开页面也能接上）。
+fn me_history(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    let owner = match info.role {
+        LoginRole::Owner => "owner".to_string(),
+        LoginRole::Employee => format!("staff:{}", info.staff_id),
+        LoginRole::Customer => format!("cust:{}", info.customer_id),
+    };
+    let agent = req
+        .query_param("agent")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| if info.role == LoginRole::Customer { "cs".into() } else { info.dept_id.clone() });
+    let db_turns = ctx.appdb.history(&owner, &agent, 8);
+    let (turns, source) = if !db_turns.is_empty() {
+        (db_turns, "chat")
+    } else {
+        let store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+        let legacy: Vec<Value> = store
+            .history(&owner, &agent, 30)
+            .into_iter()
+            .filter_map(|t| serde_json::to_value(t).ok())
+            .collect();
+        (legacy, "memory")
+    };
+    Response::json(
+        200,
+        &json!({"ok": true, "agent": agent, "owner": owner, "source": source, "turns": turns}),
+    )
+}
+
+/// 当前登录者自己的对话记录（员工 / 客户各看各的）。
+fn me_chats(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    let db_chats = ctx.appdb.chats(300);
+    let chats = if db_chats.is_empty() {
+        let mon = ctx.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        mon.chats.clone()
+    } else {
+        db_chats
+    };
+    let data: Vec<Value> = chats
+        .iter()
+        .filter(|c| match info.role {
+            LoginRole::Owner => true,
+            LoginRole::Employee => c.staff_id == info.staff_id,
+            LoginRole::Customer => c.customer_id == info.customer_id,
+        })
+        .take(100)
+        .filter_map(|c| serde_json::to_value(c).ok())
+        .collect();
+    Response::json(200, &json!({"object":"list","count": data.len(),"data": data}))
+}
+
+/// 访客智能客服：只用产品目录与知识库，不碰订单与内部工具。
+fn public_chat(req: &Request, ctx: &Ctx) -> Response {
+    let body = match req.json() {
+        Some(v) => v,
+        None => return bad("请求体必须是合法 JSON"),
+    };
+    let message = body
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if message.is_empty() {
+        return bad("message 不能为空");
+    }
+    let target = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = studio.doc();
+        doc.agents
+            .iter()
+            .find(|a| a.id == "cs" && a.enabled)
+            .or_else(|| doc.agents.iter().find(|a| a.enabled))
+            .map(|a| (a.id.clone(), a.name.clone()))
+    };
+    let Some((agent_id, agent_name)) = target else {
+        return Response::json(
+            503,
+            &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
+        );
+    };
+    agent_chat_as(
+        &agent_id,
+        req,
+        ctx,
+        Some(ChatActor {
+            role: "visitor",
+            name: "访客".into(),
+            staff_id: String::new(),
+            customer_id: String::new(),
+            dept_id: agent_id.clone(),
+            dept_name: agent_name,
+        }),
+        false,
+        None,
+    )
+}
+
+/// 客户自助查单：订单号 + 联系电话（后四位即可），只回状态与交期，不暴露金额与内部字段。
+fn public_order(req: &Request, ctx: &Ctx) -> Response {
+    let id = req.query_param("id").unwrap_or_default();
+    let phone = req.query_param("phone").unwrap_or_default();
+    let id = id.trim();
+    let tail = phone.trim().chars().rev().take(4).collect::<String>();
+    if id.is_empty() || tail.len() < 4 {
+        return Response::json(
+            400,
+            &json!({"error":"missing_fields","message":"需要订单号与联系电话后四位"}),
+        );
+    }
+    if let Ok(Some(b)) = ctx.appdb.bill_by_no(id) {
+        let extra: Value = serde_json::from_str(&b.extra).unwrap_or(Value::Null);
+        let phone = if b.tel.is_empty() {
+            extra.get("phone").and_then(|v| v.as_str()).unwrap_or("").to_string()
+        } else {
+            b.tel.clone()
+        };
+        let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        if !digits.ends_with(&tail.chars().rev().collect::<String>()) {
+            return Response::json(
+                403,
+                &json!({"error":"phone_mismatch","message":"联系电话后四位对不上"}),
+            );
+        }
+        let events: Vec<Value> = extra
+            .get("events")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .take(6)
+                    .map(|e| json!({"at": e.get("at"), "title": e.get("title")}))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let status = if b.status.is_empty() { "unpaid" } else { b.status.as_str() };
+        return Response::json(
+            200,
+            &json!({
+                "ok": true,
+                "order": {
+                    "id": b.bill_no,
+                    "customer": b.company,
+                    "productName": b.product,
+                    "qty": b.amount,
+                    "status": status,
+                    "statusLabel": status_label(status),
+                    "stage": b.stage,
+                    "progress": b.progress,
+                    "dueAt": b.estimated_delivery_time,
+                    "updatedAt": b.creation_time,
+                    "events": events,
+                }
+            }),
+        );
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let found = store.state().orders.iter().find(|o| o.id.eq_ignore_ascii_case(id));
+    let Some(order) = found else {
+        return Response::json(404, &json!({"error":"order_not_found","message":"没有这个订单号"}));
+    };
+    let digits: String = order.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if !digits.ends_with(&tail.chars().rev().collect::<String>()) {
+        return Response::json(
+            403,
+            &json!({"error":"phone_mismatch","message":"联系电话后四位对不上"}),
+        );
+    }
+    let stage = store
+        .state()
+        .flow
+        .iter()
+        .find(|s| s.id == order.stage_id)
+        .map(|s| s.name.clone())
+        .unwrap_or_default();
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "order": {
+                "id": order.id,
+                "customer": order.customer,
+                "productName": order.product_name,
+                "qty": order.qty,
+                "status": order.status.as_str(),
+                "stage": stage,
+                "progress": order.progress,
+                "dueAt": order.due_at,
+                "updatedAt": order.events.first().map(|e| e.at).unwrap_or(order.created_at),
+                "events": order.events.iter().take(6).map(|e| json!({"at": e.at, "title": e.title})).collect::<Vec<_>>(),
+            }
+        }),
+    )
+}
+
+/// 建设台「监控」：订单追踪、聊天记录、工具调用汇总、部门概况。
+/// 零件价格表：GET 列表 / POST 新增（建设台「数据」页与 agent 工具共用）。
+fn parts_api(req: &Request, ctx: &Ctx) -> Response {
+    if req.method == "GET" {
+        return Response::json(200, &json!({"ok": true, "parts": ctx.appdb.parts()}));
+    }
+    let body = req.json().unwrap_or(Value::Null);
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if name.is_empty() {
+        return bad("零件名称不能为空");
+    }
+    let code = body
+        .get("serialNumber")
+        .or_else(|| body.get("partNo"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let part = appdb::Part {
+        serial_number: code.clone(),
+        part_no: code,
+        name: name.to_string(),
+        amount: body.get("amount").and_then(|v| v.as_i64()).unwrap_or(0),
+        cost: body
+            .get("cost")
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .unwrap_or(0.0),
+        source: body
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("手工录入")
+            .to_string(),
+        time: String::new(),
+    };
+    match ctx.appdb.add_part(&part) {
+        Ok(id) => Response::json(200, &json!({"ok": true, "id": id, "parts": ctx.appdb.parts()})),
+        Err(e) => Response::json(400, &json!({"error":"part_add_failed","message": e})),
+    }
+}
+
+fn parts_delete(id: &str, ctx: &Ctx) -> Response {
+    match ctx.appdb.delete_part(id) {
+        Ok(()) => Response::json(200, &json!({"ok": true, "parts": ctx.appdb.parts()})),
+        Err(e) => Response::json(400, &json!({"error":"part_delete_failed","message": e})),
+    }
+}
+
+/// 故障表：GET 列表 / POST 新增。
+fn faults_api(req: &Request, ctx: &Ctx) -> Response {
+    if req.method == "GET" {
+        return Response::json(200, &json!({"ok": true, "faults": ctx.appdb.faults()}));
+    }
+    let body = req.json().unwrap_or(Value::Null);
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if name.is_empty() {
+        return bad("故障名称不能为空");
+    }
+    let f = appdb::Fault {
+        id: 0,
+        name: name.to_string(),
+        content: body.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        processing_method: body
+            .get("method")
+            .or_else(|| body.get("processingMethod"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
+    match ctx.appdb.add_fault(&f) {
+        Ok(id) => Response::json(200, &json!({"ok": true, "id": id, "faults": ctx.appdb.faults()})),
+        Err(e) => Response::json(400, &json!({"error":"fault_add_failed","message": e})),
+    }
+}
+
+fn faults_delete(id: &str, ctx: &Ctx) -> Response {
+    match id.parse::<i64>() {
+        Ok(pk) => match ctx.appdb.delete_fault(pk) {
+            Ok(()) => Response::json(200, &json!({"ok": true, "faults": ctx.appdb.faults()})),
+            Err(e) => Response::json(400, &json!({"error":"fault_delete_failed","message": e})),
+        },
+        Err(_) => bad("故障 id 不合法"),
+    }
+}
+
+fn studio_monitor(ctx: &Ctx) -> Response {
+    let db_chats = ctx.appdb.chats(500);
+    let chats = if db_chats.is_empty() {
+        let mon = ctx.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        mon.chats.clone()
+    } else {
+        db_chats
+    };
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let dept_stats: Vec<Value> = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        studio
+            .doc()
+            .agents
+            .iter()
+            .map(|a| {
+                let orders: Vec<&ma_model::Order> =
+                    state.orders.iter().filter(|o| o.owner == a.id).collect();
+                let done = orders
+                    .iter()
+                    .filter(|o| o.progress >= 100 || o.status.as_str() == "已交付")
+                    .count();
+                let avg = if orders.is_empty() {
+                    0
+                } else {
+                    orders.iter().map(|o| o.progress).sum::<i64>() / orders.len() as i64
+                };
+                let dept_chats = chats.iter().filter(|c| c.dept_id == a.id).count();
+                let staff: Vec<Value> = a
+                    .staff
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "id": s.id, "name": s.name, "account": s.account, "title": s.title,
+                            "enabled": s.enabled,
+                            "chats": chats.iter().filter(|c| c.staff_id == s.id).count(),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "id": a.id, "name": a.name, "enabled": a.enabled,
+                    "orders": orders.len(), "done": done, "avgProgress": avg,
+                    "chats": dept_chats, "staff": staff,
+                })
+            })
+            .collect()
+    };
+    let mut by_tool: std::collections::BTreeMap<String, (usize, f64, bool)> =
+        std::collections::BTreeMap::new();
+    for c in &chats {
+        for t in &c.tools {
+            let e = by_tool.entry(t.name.clone()).or_insert((0, 0.0, true));
+            e.0 += 1;
+            e.1 += t.ms;
+            e.2 &= t.ok;
+        }
+    }
+    let tool_stats: Vec<Value> = by_tool
+        .into_iter()
+        .map(|(name, (n, total, ok))| {
+            json!({"name": name, "calls": n, "avgMs": (total / n as f64 * 10.0).round() / 10.0, "ok": ok})
+        })
+        .collect();
+    let orders: Vec<Value> = state
+        .orders
+        .iter()
+        .map(|o| {
+            json!({
+                "id": o.id, "customer": o.customer, "productName": o.product_name,
+                "qty": o.qty, "status": o.status.as_str(), "owner": o.owner,
+                "stageId": o.stage_id, "progress": o.progress, "dueAt": o.due_at,
+                "risk": o.risk, "events": o.events.iter().take(4).map(|e| json!({"at": e.at, "title": e.title, "by": e.by})).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let customers: Vec<Value> = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        studio
+            .doc()
+            .customers
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id, "name": c.name, "company": c.company,
+                    "contact": c.contact, "phone": c.phone,
+                    "account": c.account, "enabled": c.enabled,
+                    "orders": state.orders.iter().filter(|o| o.customer == c.company || o.customer_id == c.id).count(),
+                    "chats": chats.iter().filter(|x| x.customer_id == c.id).count(),
+                })
+            })
+            .collect()
+    };
+    Response::json(
+        200,
+        &json!({
+            "ok": true,
+            "chats": chats,
+            "orders": orders,
+            "deptStats": dept_stats,
+            "toolStats": tool_stats,
+            "customers": customers,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ma_state::Store;
+
+    fn req(method: &str, path: &str, body: Value) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: String::new(),
+            headers: Default::default(),
+            body: if body.is_null() {
+                vec![]
+            } else {
+                serde_json::to_vec(&body).unwrap()
+            },
+        }
+    }
+
+    fn with_owner(mut r: Request, c: &Ctx) -> Request {
+        let token = format!("test-owner-{}", r.path.replace('/', "_"));
+        c.sessions.lock().unwrap().insert(token.clone(), ma_studio::LoginInfo {
+            role: LoginRole::Owner,
+            name: "管理员".into(),
+            staff_id: String::new(),
+            dept_id: String::new(),
+            dept_name: String::new(),
+            customer_id: String::new(),
+            customer_name: String::new(),
+            must_change_password: false,
+            wizard_done: true,
+        });
+        r.headers.insert("cookie".into(), format!("ma_sid={token}"));
+        r
+    }
+
+    fn ctx() -> Ctx {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ma-route-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ctx::new(
+            Store::seeded(),
+            std::env::temp_dir().join("ma-web-missing"),
+            &dir,
+        )
+    }
+
+    #[test]
+    fn sales_agent_permissions_are_scoped() {
+        assert!(agent_tool_allowed("cs", "bills.lookup"));
+        assert!(agent_tool_allowed("cs", "bills.write"));
+        assert!(agent_tool_allowed("cs", "chats.read"));
+        assert!(agent_tool_allowed("cs", "parts.lookup"));
+        assert!(!agent_tool_allowed("cs", "faults.lookup"));
+        assert!(!agent_tool_allowed("cs", "orders.lookup"));
+        assert!(agent_tool_allowed("manufacturing", "faults.lookup"));
+        assert!(!agent_tool_allowed("admin", "bills.write"));
+    }
+
+    #[test]
+    fn skills_read_local_markdown() {
+        let dir = std::env::temp_dir().join(format!("ma-skill-local-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("skills/sql")).unwrap();
+        std::fs::write(dir.join("skills/sql/SKILL.md"), "LOCAL_SKILL_MARKER\n按本地文档执行").unwrap();
+        let mut agent = ma_studio::AgentSpec::default();
+        agent.skills = vec![ma_studio::Skill {
+            id: "s_sql".into(),
+            name: "sql".into(),
+            kind: ma_studio::SkillKind::Prompt,
+            config: "file:sql/SKILL.md".into(),
+            enabled: true,
+        }];
+        let system = build_system(&agent, "", &[], &dir.join("skills"));
+        assert!(system.contains("LOCAL_SKILL_MARKER"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn part_prices_are_corrected_per_sentence() {
+        let parts = vec![
+            ("氮氧传感器".to_string(), 520.0),
+            ("DPF滤芯总成".to_string(), 4200.0),
+            ("压差传感器".to_string(), 160.0),
+        ];
+        let text = "氮氧传感器的参考价为 160.0 元起，DPF 滤芯总成参考价为 ¥100。压差传感器 67 元。";
+        let fixed = fix_part_prices(text, &parts);
+        assert!(fixed.contains("520元"), "{fixed}");
+        assert!(fixed.contains("¥4200"), "{fixed}");
+        assert!(fixed.contains("160元"), "{fixed}");
+    }
+
+    #[test]
+    fn five_sql_projects_are_live() {
+        let c = ctx();
+        // 订单 → bill
+        let bills = c.appdb.bills(None).unwrap();
+        assert_eq!(bills.len(), 8);
+        assert!(bills.iter().all(|b| !b.bill_no.is_empty()));
+        // 账号 → 库（默认种子里有员工）
+        let (account, _) = {
+            let studio = c.studio.lock().unwrap_or_else(|e| e.into_inner());
+            let staff = studio
+                .doc()
+                .agents
+                .iter()
+                .flat_map(|a| a.staff.iter())
+                .find(|s| s.enabled && !s.account.is_empty())
+                .cloned()
+                .expect("默认种子里应该有员工");
+            (staff.account, staff.name)
+        };
+        assert!(c.appdb.authenticate(&account, "123456").is_some());
+        // 零件 → 种子
+        assert!(c.appdb.parts().len() >= 10);
+        // 聊天 → 索引 + 文件
+        let entry = monitor::ChatEntry {
+            id: "c_test".into(),
+            at: monitor::now_ms(),
+            role: "employee".into(),
+            name: "陈默".into(),
+            staff_id: "stf_x".into(),
+            dept_id: "cs".into(),
+            question: "压差传感器多少钱".into(),
+            answer: "价格待财务确认".into(),
+            ..Default::default()
+        };
+        let id = c.appdb.archive_chat(&entry).unwrap();
+        assert!(id > 0);
+        let turns = c.appdb.history("staff:stf_x", "cs", 5);
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0]["role"], "user");
+    }
+
+    #[test]
+    fn studio_doc_and_agent_crud() {
+        let c = ctx();
+        let res = route(&req("GET", "/api/v1/studio", Value::Null), &c);
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["doc"]["agents"].as_array().unwrap().len(), 6);
+        let agents = v["doc"]["agents"].as_array().unwrap();
+        assert!(agents.iter().any(|a| a["id"] == "admin"));
+        let cs = agents.iter().find(|a| a["id"] == "cs").unwrap();
+        assert!(cs["skills"].as_array().unwrap().iter().any(|s| s["id"] == "s_docx"));
+        assert_eq!(v["doc"]["sqlProjects"].as_array().unwrap().len(), 1);
+
+        let mut agent = v["doc"]["agents"][0].clone();
+        agent["name"] = json!("客服 · 工作台改名");
+        agent["rules"].as_array_mut().unwrap().push(json!({
+            "id":"cs.r9","title":"新规则","content":"先问交付地","enabled":true,"tags":["测试"]
+        }));
+        let res = route(&req("POST", "/api/v1/studio/agents", agent), &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["doc"]["agents"][0]["name"], "客服 · 工作台改名");
+        assert_eq!(v["doc"]["agents"][0]["rules"].as_array().unwrap().len(), 4);
+        assert!(v["doc"]["agents"][0]["rules"][3]["content"] == "先问交付地");
+    }
+
+    #[test]
+    fn studio_sql_execute_and_audit() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/execute",
+                json!({"sql":"INSERT INTO agent_writes (run_id, agent_id, target, payload, at) VALUES ('run_x','cs','order_snapshots','演示','2026-11-26T00:00:00Z')","actor":"工作台"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["result"]["changes"], 1);
+
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/execute",
+                json!({"sql":"SELECT agent_id, payload FROM agent_writes","actor":"工作台"}),
+            ),
+            &c,
+        );
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["result"]["columns"][0], "agent_id");
+        assert_eq!(v["result"]["rows"][0][1], "演示");
+
+        let res = route(
+            &req("GET", "/api/v1/studio/sql/sp_agent_ops/schema", Value::Null),
+            &c,
+        );
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        assert!(
+            v["tables"]
+                .as_array()
+                .map(|a| a.len() >= 3)
+                .unwrap_or(false),
+            "{}",
+            String::from_utf8_lossy(&res.body)
+        );
+
+        let res = route(
+            &req("GET", "/api/v1/studio/sql/sp_agent_ops/audit", Value::Null),
+            &c,
+        );
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["entries"].as_array().unwrap().len() >= 2);
+
+        // 危险语句被拒绝
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/execute",
+                json!({"sql":"ATTACH DATABASE 'x' AS y"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 422);
+    }
+
+    #[test]
+    fn studio_schema_editing_add_table_column_alter_drop() {
+        let c = ctx();
+        let base = "/api/v1/studio/sql/sp_agent_ops/schema";
+        // 加表
+        let res = route(
+            &req(
+                "POST",
+                base,
+                json!({"action":"add_table","table":"events","purpose":"测试事件表",
+                    "columns":[{"name":"id","kind":"INTEGER","pk":true,"notNull":true},
+                               {"name":"body","kind":"TEXT","notNull":true}]}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "events"));
+        assert!(v["doc"]["sqlProjects"][0]["ddl"]
+            .as_str()
+            .unwrap()
+            .contains("events"));
+
+        // 加列
+        let res = route(
+            &req(
+                "POST",
+                base,
+                json!({"action":"add_column","table":"events","column":{"name":"tag","kind":"TEXT"}}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let events = v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "events")
+            .unwrap();
+        assert!(events["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "tag"));
+
+        // 改列名 + 类型（重建表）
+        let res = route(
+            &req(
+                "POST",
+                base,
+                json!({"action":"alter_column","table":"events","column":"tag",
+                       "new":{"name":"label","kind":"TEXT","notNull":false}}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let events = v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "events")
+            .unwrap();
+        let cols: Vec<&str> = events["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert!(cols.contains(&"label") && !cols.contains(&"tag"));
+
+        // 删表
+        let res = route(
+            &req(
+                "POST",
+                base,
+                json!({"action":"drop_table","table":"events"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(!v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "events"));
+    }
+
+    #[test]
+    fn studio_schema_edit_adds_column_and_table() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/schema",
+                json!({"action":"add_column","table":"agent_writes","column":{"name":"note","kind":"TEXT","notNull":false,"pk":false,"purpose":"备注"}}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let writes = v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "agent_writes")
+            .unwrap();
+        assert!(writes["columns"].as_array().unwrap().iter().any(|x| x["name"] == "note"));
+
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/schema",
+                json!({"action":"alter_column","table":"agent_writes","column":"note","new":{"name":"note","kind":"INTEGER","notNull":false,"pk":false,"purpose":"备注"}}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let writes = v["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "agent_writes")
+            .unwrap();
+        let note = writes["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == "note")
+            .unwrap();
+        assert_eq!(note["kind"], "INTEGER");
+
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/schema",
+                json!({"action":"add_table","table":"agent_notes","purpose":"测试表","columns":[{"name":"id","kind":"INTEGER","pk":true,"notNull":true,"purpose":"主键"},{"name":"body","kind":"TEXT","pk":false,"notNull":false,"purpose":""}]}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["doc"]["sqlProjects"][0]["ddl"]
+            .as_str()
+            .unwrap()
+            .contains("agent_notes"));
+        assert_eq!(v["tables"].as_array().unwrap().len(), 4);
+
+        // 类型白名单外的输入被拒
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/sql/sp_agent_ops/schema",
+                json!({"action":"add_column","table":"agent_writes","column":{"name":"x","kind":"DROP TABLE","notNull":false,"pk":false,"purpose":""}}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 422);
+    }
+
+    #[test]
+    fn studio_optimize_and_vector_search() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/optimize",
+                json!({"kind":"rule","text":"尽量给客户优惠价格","agentId":"finance"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["result"]["after"].as_str().unwrap().contains("【触发】"));
+        assert!(v["result"]["scoreAfter"].as_u64().unwrap() >= v["result"]["scoreBefore"].as_u64().unwrap());
+
+        let res = route(&req("GET", "/api/v1/studio/knowledge", Value::Null), &c);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["count"].as_u64().unwrap() >= 1);
+        let chunks = v["data"][0]["stats"]["chunks"].as_i64().unwrap();
+        assert!(chunks >= 1, "启动时应灌入演示知识：{v}");
+
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/knowledge/kb_manual/search",
+                json!({"query":"矿卡 清灰","topK":3}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let hits = v["hits"].as_array().unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits[0]["text"].as_str().unwrap().contains("箱式"));
+
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/knowledge/kb_manual/ingest",
+                json!({"title":"测试文档","text":"这是用于测试的切片内容。\n\n第二段：背压限值 18 kPa。","maxChars":200,"overlap":20}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["docs"].as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn studio_tools_and_agent_chat_fallback() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/agents/cs/tools/run",
+                json!({"input":"华北矿运 到哪一步了"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let tools = v["tools"].as_array().unwrap();
+        assert!(!tools.is_empty());
+        assert!(tools.iter().any(|t| t["body"].as_str().unwrap_or("").contains("华北矿运")));
+
+        // 供应商置空 → 走本地兜底，不应发外网请求
+        let res = route(&req("GET", "/api/v1/studio", Value::Null), &c);
+        let payload: Value = serde_json::from_slice(&res.body).unwrap();
+        let mut doc = payload["doc"].clone();
+        let mut agent = doc["agents"][0].clone();
+        agent["provider"]["baseUrl"] = json!("");
+        let res = route(&req("POST", "/api/v1/studio/agents", agent), &c);
+        assert_eq!(res.status, 200);
+
+        let res = route(
+            &req("POST", "/api/v1/studio/agents/cs/chat", json!({"message":"矿卡 10L 怎么选？"})),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["provider"]["used"], false);
+        // 页面不再展示模型错误细节；错误只留在 provider.error 与监控留档里
+        assert!(!v["provider"]["error"].as_str().unwrap().is_empty());
+        assert!(!v["answer"].as_str().unwrap().contains("未调用模型"));
+        assert!(v["contextChars"].as_u64().unwrap() > 0);
+        assert!(!v["sources"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn studio_workflow_run_writes_sql() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/studio/workflows/wf_agent_selfcheck/run",
+                json!({}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["run"]["status"], "ok");
+        assert!(v["run"]["writes"].as_u64().unwrap() >= 2);
+        let res = route(&req("GET", "/api/v1/studio/runs", Value::Null), &c);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["count"], 1);
+    }
+
+    #[test]
+    fn health_reports_c_accel() {
+        let c = ctx();
+        let res = route(&req("GET", "/api/v1/health", Value::Null), &c);
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(v["accel_backend"]
+            .as_str()
+            .unwrap()
+            .starts_with("ma-accel/"));
+        assert!(v["keyword_patterns"].as_u64().unwrap() > 60);
+    }
+
+    #[test]
+    fn unknown_api_is_404_and_static_passes_through() {
+        let c = ctx();
+        let res = route(&req("GET", "/api/v1/nope", Value::Null), &c);
+        assert_eq!(res.status, 404);
+        // 旧 Astro 页面统一回公司页
+        let page = route(&req("GET", "/index.html", Value::Null), &c);
+        assert_eq!(page.status, 302);
+        assert!(page
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Location" && v == "/"));
+        let missing = route(&req("GET", "/nope.html", Value::Null), &c);
+        assert_eq!(missing.status, 404, "静态目录不存在时应 404 而不是 panic");
+    }
+
+    #[test]
+    fn chat_route_enforces_token() {
+        let c = ctx();
+        sync_accounts(&c);
+        let mut r = req(
+            "POST",
+            "/api/v1/agents/cs/chat",
+            json!({"message":"P20261126003 怎么样了"}),
+        );
+        let res = route(&r, &c);
+        assert_eq!(res.status, 401, "没有会话或令牌时应拒绝，不能匿名调用 Agent");
+        r.headers
+            .insert("authorization".into(), "Bearer bad".into());
+        let res = route(&r, &c);
+        assert_eq!(res.status, 401);
+        r.headers
+            .insert("authorization".into(), "Bearer qp_cs_7f3c2a".into());
+        let res = route(&r, &c);
+        assert_eq!(res.status, 200);
+
+        // 浏览器会话同样受部门边界约束：客服员工可开客服，不能开财务。
+        store_session(
+            &c,
+            "test-cs-sid",
+            LoginInfo {
+                role: LoginRole::Employee,
+                name: "陈默".into(),
+                staff_id: "s00001cs".into(),
+                dept_id: "cs".into(),
+                dept_name: "客服".into(),
+                customer_id: String::new(),
+                customer_name: String::new(),
+                must_change_password: false,
+                wizard_done: true,
+            },
+            true,
+        );
+        let cookie = "ma_sid=test-cs-sid".to_string();
+        let mut own = req("POST", "/api/v1/agents/cs/chat", json!({"message":"test"}));
+        own.headers.insert("cookie".into(), cookie.clone());
+        assert_eq!(route(&own, &c).status, 200);
+        let mut other = req("POST", "/api/v1/agents/finance/chat", json!({"message":"test"}));
+        other.headers.insert("cookie".into(), cookie);
+        assert_eq!(route(&other, &c).status, 403);
+    }
+
+    #[test]
+    fn advance_and_decide_change_state() {
+        let c = ctx();
+        let res = route(
+            &with_owner(req(
+                "POST",
+                "/api/v1/orders/P20261126102000/advance",
+                json!({"by":"林川"}),
+            ), &c),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["ok"], true);
+        let approval_id = v["approval"]["id"].as_str().unwrap().to_string();
+        assert!(approval_id.starts_with("AP-"));
+
+        let res = route(
+            &with_owner(req(
+                "POST",
+                &format!("/api/v1/approvals/{approval_id}/decide"),
+                json!({"decision":"approved","by":"林川"}),
+            ), &c),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let res = route(
+            &with_owner(req("GET", "/api/v1/orders/P20261126102000", Value::Null), &c),
+            &c,
+        );
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["stageId"], "finance");
+    }
+
+    #[test]
+    fn create_order_validates_qty() {
+        let c = ctx();
+        let res = route(&with_owner(req("POST", "/api/v1/orders", json!({"qty": 0})), &c), &c);
+        assert_eq!(res.status, 422);
+        let res = route(
+            &with_owner(
+                req(
+                    "POST",
+                    "/api/v1/orders",
+                    json!({"customer":"测试","sku":"EGP-U","qty":2}),
+                ),
+                &c,
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 201);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["productName"], "U 型集成");
+        assert_eq!(v["amount"], 48600);
+    }
+
+    #[test]
+    fn portal_chat_appends_two_messages() {
+        let c = ctx();
+        let res = route(
+            &req(
+                "POST",
+                "/api/v1/portal/chat",
+                json!({"customer_id":"cust03","channel":"after","message":"再生灯一直亮"}),
+            ),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(v["reply"]["text"].as_str().unwrap().contains("压差"));
+        let thread = route(&req("GET", "/api/v1/portal/cust03", Value::Null), &c);
+        let v: Value = serde_json::from_slice(&thread.body).unwrap();
+        assert!(v["count"].as_u64().unwrap() >= 2);
+    }
+
+    #[test]
+    fn customer_profile_and_cancel() {
+        let c = ctx();
+        sync_accounts(&c);
+        let res = route(
+            &req("POST", "/api/v1/auth/login", json!({"account":"cust01","password":"123456"})),
+            &c,
+        );
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let cookie = res
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, v)| v.split(';').next().unwrap_or("").to_string())
+            .unwrap();
+
+        let mut r = req(
+            "POST",
+            "/api/v1/me/profile",
+            json!({"contact":"赵工","phone":"13800002287","email":"zhao@example.com","address":"河北石家庄"}),
+        );
+        r.headers.insert("cookie".into(), cookie.clone());
+        let res = route(&r, &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["profile"]["email"], "zhao@example.com");
+
+        let mut r = req("POST", "/api/v1/me/cancel", json!({"password":"wrong"}));
+        r.headers.insert("cookie".into(), cookie.clone());
+        assert_eq!(route(&r, &c).status, 400);
+
+        let mut r = req("POST", "/api/v1/me/cancel", json!({"password":"123456"}));
+        r.headers.insert("cookie".into(), cookie);
+        assert_eq!(route(&r, &c).status, 200);
+
+        let res = route(
+            &req("POST", "/api/v1/auth/login", json!({"account":"cust01","password":"123456"})),
+            &c,
+        );
+        assert_eq!(res.status, 401);
+    }
+
+    #[test]
+    fn login_cookie_lasts_thirty_days() {
+        let c = ctx();
+        sync_accounts(&c);
+        let kept = route(
+            &req(
+                "POST",
+                "/api/v1/auth/login",
+                json!({"account":"cs01","password":"123456","remember":true}),
+            ),
+            &c,
+        );
+        assert_eq!(kept.status, 200, "{}", String::from_utf8_lossy(&kept.body));
+        let kept_cookie = kept
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, v)| v.clone())
+            .unwrap();
+        assert!(kept_cookie.contains("Max-Age=2592000"), "{kept_cookie}");
+
+        let brief = route(
+            &req(
+                "POST",
+                "/api/v1/auth/login",
+                json!({"account":"cs01","password":"123456","remember":false}),
+            ),
+            &c,
+        );
+        let brief_cookie = brief
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, v)| v.clone())
+            .unwrap();
+        assert!(!brief_cookie.contains("Max-Age="), "{brief_cookie}");
+    }
+
+}

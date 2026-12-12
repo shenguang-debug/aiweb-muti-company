@@ -1,0 +1,69 @@
+---
+import Portal from '../layouts/Portal.astro';
+import Icon from '../components/Icon.astro';
+---
+
+<Portal title="在线客服" active="service" guard="customer">
+  <div class="svc-page">
+    <div class="svc-head">
+      <div>
+        <span class="kicker">SERVICE DESK · 销售 / 售后</span>
+        <h1 style="margin-top:10px">在线客服</h1>
+        <p>销售助手给选型倾向与建单；售后助手按现象初判。价格、货期与质保由人工复核。</p>
+      </div>
+      <a class="btn" href="/track/"><Icon name="orders" size={14} />我的订单</a>
+    </div>
+
+    <div class="svc-grid2">
+      <aside class="svc-side">
+        <section class="side-card">
+          <div class="sc-head">我的订单 <a class="small" style="color:var(--green)" href="/track/">全部</a></div>
+          <div data-mini-orders></div>
+        </section>
+        <section class="side-card">
+          <div class="sc-head">怎么问更快</div>
+          <div class="sc-body">
+            <ul class="rule-list">
+              <li>说车型 + 排量，例如「矿卡 10L，40 套」，先给结构倾向。</li>
+              <li>报修说现象，例如「再生灯常亮、动力发闷」，先按压差与碳载初判。</li>
+              <li>价格与交期由人工核价，2 小时内回，AI 不编数字。</li>
+            </ul>
+          </div>
+        </section>
+        <section class="side-card">
+          <div class="sc-head">需要人处理？</div>
+          <div class="sc-body">
+            <p class="small muted" style="line-height:1.65">复杂选型、合同条款与现场维修，Agent 会把会话摘要交给对应的同事，不用重复描述。</p>
+          </div>
+        </section>
+      </aside>
+
+      <div class="pchat">
+        <div class="pchat-top">
+          <span class="avatar">客</span>
+          <b data-agent-name>销售助手</b>
+          <span class="st"><i></i>在线 · 示例知识库</span>
+          <span class="small" data-human hidden>人工客服已接入，助手先不回复。</span>
+          <div class="seg" data-channel role="group" aria-label="切换销售或售后">
+            <button type="button" data-ch="sales" class="on">销售</button>
+            <button type="button" data-ch="after">售后</button>
+          </div>
+        </div>
+        <div class="pmsgs" data-msgs></div>
+        <div class="pcomposer">
+          <div class="quick" data-quick></div>
+          <div class="pcomposer-row">
+            <textarea data-input rows="1" placeholder="说车型和排量，或直接描述现象…"></textarea>
+            <button class="send" type="button" data-send aria-label="发送">
+              <Icon name="send" size={16} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    import '../scripts/service.ts';
+  </script>
+</Portal>

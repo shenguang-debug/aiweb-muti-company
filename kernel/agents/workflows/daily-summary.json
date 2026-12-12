@@ -1,0 +1,14 @@
+{
+  "id": "daily-summary",
+  "name": "部门日报",
+  "description": "管理员汇总各部门对话与完成账单",
+  "steps": [
+    {
+      "id": "s1",
+      "agent": "admin",
+      "instruction": "汇总今日各部门对话与已完成账单，按部门标记",
+      "handoff": "部门摘要",
+      "handoffHint": "每部门 1 条，含问题与结论；完成账单单独列"
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+---
+import Document from '../layouts/Document.astro';
+import '../styles/legacy/portal.css';
+---
+<Document title="首次设置 · 清排智造">
+<style is:inline slot="head">[hidden]{display:none!important}</style>
+
+<!-- ① 欢迎 -->
+<section id="hero" class="welcome">
+  <div class="welcome-top">
+    <div class="brand"><span class="brand-mark">清</span><span>清排智造 · 多智能体</span></div>
+    <span class="eyebrow" style="color:#93a49b">首次进入</span>
+  </div>
+
+  <div class="hero">
+    <div>
+      <span class="eyebrow" style="color:#93a49b">Tailpipe · Aftertreatment · AI</span>
+      <h1><span>把每个部门</span><span>接上一个 <em>会干活的</em></span><span>智能体。</span></h1>
+      <p>欢迎。接下来用五步把公司搭起来：部门、员工、工作流、数据库与客户资料。完成后员工用自己的账号登录，直接进入所属部门；建设 agent 台只对管理员开放。</p>
+      <div class="hero-actions">
+        <button class="btn" id="start">开始配置</button>
+        <span class="hint">约 3 分钟 · 默认口令 123456，最后一步会让你重设</span>
+      </div>
+    </div>
+    <div class="orb" aria-hidden="true">
+      <i></i><i></i><i></i><i></i>
+      <div class="orb-core">AI</div>
+      <span class="orb-tag a">客服 · 选型</span>
+      <span class="orb-tag b">财务 · 核价</span>
+      <span class="orb-tag c">制造 · 排产</span>
+    </div>
+  </div>
+
+  <div class="welcome-foot">
+    <span>清排智造 · 尾气后处理系统</span>
+    <span>本地内核 · 数据留在本机</span>
+  </div>
+</section>
+
+<!-- ② 向导 -->
+<section id="wizard" class="wizard" hidden>
+  <div class="wizard-top">
+    <div class="brand"><span class="brand-mark">清</span><span>初始化向导</span></div>
+    <div class="small muted" id="wiz-company">清排智造</div>
+  </div>
+
+  <div class="wizard-grid">
+    <aside class="rail">
+      <p class="rail-title">五步</p>
+      <ol id="rail"></ol>
+      <p class="rail-note">员工账号与口令都在本机 SQLite / studio.json 里，不上传云端。完成后面板可随时在建设台里改。</p>
+    </aside>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2 id="step-title">公司与管理员</h2>
+        <p id="step-sub">先给公司起个名字，确认管理员账号。</p>
+      </div>
+      <div class="panel-body">
+        <p class="form-error" id="err"></p>
+
+        <!-- 1 公司 -->
+        <div id="s1">
+          <div class="grid-2">
+            <label class="field"><span>公司名称</span><input id="company" value="清排智造" maxlength="40" /></label>
+            <label class="field"><span>管理员账号</span><input id="admin-account" value="admin" maxlength="32" /></label>
+          </div>
+          <p class="hint-box">管理员初始口令是 <b>123456</b>。向导最后一步会让你改成自己的密码；员工初始口令同样是 123456，登录后可让管理员在建设台重置。</p>
+        </div>
+
+        <!-- 2 部门 -->
+        <div id="s2" hidden>
+          <div class="checks" id="dept-checks"></div>
+          <div class="row-head"><h3>再加一个部门</h3><span class="muted">没有合适的话可以自定义</span></div>
+          <div class="grid-2">
+            <input id="custom-dept" placeholder="例如：质量 · 台架" />
+            <button class="btn ghost" id="add-dept" type="button">添加部门</button>
+          </div>
+        </div>
+
+        <!-- 3 员工 -->
+        <div id="s3" hidden>
+          <p class="hint-box" id="staff-hint">给每个部门放一两个人。账号用于登录，初始口令 123456。</p>
+          <div id="staff-groups"></div>
+        </div>
+
+        <!-- 4 流程与资料 -->
+        <div id="s4" hidden>
+          <div class="row-head"><h3>工作流</h3><span class="muted">启用后员工在工作台能看到阶段</span></div>
+          <div class="checks" id="wf-checks"></div>
+          <div class="row-head"><h3>数据库</h3><span class="muted">Agent 运行库（SQLite）</span></div>
+          <div class="grid-2">
+            <label class="field"><span>项目名</span><input id="proj-name" maxlength="40" /></label>
+            <label class="field"><span>用途</span><input id="proj-purpose" maxlength="60" /></label>
+          </div>
+          <div class="row-head"><h3>客户文件夹框架</h3><span class="muted">每个客户自动建这些子目录</span></div>
+          <div class="chips" id="folders"></div>
+          <div class="grid-2" style="margin-top:10px">
+            <input id="new-folder" placeholder="新增文件夹，例如：06 报关" />
+            <button class="btn ghost" id="add-folder" type="button">添加文件夹</button>
+          </div>
+          <div class="row-head"><h3>客户</h3><span class="muted">客户资料与文件夹会一起建立</span></div>
+          <div id="cust-rows"></div>
+          <button class="btn ghost small" id="add-cust" type="button">+ 添加客户</button>
+        </div>
+
+        <!-- 5 完成 -->
+        <div id="s5" hidden>
+          <div class="summary" id="summary"></div>
+          <div class="grid-2">
+            <label class="field"><span>新的管理员密码</span><input id="pwd" type="password" placeholder="至少 6 位" autocomplete="new-password" /></label>
+            <label class="field"><span>再输一次</span><input id="pwd2" type="password" placeholder="确认密码" autocomplete="new-password" /></label>
+          </div>
+          <p class="hint-box">提交后会立刻以管理员身份进入建设台（/studio/）。员工用自己的账号到 /login 登录，直接进部门。</p>
+        </div>
+      </div>
+      <div class="panel-foot">
+        <button class="btn ghost" id="back" type="button" hidden>上一步</button>
+        <span class="small muted" id="step-count">第 1 / 5 步</span>
+        <button class="btn" id="next" type="button">下一步</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+
+<script>
+  import '../scripts/legacy/welcome.js';
+</script>
+</Document>

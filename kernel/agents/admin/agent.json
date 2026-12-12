@@ -1,0 +1,27 @@
+{
+  "id": "admin",
+  "name": "管理员",
+  "role": "跨部门总结",
+  "description": "读聊天与账单，压缩成部门记忆",
+  "version": "0.1.0",
+  "model": {
+    "kind": "offline",
+    "baseUrl": "http://127.0.0.1:11434",
+    "name": "gemma4:kb",
+    "temperature": 0.3,
+    "timeoutMs": 90000
+  },
+  "memory": {
+    "maxFacts": 200,
+    "maxTurns": 20
+  },
+  "tools": [
+    "memory.search",
+    "memory.write",
+    "now"
+  ],
+  "fsAllow": [
+    "memory",
+    "notes"
+  ]
+}

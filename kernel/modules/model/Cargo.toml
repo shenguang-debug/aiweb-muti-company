@@ -1,0 +1,11 @@
+[package]
+name = "ma-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "领域模型：订单 / 审批 / 流程 / 消息的类型口径、真实参数与格式化"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

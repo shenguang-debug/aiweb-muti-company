@@ -1,0 +1,142 @@
+---
+import Document from '../layouts/Document.astro';
+import '../styles/base.css';
+import '../styles/workspace.css';
+---
+
+<Document title="IT 沙盒 · 清排智造">
+  <main class="main" style="max-width: 880px; margin: 24px auto; display: grid; gap: 16px;">
+    <div class="page-head">
+      <div>
+        <h1>IT 沙盒</h1>
+        <p class="sub">模拟一个部门的环境来试既有插件。试完上传到主机，部门读主机清单。外联只按登记的 https 或本机地址，模型不能改地址。管理员也可以把部门记忆用本机向量合并进该部门知识库。</p>
+      </div>
+    </div>
+    <p class="sandbox-note" data-it-gate>正在确认管理员身份…</p>
+
+    <section class="panel" data-it-tools hidden>
+      <div class="section-head"><h3>部门记忆合并</h3><span class="small faint">本机向量，不进公司索引</span></div>
+      <form class="stack" data-it-merge>
+        <label class="field"><span>部门</span>
+          <select class="select" name="dept">
+            <option value="cs">客服 · 销售</option>
+            <option value="finance">财务</option>
+            <option value="procurement">采购</option>
+            <option value="manufacturing">制造</option>
+            <option value="delivery">交付</option>
+          </select>
+        </label>
+        <button class="btn primary" type="submit">合并进该部门知识库</button>
+      </form>
+    </section>
+
+    <section class="panel" data-it-tools hidden>
+      <div class="section-head"><h3>插件适配</h3><span class="small faint">沙盒里试，主机上发布</span></div>
+      <form class="stack" data-it-plugin>
+        <label class="field"><span>模拟的部门</span>
+          <select class="select" name="dept">
+            <option value="cs">客服 · 销售</option>
+            <option value="finance">财务</option>
+            <option value="procurement">采购</option>
+            <option value="manufacturing">制造</option>
+            <option value="delivery">交付</option>
+          </select>
+        </label>
+        <label class="field"><span>既有插件</span>
+          <select class="select" name="plugin">
+            <option value="text">文本</option>
+            <option value="image">图片</option>
+            <option value="pdf">PDF</option>
+            <option value="office">Office</option>
+            <option value="data">表格</option>
+            <option value="cad">CAD / 3D</option>
+          </select>
+        </label>
+        <p class="small" data-it-sim>选部门和插件后，沙盒按该部门写一份试跑副本。</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" type="submit" name="act" value="test">在沙盒里试跑</button>
+          <button class="btn primary" type="submit" name="act" value="publish">上传到主机</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" data-it-tools hidden>
+      <div class="section-head"><h3>MCP 外联</h3><span class="small faint">只拨登记过的地址</span></div>
+      <form class="stack" data-it-mcp>
+        <label class="field"><span>代号</span><input class="input" name="code" required maxlength="40" placeholder="例如 docs" /></label>
+        <label class="field"><span>名称</span><input class="input" name="name" required maxlength="40" placeholder="这个连接做什么" /></label>
+        <label class="field"><span>地址</span><input class="input" name="url" required maxlength="200" placeholder="https:// 或 http://127.0.0.1" /></label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" type="submit" name="act" value="save">登记地址</button>
+          <button class="btn primary" type="submit" name="act" value="dial">按登记地址测试</button>
+        </div>
+      </form>
+    </section>
+    <p class="small" data-it-note></p>
+  </main>
+</Document>
+
+<script>
+  import { qs } from '../lib/ui';
+
+  const note = qs<HTMLElement>('[data-it-note]');
+  const gate = qs<HTMLElement>('[data-it-gate]');
+
+  function say(text: string) {
+    if (note) note.textContent = text;
+  }
+
+  async function post(path: string, body: Record<string, string>): Promise<{ ok: boolean; message: string; extra: string }> {
+    const response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = (await response.json().catch(() => null)) as { message?: string; engine?: string; count?: number; status?: number; url?: string } | null;
+    const extra = json?.engine ? `沙盒 ${json.engine}` : json?.count !== undefined ? `合并 ${json.count} 条` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : '';
+    return { ok: response.ok, message: json?.message || (response.ok ? '已完成' : '没有完成'), extra };
+  }
+
+  const me = await fetch('/api/v1/auth/me', { credentials: 'same-origin' });
+  const who = me.ok ? ((await me.json()) as { user?: { role?: string } }) : null;
+  const owner = who?.user?.role === 'owner';
+  if (gate) gate.hidden = owner;
+  if (!owner && gate) gate.textContent = '只有管理员能打开 IT 沙盒。';
+  document.querySelectorAll<HTMLElement>('[data-it-tools]').forEach((panel) => {
+    panel.hidden = !owner;
+  });
+
+  qs<HTMLFormElement>('[data-it-merge]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const dept = String(new FormData(event.currentTarget as HTMLFormElement).get('dept') || '');
+    const result = await post('/api/admin/memory/merge', { dept });
+    say(result.ok ? `已合并。${result.extra}` : result.message);
+  });
+
+  qs<HTMLFormElement>('[data-it-plugin]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+    const dept = String(data.get('dept') || '');
+    const plugin = String(data.get('plugin') || '');
+    const sim = qs('[data-it-sim]');
+    if (sim) sim.textContent = `当前模拟 ${dept} 部门，试跑插件 ${plugin}。副本留在 IT 沙盒，不改部门源文件。`;
+    const path = submitter?.value === 'publish' ? '/api/it/publish' : '/api/it/sandbox';
+    const result = await post(path, submitter?.value === 'publish' ? { key: plugin } : { dept, plugin });
+    say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
+  });
+
+  qs<HTMLFormElement>('[data-it-mcp]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+    const code = String(data.get('code') || '');
+    const result = submitter?.value === 'dial'
+      ? await post('/api/it/mcp/dial', { code })
+      : await post('/api/it/mcp', { code, name: String(data.get('name') || ''), url: String(data.get('url') || '') });
+    say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
+  });
+</script>

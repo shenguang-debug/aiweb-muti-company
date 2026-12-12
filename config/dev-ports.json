@@ -1,0 +1,11 @@
+{
+  "host": "127.0.0.1",
+  "port": 4310,
+  "entries": [
+    { "id": "portal", "path": "/", "label": "门户" },
+    { "id": "customer_service", "path": "/customer-service", "label": "客服" },
+    { "id": "sales", "path": "/sales", "label": "销售" },
+    { "id": "technology", "path": "/technology", "label": "技术" },
+    { "id": "finance", "path": "/finance", "label": "财务" }
+  ]
+}

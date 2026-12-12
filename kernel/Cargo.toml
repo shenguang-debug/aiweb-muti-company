@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+  "modules/model",
+  "modules/accel",
+  "modules/flow",
+  "modules/brain",
+  "modules/state",
+  "modules/studio",
+  "modules/api",
+  "modules/server",
+  "modules/agentk",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ma-model = { path = "modules/model" }
+ma-accel = { path = "modules/accel" }
+ma-flow = { path = "modules/flow" }
+ma-brain = { path = "modules/brain" }
+ma-state = { path = "modules/state" }
+ma-studio = { path = "modules/studio" }
+ma-api = { path = "modules/api" }
+ma-agentk = { path = "modules/agentk" }
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

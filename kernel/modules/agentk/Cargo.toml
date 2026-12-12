@@ -1,0 +1,16 @@
+[package]
+name = "ma-agentk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Agent 内核：一 agent 一沙盒，A2A 消息，工作流编排（不联网）"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { version = "2.12", features = ["json"] }
+
+[[bin]]
+name = "agentk"
+path = "src/bin/agentk.rs"

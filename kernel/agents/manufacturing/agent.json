@@ -1,0 +1,28 @@
+{
+  "id": "manufacturing",
+  "name": "制造",
+  "role": "制造助手",
+  "description": "排产、工序、质量与异常",
+  "version": "0.1.0",
+  "model": {
+    "kind": "offline",
+    "baseUrl": "http://127.0.0.1:11434",
+    "name": "gemma4:kb",
+    "temperature": 0.3,
+    "timeoutMs": 90000
+  },
+  "memory": {
+    "maxFacts": 200,
+    "maxTurns": 20
+  },
+  "tools": [
+    "memory.search",
+    "memory.write",
+    "calc",
+    "now"
+  ],
+  "fsAllow": [
+    "memory",
+    "notes"
+  ]
+}

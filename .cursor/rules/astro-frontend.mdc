@@ -1,0 +1,24 @@
+---
+description: 清排网页只由 Astro 管理。改页面、布局、样式或浏览器脚本时使用。
+globs: apps/web/**/*.{astro,css,ts,js}
+alwaysApply: false
+---
+
+# 前端由 Astro 管理
+
+页面放在 `apps/web/src/pages`，文档外壳用 `layouts/Document.astro`、`Portal.astro`、`Plain.astro` 或 `Workspace.astro`。样式用页面或布局里的 CSS import。浏览器逻辑用页面里的 `<script>` 模块，由 Astro 打包。
+
+```astro
+---
+import Document from '../layouts/Document.astro';
+import '../styles/base.css';
+---
+<Document title="页面标题">
+  <p>内容</p>
+  <script>
+    import '../scripts/example.ts';
+  </script>
+</Document>
+```
+
+新增页面前先查 Astro 文档 MCP（`search_astro_docs`），按当前文档写。静态站点保持 `output: "static"`，开发服务器只绑定 `127.0.0.1:4310`。

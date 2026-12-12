@@ -1,0 +1,61 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="审批" active="approvals">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">HUMAN IN THE LOOP</div>
+      <h1>审批台</h1>
+      <p class="sub">超额度、采购付款、转段与发货由人签字。策略只管权限范围，不改变业务判断。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <div>
+        <div class="section-head plain">
+          <h3>待处理 <span class="tag" data-pending-count>0</span></h3>
+          <span class="small faint">按提交时间排序</span>
+        </div>
+        <div class="ap-list" data-pending-list></div>
+      </div>
+
+      <div>
+        <div class="section-head plain mt-12">
+          <h3>已处理</h3>
+          <span class="small faint">最近 5 条</span>
+        </div>
+        <div class="ap-list" data-decided-list></div>
+      </div>
+    </div>
+
+    <div class="rail">
+      <section class="panel">
+        <div class="section-head"><h3>审批权限</h3><span class="small faint">按类型</span></div>
+        <div class="policy" data-policy-list></div>
+        <div class="policy-note" data-policy-note></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head"><h3>这页怎么用</h3></div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
+          <span>「每次询问」是默认值：通过时要再确认一次。「从不允许」会直接锁住通过按钮，只能先改策略或驳回。</span>
+        </div>
+        <div class="rule-note rule-split">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>通过后订单会按流程进入下一环节，并写一条 A2A 交接；驳回则停留在当前环节，备注会进事件记录。</span>
+        </div>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+  import '../../scripts/approvals.ts';
+</script>

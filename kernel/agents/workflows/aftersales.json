@@ -1,0 +1,28 @@
+{
+  "id": "aftersales",
+  "name": "售后处理",
+  "description": "交付初判 → 制造方案 → 客服对客回复",
+  "steps": [
+    {
+      "id": "s1",
+      "agent": "delivery",
+      "instruction": "按故障现象做初判并收集信息",
+      "handoff": "故障初判",
+      "handoffHint": "现象、故障码、已做检查"
+    },
+    {
+      "id": "s2",
+      "agent": "manufacturing",
+      "instruction": "给处理方案与风险提示",
+      "handoff": "处理方案",
+      "handoffHint": "处理步骤、所需零件、停机时间"
+    },
+    {
+      "id": "s3",
+      "agent": "cs",
+      "instruction": "写给客户的回复",
+      "handoff": "对客回复",
+      "handoffHint": "结论、上门/寄件安排、注意事项"
+    }
+  ]
+}

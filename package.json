@@ -1,0 +1,25 @@
+{
+  "name": "multi-agent-enterprise-platform",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/web",
+    "services/api"
+  ],
+  "scripts": {
+    "check": "npm run check -w @platform/api",
+    "test": "cargo test --manifest-path agents/hermes/Cargo.toml --target-dir agents/hermes/target && npm run test -w @platform/api",
+    "build": "cargo build --release --manifest-path agents/hermes/Cargo.toml --target-dir agents/hermes/target && npm run build -w @platform/api && npm run build -w @platform/web",
+    "db:init": "npm run db:init -w @platform/api",
+    "db:reset": "npm run db:reset -w @platform/api",
+    "cli": "node services/api/src/cli.ts",
+    "dev:api": "npm run dev -w @platform/api",
+    "dev:web": "npm run dev -w @platform/web",
+    "dev:entries": "node scripts/dev-entries.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/start.mjs"
+  }
+}

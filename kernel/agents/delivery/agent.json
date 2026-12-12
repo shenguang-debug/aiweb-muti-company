@@ -1,0 +1,28 @@
+{
+  "id": "delivery",
+  "name": "交付与售后",
+  "role": "交付与售后助手",
+  "description": "发运、在途、签收、售后工单",
+  "version": "0.1.0",
+  "model": {
+    "kind": "offline",
+    "baseUrl": "http://127.0.0.1:11434",
+    "name": "gemma4:kb",
+    "temperature": 0.3,
+    "timeoutMs": 90000
+  },
+  "memory": {
+    "maxFacts": 200,
+    "maxTurns": 20
+  },
+  "tools": [
+    "memory.search",
+    "memory.write",
+    "calc",
+    "now"
+  ],
+  "fsAllow": [
+    "memory",
+    "notes"
+  ]
+}

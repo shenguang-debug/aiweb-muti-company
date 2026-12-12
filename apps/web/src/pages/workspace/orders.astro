@@ -1,0 +1,93 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+import { PRODUCTS } from '../../data/catalog';
+import { DEMO_ACCOUNTS } from '../../data/seed';
+---
+
+<Workspace title="订单" active="orders">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">ORDER PIPELINE</div>
+      <h1>订单看板</h1>
+      <p class="sub">一单一条线，状态只有五个：待支付、制造中、待交付、售后中、完成交付。点开卡片可以推进流程或改状态。</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn primary" type="button" data-new-order>
+        <Icon name="plus" size={14} />新建订单
+      </button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <label class="search">
+      <Icon name="search" size={14} />
+      <input type="search" placeholder="搜单号、客户或产品" data-search autocomplete="off" />
+    </label>
+    <select class="select" data-owner-filter aria-label="按负责部门筛选">
+      <option value="">全部部门</option>
+    </select>
+    <span class="count" data-result-count></span>
+  </div>
+
+  <div class="board" data-board aria-label="订单状态看板"></div>
+
+  <div class="modal" data-order-modal aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="new-order-title">
+      <div class="modal-head">
+        <h3 id="new-order-title">新建订单</h3>
+        <button class="icon-btn" type="button" data-modal-close aria-label="关闭"><Icon name="close" size={16} /></button>
+      </div>
+      <form class="modal-body" data-order-form>
+        <label class="field">
+          <span>客户</span>
+          <select class="select" name="customer" required>
+            {DEMO_ACCOUNTS.customer.map((c) => (
+              <option value={c.id} data-name={c.company} data-contact={c.contact} data-phone={c.phone}>{c.company} · {c.contact}</option>
+            ))}
+          </select>
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span>产品</span>
+            <select class="select" name="sku" data-sku>
+              {PRODUCTS.map((p) => (
+                <option value={p.sku} data-price={p.price} data-name={p.name}>{p.name}（{p.sku}）</option>
+              ))}
+            </select>
+          </label>
+          <label class="field">
+            <span>数量 <i>套</i></span>
+            <input class="input" name="qty" type="number" min="1" max="999" value="10" required />
+          </label>
+          <label class="field">
+            <span>车型 / 排量</span>
+            <input class="input" name="scenario" placeholder="例如 矿卡 · 10L" />
+          </label>
+          <label class="field">
+            <span>单价 <i>含税，可改</i></span>
+            <input class="input" name="price" type="number" min="1" step="1" data-price value={PRODUCTS[0].price} required />
+          </label>
+          <label class="field full">
+            <span>备注 <i>工况、交付地、安装要求</i></span>
+            <input class="input" name="note" placeholder="例如 高粉尘工况，要求现场安装指导" />
+          </label>
+        </div>
+        <div class="d-amount mt-0">
+          <span>订单金额（未税口径演示）</span>
+          <b data-amount-preview>¥0</b>
+        </div>
+        <div class="modal-foot pad-0">
+          <button class="btn" type="button" data-modal-close>取消</button>
+          <button class="btn primary" type="submit">建立订单</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <aside class="drawer" data-drawer aria-hidden="true"></aside>
+</Workspace>
+
+<script>
+  import '../../scripts/orders.ts';
+</script>

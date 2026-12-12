@@ -1,0 +1,40 @@
+x-dept: &dept
+  image: node:24-alpine
+  network_mode: none
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 128m
+  cpus: "0.5"
+  pids_limit: 64
+  user: "65534:65534"
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  profiles:
+    - task
+  stdin_open: true
+
+services:
+  dept-cs:
+    <<: *dept
+    container_name: platform-dept-cs
+  dept-sales:
+    <<: *dept
+    container_name: platform-dept-sales
+  dept-technology:
+    <<: *dept
+    container_name: platform-dept-technology
+  dept-finance:
+    <<: *dept
+    container_name: platform-dept-finance
+  dept-procurement:
+    <<: *dept
+    container_name: platform-dept-procurement
+  dept-manufacturing:
+    <<: *dept
+    container_name: platform-dept-manufacturing
+  dept-delivery:
+    <<: *dept
+    container_name: platform-dept-delivery

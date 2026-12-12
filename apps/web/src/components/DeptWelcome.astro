@@ -1,0 +1,117 @@
+---
+// 部门账号首次进入工作台的激活向导（参考 Windows 首次设置）
+---
+<div class="dept-welcome" id="dept-welcome" hidden aria-hidden="true">
+  <div class="dw-card" role="dialog" aria-modal="true" aria-labelledby="dw-title">
+    <aside class="dw-side">
+      <div class="dw-brand"><span class="dw-mark">清</span><div><b>清排智造</b><small>部门工作台</small></div></div>
+      <ol class="dw-steps">
+        <li data-step="1" class="on"><i>01</i><span>确认部门</span></li>
+        <li data-step="2"><i>02</i><span>选择布局</span></li>
+        <li data-step="3"><i>03</i><span>技能与插件</span></li>
+        <li data-step="4"><i>04</i><span>完成</span></li>
+      </ol>
+      <div class="dw-foot">首次激活 · 仅显示一次</div>
+    </aside>
+    <section class="dw-main">
+      <div class="dw-kicker">WELCOME · FIRST RUN</div>
+      <h2 id="dw-title">欢迎使用你的部门工作台</h2>
+      <p class="dw-sub" id="dw-sub">正在读取部门信息…</p>
+      <div class="dw-body" id="dw-body"></div>
+      <div class="dw-actions">
+        <button type="button" class="dw-back" id="dw-back" hidden>上一步</button>
+        <span class="dw-grow"></span>
+        <button type="button" class="dw-next" id="dw-next">开始设置</button>
+      </div>
+    </section>
+  </div>
+</div>
+<script is:inline>
+  (() => {
+    const mask = document.getElementById('dept-welcome');
+    if (!mask) return;
+    let step = 1;
+    let dept = '';
+    const title = document.getElementById('dw-title');
+    const sub = document.getElementById('dw-sub');
+    const body = document.getElementById('dw-body');
+    const next = document.getElementById('dw-next');
+    const back = document.getElementById('dw-back');
+    const steps = [...mask.querySelectorAll('.dw-steps li')];
+    const render = () => {
+      steps.forEach(li => li.classList.toggle('on', Number(li.dataset.step) <= step));
+      back.hidden = step <= 1;
+      next.textContent = step >= 4 ? '进入工作台' : '下一步';
+      if (step === 1) {
+        title.textContent = '欢迎使用你的部门工作台';
+        sub.textContent = dept ? `已为「${dept}」准备好独立文件区、SQL 只读权限和审批流。` : '部门工作台已准备好。';
+        body.innerHTML = `<div class="dw-hero"><span class="dw-badge">✓</span><div><b>账号已激活</b><p>文件、订单、审批和 Agent 都在同一个工作区；你的改动会进入部门审查，不会直接改项目文件。</p></div></div>
+          <div class="dw-grid"><div><b>文件区</b><span>个人 / 部门 / 只读 SQL</span></div><div><b>副本</b><span>每改一版，格式后加 .001</span></div><div><b>数据</b><span>只读取本部门相关库</span></div></div>`;
+      } else if (step === 2) {
+        title.textContent = '选择默认布局';
+        sub.textContent = '之后可以在设置里随时调整，不会影响其他人的工作台。';
+        body.innerHTML = `<div class="dw-choices">
+          <label class="dw-choice on"><input type="radio" name="dw-layout" value="split" checked><span><b>文件 + 预览</b><small>左边改文件，右边看渲染；适合报价和方案。</small></span></label>
+          <label class="dw-choice"><input type="radio" name="dw-layout" value="focus"><span><b>专注编辑</b><small>编辑器占满，预览按需打开；适合写长文档。</small></span></label>
+          <label class="dw-choice"><input type="radio" name="dw-layout" value="review"><span><b>审查优先</b><small>右侧固定审查与改动记录；适合主管。</small></span></label>
+        </div>`;
+        body.querySelectorAll('.dw-choice').forEach(l => l.addEventListener('click', () => { body.querySelectorAll('.dw-choice').forEach(x => x.classList.remove('on')); l.classList.add('on'); }));
+      } else if (step === 3) {
+        title.textContent = '确认技能与插件';
+        sub.textContent = '只开放公司市场里的插件；部门不能安装来源不明的插件。';
+        body.innerHTML = `<div class="dw-checks">
+          <label><input type="checkbox" checked> Word / Excel / PPT 预览</label>
+          <label><input type="checkbox" checked> PDFium PDF 查看器</label>
+          <label><input type="checkbox" checked> OCR 与格式转换</label>
+          <label><input type="checkbox" checked> SQL 数据浏览器（只读）</label>
+          <label><input type="checkbox" checked> Markdown 全格式预览</label>
+        </div><p class="dw-hint">管理员可以在管理中心随时调整部门权限。</p>`;
+      } else {
+        title.textContent = '工作台已准备好';
+        sub.textContent = '点击进入后，欢迎向导不会再打扰你。';
+        body.innerHTML = `<div class="dw-done"><span class="dw-badge big">✓</span><b>${dept || '部门'} 工作台已激活</b><p>建议先打开「报价单-v3.md」熟悉保存和提交审批流程。</p></div>`;
+      }
+    };
+    const close = async () => {
+      try { await fetch('/api/v1/ide/welcome-done', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch (_) {}
+      mask.hidden = true; mask.setAttribute('aria-hidden', 'true');
+    };
+    next.addEventListener('click', () => {
+      if (step >= 4) return close();
+      step += 1; render();
+    });
+    back.addEventListener('click', () => { if (step > 1) { step -= 1; render(); } });
+    fetch('/api/v1/ide/welcome').then(r => r.json()).then(d => {
+      if (!d.pending) return;
+      dept = d.dept || '';
+      mask.hidden = false; mask.setAttribute('aria-hidden', 'false');
+      render();
+    }).catch(() => {});
+  })();
+</script>
+<style is:global>
+  .dept-welcome{position:fixed;inset:0;z-index:200;background:rgba(18,32,26,.48);backdrop-filter:blur(6px);display:grid;place-items:center;padding:24px}
+  .dept-welcome[hidden]{display:none}
+  .dw-card{width:min(820px,94vw);min-height:470px;display:grid;grid-template-columns:250px 1fr;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 28px 80px rgba(15,45,30,.28);border:1px solid #dce9df}
+  .dw-side{background:linear-gradient(160deg,#174a36,#1c6b52 70%,#2b7d61);color:#eaf6ef;padding:24px 20px;display:flex;flex-direction:column}
+  .dw-brand{display:flex;align-items:center;gap:10px}.dw-mark{width:34px;height:34px;border-radius:10px;background:#eaf6ef;color:#1c6b52;display:grid;place-items:center;font-weight:800}
+  .dw-brand b{display:block;font-size:14px}.dw-brand small{font-size:10px;opacity:.72}
+  .dw-steps{list-style:none;margin:38px 0 0;padding:0;display:grid;gap:16px}.dw-steps li{display:flex;align-items:center;gap:10px;opacity:.42;font-size:12px}.dw-steps li.on{opacity:1}
+  .dw-steps i{width:25px;height:25px;border-radius:50%;border:1px solid rgba(234,246,239,.5);display:grid;place-items:center;font:10px var(--mono);font-style:normal}
+  .dw-steps li.on i{background:#eaf6ef;color:#1c6b52;border-color:#eaf6ef}
+  .dw-foot{margin-top:auto;font-size:10px;opacity:.55;letter-spacing:.04em}
+  .dw-main{padding:34px 38px 26px;display:flex;flex-direction:column;min-width:0}
+  .dw-kicker{font:10px var(--mono);letter-spacing:.16em;color:#2a7a5c}
+  .dw-main h2{font-size:25px;line-height:1.3;margin:8px 0 6px;color:#16251d}.dw-sub{font-size:12.5px;line-height:1.6;color:#61776a;margin:0 0 20px}
+  .dw-body{flex:1;min-height:0;overflow:auto}
+  .dw-hero{display:flex;gap:14px;background:#f3f9f5;border:1px solid #dcebe1;border-radius:10px;padding:16px}.dw-badge{width:34px;height:34px;flex:0 0 34px;border-radius:50%;background:#1c6b52;color:#fff;display:grid;place-items:center;font-weight:800}.dw-badge.big{width:54px;height:54px;flex-basis:54px;font-size:22px}
+  .dw-hero b{font-size:13px;color:#1d3328}.dw-hero p{margin:5px 0 0;font-size:11.5px;line-height:1.65;color:#61776a}
+  .dw-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.dw-grid div{border:1px solid #e0ebe3;border-radius:8px;padding:10px;display:grid;gap:3px}.dw-grid b{font-size:11.5px}.dw-grid span{font-size:10px;color:#70857a}
+  .dw-choices{display:grid;gap:9px}.dw-choice{display:flex;gap:10px;border:1px solid #dbe8df;border-radius:9px;padding:12px;cursor:pointer}.dw-choice.on{border-color:#1c6b52;background:#f2f9f4;box-shadow:inset 0 0 0 1px #1c6b52}
+  .dw-choice b{display:block;font-size:12px}.dw-choice small{display:block;font-size:10.5px;color:#6d8276;margin-top:2px;line-height:1.5}
+  .dw-checks{display:grid;gap:9px;font-size:12px;color:#2b4034}.dw-checks label{display:flex;gap:8px;align-items:center}.dw-hint{font-size:10.5px;color:#7a8e82}
+  .dw-done{display:grid;place-items:center;text-align:center;gap:8px;padding:26px 0}.dw-done b{font-size:16px;color:#1d3328}.dw-done p{font-size:11.5px;color:#677d70;margin:0}
+  .dw-actions{display:flex;align-items:center;gap:10px;margin-top:18px}.dw-grow{flex:1}
+  .dw-actions button{height:34px;padding:0 18px;border-radius:7px;font-size:12px;cursor:pointer}.dw-back{border:1px solid #d6e4da;background:#fff;color:#476354}.dw-next{background:#1c6b52;color:#fff;border:1px solid #1c6b52;font-weight:600}.dw-next:hover{background:#174a36}
+  @media(max-width:720px){.dw-card{grid-template-columns:1fr;min-height:0}.dw-side{padding:16px 18px;flex-direction:row;align-items:center;gap:14px}.dw-steps{display:none}.dw-foot{display:none}.dw-main{padding:22px}}
+</style>

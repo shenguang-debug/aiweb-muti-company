@@ -1,0 +1,14 @@
+node_modules/
+.astro/
+.env
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+infrastructure/local/session.key
+infrastructure/local/runtime/**
+infrastructure/local/sandbox-mirrors/**
+coverage/
+agents/hermes/target/
+kernel/target/
+kernel/var/sessions.json
+kernel/var/secret.key

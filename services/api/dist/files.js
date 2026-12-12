@@ -1,0 +1,299 @@
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { recordAudit } from "./audit.js";
+import { assertCan, authorize } from "./authz.js";
+import { sha256 } from "./crypto.js";
+import { get, run, withTransaction } from "./db.js";
+import { AppError } from "./errors.js";
+import { isoNow } from "./crypto.js";
+export function storageRef(assetId, versionId) {
+    return `local://files/${assetId}/${versionId}`;
+}
+export function resolveStorage(dataRoot, ref) {
+    const match = /^local:\/\/files\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/i.exec(ref);
+    if (!match?.[1] || !match[2])
+        throw new AppError(400, "invalid_storage_ref", "存储引用无效");
+    const root = path.resolve(dataRoot, "files");
+    const resolved = path.resolve(root, match[1], match[2]);
+    const relative = path.relative(root, resolved);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+        throw new AppError(400, "invalid_storage_ref", "存储引用无效");
+    }
+    return resolved;
+}
+export function readStored(dataRoot, ref) {
+    return fs.readFileSync(resolveStorage(dataRoot, ref));
+}
+function writeStored(dataRoot, assetId, versionId, bytes) {
+    const file = resolveStorage(dataRoot, storageRef(assetId, versionId));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, bytes);
+}
+export function storeNewSource(db, dataRoot, input) {
+    const assetId = randomUUID();
+    const versionId = randomUUID();
+    const checksum = sha256(input.bytes);
+    const ref = storageRef(assetId, versionId);
+    writeStored(dataRoot, assetId, versionId, input.bytes);
+    run(db, `INSERT INTO file_assets (id, storage_ref, original_name, media_type, byte_size, checksum_sha256, classification, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, 'internal', ?)`, assetId, ref, input.name, input.mediaType, input.bytes.length, checksum, input.actor.userId);
+    insertVersion(db, {
+        id: versionId,
+        assetId,
+        number: 1,
+        role: "source",
+        taskId: null,
+        ref,
+        bytes: input.bytes,
+        checksum,
+        actor: input.actor,
+        event: "source_change",
+        parentId: null,
+        summary: input.summary,
+    });
+    run(db, "UPDATE file_assets SET current_source_version_id = ? WHERE id = ?", versionId, assetId);
+    return { assetId, versionId, checksum };
+}
+function insertVersion(db, input) {
+    run(db, `INSERT INTO file_versions (
+      id, file_asset_id, version_number, content_role, task_id, parent_version_id, storage_ref,
+      byte_size, checksum_sha256, actor_type, created_by, created_by_agent_id, source_event_type, change_summary_redacted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, input.id, input.assetId, input.number, input.role, input.taskId, input.parentId, input.ref, input.bytes.length, input.checksum, input.actor.agentId ? "agent" : "user", input.actor.agentId ? null : input.actor.userId, input.actor.agentId ?? null, input.event, input.summary);
+}
+function nextNumber(db, assetId) {
+    const row = get(db, "SELECT COALESCE(MAX(version_number), 0) AS n FROM file_versions WHERE file_asset_id = ?", assetId);
+    return Number(row?.n ?? 0) + 1;
+}
+function requireAsset(db, assetId) {
+    const asset = get(db, "SELECT id, current_source_version_id, storage_ref, byte_size, checksum_sha256, original_name FROM file_assets WHERE id = ?", assetId);
+    if (!asset)
+        throw new AppError(404, "file_not_found", "文件不存在");
+    return asset;
+}
+function requireVersion(db, assetId, versionId) {
+    const version = get(db, `SELECT id, file_asset_id, version_number, content_role, task_id, storage_ref, byte_size, checksum_sha256
+     FROM file_versions WHERE id = ? AND file_asset_id = ?`, versionId, assetId);
+    if (!version)
+        throw new AppError(404, "version_not_found", "版本不存在");
+    return version;
+}
+export function assertFileReader(db, actor, assetId, versionId) {
+    const decision = authorize(db, actor, { action: "read", resourceType: "file_asset", resourceId: assetId }, { audit: false });
+    if (decision.reasonCode === "explicit_deny" || decision.allowed) {
+        if (!decision.allowed)
+            throw new AppError(403, decision.reasonCode, "拒绝访问");
+        return;
+    }
+    const linked = get(db, `SELECT t.owner_department_id AS department_id
+     FROM handoff_deliverables h
+     JOIN workflow_tasks t ON t.id = h.task_id
+     WHERE h.file_version_id = ? OR instr(h.structured_payload_text, ?) > 0
+     LIMIT 1`, versionId, versionId);
+    if (!linked)
+        throw new AppError(403, decision.reasonCode, "拒绝访问");
+    assertCan(db, actor, { action: "read", resourceType: "department_work", resourceId: linked.department_id });
+}
+export function readAuthorizedFile(db, dataRoot, actor, assetId, versionId) {
+    assertFileReader(db, actor, assetId, versionId);
+    const version = get(db, "SELECT id, file_asset_id, version_number, content_role, task_id, storage_ref, byte_size, checksum_sha256 FROM file_versions WHERE id = ? AND file_asset_id = ?", versionId, assetId);
+    if (!version)
+        throw new AppError(404, "version_not_found", "版本不存在");
+    const asset = get(db, "SELECT original_name FROM file_assets WHERE id = ?", assetId);
+    return { name: asset?.original_name ?? "file", bytes: readStored(dataRoot, version.storage_ref) };
+}
+export function createMirror(db, dataRoot, actor, assetId, taskId) {
+    assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+    return withTransaction(db, () => {
+        const asset = requireAsset(db, assetId);
+        if (!asset.current_source_version_id)
+            throw new AppError(409, "source_missing", "还没有源版本");
+        const source = requireVersion(db, assetId, asset.current_source_version_id);
+        const versionId = randomUUID();
+        const bytes = readStored(dataRoot, source.storage_ref);
+        const ref = storageRef(assetId, versionId);
+        writeStored(dataRoot, assetId, versionId, bytes);
+        insertVersion(db, {
+            id: versionId,
+            assetId,
+            number: nextNumber(db, assetId),
+            role: "task_mirror",
+            taskId,
+            ref,
+            bytes,
+            checksum: sha256(bytes),
+            actor,
+            event: "initial_mirror",
+            parentId: source.id,
+            summary: "任务副本",
+        });
+        recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.mirror_created", resourceType: "file_asset", resourceId: assetId, decision: "completed", taskId, metadata: { versionId } });
+        return versionId;
+    });
+}
+export function saveProposal(db, dataRoot, actor, assetId, taskId, text) {
+    assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+    return withTransaction(db, () => {
+        const mirror = get(db, "SELECT id FROM file_versions WHERE file_asset_id = ? AND task_id = ? AND content_role = 'task_mirror'", assetId, taskId);
+        const asset = requireAsset(db, assetId);
+        const parentId = mirror?.id ?? asset.current_source_version_id;
+        if (!parentId)
+            throw new AppError(409, "source_missing", "还没有可修改的基线");
+        const versionId = randomUUID();
+        const bytes = Buffer.from(text, "utf8");
+        const ref = storageRef(assetId, versionId);
+        writeStored(dataRoot, assetId, versionId, bytes);
+        insertVersion(db, {
+            id: versionId,
+            assetId,
+            number: nextNumber(db, assetId),
+            role: "proposal",
+            taskId,
+            ref,
+            bytes,
+            checksum: sha256(bytes),
+            actor,
+            event: actor.agentId ? "agent_edit" : "user_edit",
+            parentId,
+            summary: "提案版本",
+        });
+        recordAudit(db, { actorType: actor.agentId ? "agent" : "user", actorUserId: actor.agentId ? null : actor.userId, actorAgentId: actor.agentId ?? null, action: "file.proposal_saved", resourceType: "file_asset", resourceId: assetId, decision: "completed", taskId, metadata: { versionId } });
+        return versionId;
+    });
+}
+export function writeback(db, dataRoot, actor, assetId, proposalVersionId, expectedSourceVersionId) {
+    if (actor.agentId)
+        throw new AppError(403, "agent_cannot_finalize", "拒绝访问");
+    assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId, operation: "delivery.review", workflowPrerequisiteSatisfied: true });
+    const preview = requireAsset(db, assetId);
+    if (preview.current_source_version_id !== expectedSourceVersionId) {
+        recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.conflict_detected", resourceType: "file_asset", resourceId: assetId, decision: "failed", metadata: { expectedSourceVersionId, current: preview.current_source_version_id } });
+        throw new AppError(409, "conflict_detected", "源版本已变化，写回已取消");
+    }
+    return withTransaction(db, () => {
+        const asset = requireAsset(db, assetId);
+        if (asset.current_source_version_id !== expectedSourceVersionId) {
+            throw new AppError(409, "conflict_detected", "源版本已变化，写回已取消");
+        }
+        const proposal = requireVersion(db, assetId, proposalVersionId);
+        if (proposal.content_role !== "proposal")
+            throw new AppError(409, "invalid_proposal", "只能写回提案版本");
+        const source = requireVersion(db, assetId, expectedSourceVersionId);
+        const sourceBytes = readStored(dataRoot, source.storage_ref);
+        const proposalBytes = readStored(dataRoot, proposal.storage_ref);
+        const backupId = randomUUID();
+        const backupRef = storageRef(assetId, backupId);
+        writeStored(dataRoot, assetId, backupId, sourceBytes);
+        insertVersion(db, {
+            id: backupId,
+            assetId,
+            number: nextNumber(db, assetId),
+            role: "pre_writeback_backup",
+            taskId: proposal.task_id,
+            ref: backupRef,
+            bytes: sourceBytes,
+            checksum: sha256(sourceBytes),
+            actor,
+            event: "pre_writeback_backup",
+            parentId: source.id,
+            summary: "写回前备份",
+        });
+        const writtenId = randomUUID();
+        const writtenRef = storageRef(assetId, writtenId);
+        writeStored(dataRoot, assetId, writtenId, proposalBytes);
+        insertVersion(db, {
+            id: writtenId,
+            assetId,
+            number: nextNumber(db, assetId),
+            role: "writeback",
+            taskId: null,
+            ref: writtenRef,
+            bytes: proposalBytes,
+            checksum: sha256(proposalBytes),
+            actor,
+            event: "writeback",
+            parentId: backupId,
+            summary: "受控写回",
+        });
+        run(db, `UPDATE file_assets
+       SET current_source_version_id = ?, storage_ref = ?, byte_size = ?, checksum_sha256 = ?
+       WHERE id = ?`, writtenId, writtenRef, proposalBytes.length, sha256(proposalBytes), assetId);
+        recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.writeback_completed", resourceType: "file_asset", resourceId: assetId, decision: "completed", taskId: proposal.task_id, metadata: { backupId, writtenId, expectedSourceVersionId } });
+        return writtenId;
+    });
+}
+export function restoreVersion(db, dataRoot, actor, assetId, versionId) {
+    if (actor.agentId)
+        throw new AppError(403, "agent_cannot_finalize", "拒绝访问");
+    assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+    return withTransaction(db, () => {
+        const asset = requireAsset(db, assetId);
+        const source = requireVersion(db, assetId, versionId);
+        if (!["source", "writeback", "restore"].includes(source.content_role) || source.task_id) {
+            throw new AppError(409, "restore_rejected", "只能恢复无任务绑定的源版本");
+        }
+        const bytes = readStored(dataRoot, source.storage_ref);
+        const restoredId = randomUUID();
+        const ref = storageRef(assetId, restoredId);
+        writeStored(dataRoot, assetId, restoredId, bytes);
+        insertVersion(db, {
+            id: restoredId,
+            assetId,
+            number: nextNumber(db, assetId),
+            role: "restore",
+            taskId: null,
+            ref,
+            bytes,
+            checksum: sha256(bytes),
+            actor,
+            event: "restore",
+            parentId: asset.current_source_version_id,
+            summary: "恢复先前版本",
+        });
+        run(db, `UPDATE file_assets SET current_source_version_id = ?, storage_ref = ?, byte_size = ?, checksum_sha256 = ? WHERE id = ?`, restoredId, ref, bytes.length, sha256(bytes), assetId);
+        recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.restored", resourceType: "file_asset", resourceId: assetId, decision: "completed", metadata: { restoredId, fromVersionId: versionId } });
+        return restoredId;
+    });
+}
+export function diffLines(before, after) {
+    const left = before.split(/\r?\n/);
+    const right = after.split(/\r?\n/);
+    const n = left.length;
+    const m = right.length;
+    const scores = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i -= 1) {
+        for (let j = m - 1; j >= 0; j -= 1) {
+            const next = left[i] === right[j] ? (scores[i + 1]?.[j + 1] ?? 0) + 1 : Math.max(scores[i + 1]?.[j] ?? 0, scores[i]?.[j + 1] ?? 0);
+            const row = scores[i];
+            if (row)
+                row[j] = next;
+        }
+    }
+    const output = [];
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (left[i] === right[j]) {
+            output.push({ op: "same", text: left[i] ?? "" });
+            i += 1;
+            j += 1;
+        }
+        else if ((scores[i + 1]?.[j] ?? 0) >= (scores[i]?.[j + 1] ?? 0)) {
+            output.push({ op: "del", text: left[i] ?? "" });
+            i += 1;
+        }
+        else {
+            output.push({ op: "add", text: right[j] ?? "" });
+            j += 1;
+        }
+    }
+    while (i < n)
+        output.push({ op: "del", text: left[i++] ?? "" });
+    while (j < m)
+        output.push({ op: "add", text: right[j++] ?? "" });
+    return output;
+}
+export function currentPointer(db, assetId) {
+    return get(db, "SELECT current_source_version_id FROM file_assets WHERE id = ?", assetId)?.current_source_version_id ?? null;
+}
+export { isoNow };

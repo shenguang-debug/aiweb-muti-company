@@ -1,0 +1,837 @@
+import http from "node:http";
+const KERNEL_HOST = "::1";
+const KERNEL_PORT = 4310;
+function kernelUrl(path) {
+    return `http://[${KERNEL_HOST}]:${KERNEL_PORT}${path}`;
+}
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { recordAudit } from "./audit.js";
+import { authorize, assertCan, loadBusinessAgentActor, loadUserActor, isAction } from "./authz.js";
+import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } from "./cases.js";
+import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.js";
+import { deskFor } from "./desk.js";
+import { hashPassword, isoNow, verifyPassword } from "./crypto.js";
+import { all, get, run } from "./db.js";
+import { AppError, isAppError } from "./errors.js";
+import { listSandbox, officeFile, rollbackSandbox, saveSandbox } from "./file-mirror.js";
+import { createMirror, currentPointer, diffLines, readAuthorizedFile, restoreVersion, saveProposal, writeback } from "./files.js";
+import { assertLoopbackHost } from "./host.js";
+import { decideKernelRequest, decideRequest, listGrants, listGrantsForAdmin, listQueue, listQueueForKernel, listSubjects, revokeGrant, revokeGrantForAdmin, submitCompanyIndex, submitGrantRequest, submitKernelCompanyIndex, submitKernelGrantRequest, } from "./access.js";
+import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./catalog.js";
+import { USER } from "./fixtures.js";
+import { queryForActor, queryForDepartment } from "./retrieval.js";
+import { libraryFor } from "./vector-library.js";
+import { dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, submitFeedback, testPluginSandbox } from "./ops.js";
+import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.js";
+import { searchKnowledge } from "./knowledge.js";
+import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.js";
+import { runPresetQuery } from "./preset-sql.js";
+import { issueSession, readSession } from "./session.js";
+import { tryServeStatic } from "./static-site.js";
+import { requiredText, requireUuid } from "./validate.js";
+import { listWorkflow, publishWorkflow, saveWorkflowDraft } from "./workflow.js";
+let dummyHash = "";
+function dummyPasswordHash() {
+    if (!dummyHash)
+        dummyHash = hashPassword("unused-demo-timing");
+    return dummyHash;
+}
+export function createApiServer(options) {
+    assertLoopbackHost(options.host);
+    return http.createServer((req, res) => {
+        void handle(req, res, options).catch((error) => {
+            if (isAppError(error)) {
+                send(res, error.status, { error: error.code, message: error.message }, req, options);
+                return;
+            }
+            console.error("request_failed");
+            send(res, 500, { error: "internal_error", message: "内部错误" }, req, options);
+        });
+    });
+}
+export function listen(server, host, port = 0) {
+    assertLoopbackHost(host);
+    return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => {
+            const address = server.address();
+            if (!address || typeof address === "string") {
+                reject(new Error("端口绑定失败"));
+                return;
+            }
+            resolve(address.port);
+        });
+    });
+}
+async function handle(req, res, options) {
+    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (pathname === "/api/v1" || pathname.startsWith("/api/v1/")) {
+        if (req.method === "GET" && pathname === "/api/v1/state") {
+            await proxyScopedState(req, res);
+            return;
+        }
+        if (req.method === "POST" && pathname === "/api/v1/state/reset") {
+            await proxyOwnerReset(req, res);
+            return;
+        }
+        const handoff = /^\/api\/v1\/agents\/([^/]+)\/handoff$/.exec(pathname);
+        if (req.method === "POST" && handoff) {
+            await proxyGuardedHandoff(req, res, decodeURIComponent(handoff[1]));
+            return;
+        }
+        await proxyKernel(req, res);
+        return;
+    }
+    if (options.staticRoot) {
+        if (!pathname.startsWith("/api") && pathname !== "/health") {
+            tryServeStatic(req, res, options.staticRoot, options.entries ?? []);
+            return;
+        }
+    }
+    if (req.method === "OPTIONS") {
+        send(res, 204, null, req, options);
+        return;
+    }
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const body = req.method === "GET" || req.method === "HEAD" ? null : await readJson(req);
+    if (req.method === "GET" && url.pathname === "/health") {
+        send(res, 200, { ok: true, host: options.host }, req, options);
+        return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/sessions") {
+        send(res, 200, login(options, body ?? {}), req, options);
+        return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/sessions/logout") {
+        const signingOut = actorFrom(req, options);
+        if (signingOut) {
+            recordAudit(options.db, { actorType: "user", actorUserId: signingOut.userId, action: "session.logout", resourceType: "internal_user", resourceId: signingOut.userId, decision: "completed", metadata: { reasonCode: "logout" } });
+        }
+        send(res, 200, { ok: true }, req, options);
+        return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/public/customer-service") {
+        send(res, 200, await publicCustomerReply(options.db, options.dataRoot, body ?? {}), req, options);
+        return;
+    }
+    if (url.pathname === "/api/sandbox/office" && req.method === "GET") {
+        if (!loopbackPeer(req))
+            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+        const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
+        const packed = officeFile(mirrorRoot, String(url.searchParams.get("box") ?? ""), String(url.searchParams.get("id") ?? ""));
+        res.writeHead(200, {
+            "content-type": packed.type,
+            "content-disposition": `attachment; filename="${encodeURIComponent(packed.name)}"`,
+            "cache-control": "no-store",
+        });
+        res.end(packed.bytes);
+        return;
+    }
+    if (url.pathname === "/api/sandbox/mirror") {
+        if (!loopbackPeer(req))
+            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+        const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
+        if (req.method === "GET") {
+            send(res, 200, { files: listSandbox(mirrorRoot, String(url.searchParams.get("box") ?? "")) }, req, options);
+            return;
+        }
+        if (req.method === "POST" && body) {
+            const op = String(body.op ?? "");
+            if (op === "save") {
+                send(res, 200, await saveSandbox(mirrorRoot, {
+                    box: String(body.box ?? ""),
+                    id: typeof body.id === "string" ? body.id : undefined,
+                    folder: String(body.folder ?? ""),
+                    name: String(body.name ?? ""),
+                    orderId: typeof body.orderId === "string" ? body.orderId : "",
+                    sourceName: typeof body.sourceName === "string" ? body.sourceName : "",
+                    text: typeof body.text === "string" ? body.text : "",
+                }), req, options);
+                return;
+            }
+            if (op === "rollback") {
+                send(res, 200, await rollbackSandbox(mirrorRoot, {
+                    box: String(body.box ?? ""),
+                    id: String(body.id ?? ""),
+                    version: Number(body.version),
+                }), req, options);
+                return;
+            }
+            throw new AppError(400, "unknown_action", "没有这个沙箱动作");
+        }
+    }
+    const actor = actorFrom(req, options);
+    if (!actor) {
+        const kernel = isStaffSurface(req.method ?? "GET", url.pathname) ? await kernelEmployee(req.headers.cookie) : null;
+        if (!kernel)
+            throw new AppError(401, "unauthenticated", "需要登录");
+        const result = await dispatchKernel(options, kernel, req.method ?? "GET", url, body ?? {});
+        send(res, result.status, result.body, req, options);
+        return;
+    }
+    const result = await dispatch(options, actor, req.method ?? "GET", url, body ?? {});
+    if (result.raw) {
+        applyCors(req, res, options.corsOrigins);
+        res.writeHead(result.status, {
+            "content-type": result.contentType ?? "application/octet-stream",
+            "content-disposition": result.disposition ?? "attachment",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+        });
+        res.end(result.raw);
+        return;
+    }
+    send(res, result.status, result.body, req, options);
+}
+function login(options, body) {
+    const username = typeof body.username === "string" ? body.username : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const user = get(options.db, "SELECT id, username, display_name, principal_class, status FROM internal_users WHERE username = ?", username);
+    const credential = user
+        ? get(options.db, "SELECT password_hash FROM user_credentials WHERE user_id = ?", user.id)
+        : undefined;
+    const valid = verifyPassword(password, credential?.password_hash ?? dummyPasswordHash());
+    if (!user || user.status !== "active" || !credential || !valid) {
+        recordAudit(options.db, {
+            actorType: user ? "user" : "system",
+            actorUserId: user?.id ?? null,
+            action: "session.login",
+            resourceType: "internal_user",
+            resourceId: user?.id ?? null,
+            decision: "denied",
+            metadata: { reasonCode: "invalid_credentials" },
+        });
+        throw new AppError(401, "invalid_credentials", "用户名或口令不正确");
+    }
+    const session = issueSession(options.secret, user.id, options.ttlSeconds);
+    recordAudit(options.db, {
+        actorType: "user",
+        actorUserId: user.id,
+        action: "session.login",
+        resourceType: "internal_user",
+        resourceId: user.id,
+        decision: "allowed",
+        metadata: { reasonCode: "allow" },
+    });
+    return { token: session.token, expiresAt: session.expiresAt, username: user.username, displayName: user.display_name, principalClass: user.principal_class };
+}
+function isStaffSurface(method, pathname) {
+    if (method === "GET" && (pathname === "/api/catalog" || pathname === "/api/baseline" || pathname === "/api/memory"))
+        return true;
+    if (method === "POST" && pathname === "/api/memory")
+        return true;
+    if (method === "POST" && /^\/api\/memory\/[^/]+\/withdraw$/.test(pathname))
+        return true;
+    if (pathname === "/api/retrieval/library" && method === "GET")
+        return true;
+    if (pathname === "/api/retrieval/query" && (method === "GET" || method === "POST"))
+        return true;
+    if (pathname === "/api/retrieval/promote" && method === "POST")
+        return true;
+    if (pathname === "/api/access/queue" && method === "GET")
+        return true;
+    if (pathname === "/api/access/subjects" && method === "GET")
+        return true;
+    if (pathname === "/api/access/requests" && method === "POST")
+        return true;
+    if (method === "POST" && /^\/api\/access\/queue\/[0-9a-f-]{36}\/decide$/i.test(pathname))
+        return true;
+    if (pathname === "/api/admin/grants" && (method === "GET" || method === "POST"))
+        return true;
+    if (method === "POST" && /^\/api\/admin\/grants\/[0-9a-f-]{36}\/revoke$/i.test(pathname))
+        return true;
+    if (pathname === "/api/tools/gateway" && method === "GET")
+        return true;
+    if (pathname === "/api/ops/logs" && method === "GET")
+        return true;
+    if (pathname === "/api/ops/feedback" && method === "POST")
+        return true;
+    if (pathname === "/api/workflow/round" && method === "GET")
+        return true;
+    if (pathname === "/api/workflow/final" && method === "POST")
+        return true;
+    if (pathname === "/api/workflow/judge" && method === "POST")
+        return true;
+    if (pathname === "/api/admin/memory/merge" && method === "POST")
+        return true;
+    if (pathname === "/api/it/mcp" && method === "POST")
+        return true;
+    if (pathname === "/api/it/mcp/dial" && method === "POST")
+        return true;
+    if (pathname === "/api/it/publish" && method === "POST")
+        return true;
+    if (pathname === "/api/it/sandbox" && method === "POST")
+        return true;
+    return false;
+}
+async function kernelEmployee(cookie) {
+    if (!cookie?.includes("ma_sid="))
+        return null;
+    try {
+        const response = await fetch(kernelUrl("/api/v1/auth/me"), {
+            headers: { cookie },
+            signal: AbortSignal.timeout(2000),
+        });
+        if (!response.ok)
+            return null;
+        const body = (await response.json());
+        const user = body.user;
+        const role = String(user?.role ?? "").toLowerCase();
+        if (!user || (role !== "employee" && role !== "owner"))
+            return null;
+        const origin = `${user.name || "员工"} · ${user.deptName || user.deptId || ""}`.slice(0, 80);
+        return { role, deptId: user.deptId || "", origin };
+    }
+    catch {
+        return null;
+    }
+}
+async function dispatchKernel(options, staff, method, url, body) {
+    const db = options.db;
+    if (method === "GET" && url.pathname === "/api/catalog")
+        return { status: 200, body: listCatalog(db) };
+    if (method === "GET" && url.pathname === "/api/baseline")
+        return { status: 200, body: baseline() };
+    const governed = await governKernel(options, staff, method, url, body);
+    if (governed)
+        return governed;
+    const departmentId = kernelDepartmentId(staff.deptId);
+    if (staff.role !== "employee" || !departmentId)
+        throw new AppError(403, "memory_scope", "记忆只开放给已映射的部门员工。");
+    if (method === "GET" && url.pathname === "/api/memory") {
+        return { status: 200, body: searchMemoryForDepartment(db, departmentId, url.searchParams.get("q") ?? "", staff.origin) };
+    }
+    if (method === "POST" && url.pathname === "/api/memory")
+        return { status: 201, body: createMemoryForKernel(db, staff.deptId, staff.origin, body) };
+    const memoryWithdraw = /^\/api\/memory\/([^/]+)\/withdraw$/.exec(url.pathname);
+    if (memoryWithdraw && method === "POST") {
+        return { status: 200, body: withdrawMemoryForKernel(db, staff.deptId, requireUuid(memoryWithdraw[1], "记忆"), staff.origin) };
+    }
+    throw new AppError(404, "not_found", "没有这个接口");
+}
+function actorFrom(req, options) {
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer "))
+        return null;
+    const userId = readSession(options.secret, header.slice(7));
+    if (!userId)
+        return null;
+    return loadUserActor(options.db, userId);
+}
+async function dispatch(options, actor, method, url, body) {
+    const db = options.db;
+    if (method === "GET" && url.pathname === "/api/catalog")
+        return { status: 200, body: listCatalog(db) };
+    if (method === "GET" && url.pathname === "/api/baseline")
+        return { status: 200, body: baseline() };
+    if (method === "GET" && url.pathname === "/api/memory")
+        return { status: 200, body: searchMemory(db, actor, url.searchParams.get("q") ?? "") };
+    if (method === "POST" && url.pathname === "/api/memory")
+        return { status: 201, body: createMemory(db, actor, body) };
+    const memoryWithdraw = /^\/api\/memory\/([^/]+)\/withdraw$/.exec(url.pathname);
+    if (memoryWithdraw && method === "POST")
+        return { status: 200, body: withdrawMemory(db, actor, requireUuid(memoryWithdraw[1], "记忆")) };
+    const pluginSwitch = /^\/api\/admin\/plugins\/([a-z0-9-]{1,40})$/.exec(url.pathname);
+    if (pluginSwitch && method === "POST") {
+        if (typeof body.enabled !== "boolean")
+            throw new AppError(400, "invalid_field", "需要 enabled");
+        return { status: 200, body: setPluginEnabled(db, actor, pluginSwitch[1], body.enabled) };
+    }
+    if (method === "GET" && url.pathname === "/api/session") {
+        const profile = profileOf(db, actor.userId);
+        return { status: 200, body: profile };
+    }
+    if (method === "POST" && url.pathname === "/api/authorize")
+        return { status: 200, body: authorizeRequest(db, actor, body) };
+    if (method === "GET" && url.pathname === "/api/tasks")
+        return { status: 200, body: { canCreateIntake: canCreateIntake(db, actor), cases: listCases(db, actor) } };
+    if (method === "POST" && url.pathname === "/api/intakes") {
+        return { status: 201, body: createIntake(db, actor, { customerLabel: body.customerLabel, requirementText: body.requirementText }) };
+    }
+    const caseMatch = /^\/api\/cases\/([^/]+)$/.exec(url.pathname);
+    if (caseMatch && method === "GET")
+        return { status: 200, body: getCase(db, actor, requireUuid(caseMatch[1], "案例")) };
+    const actionMatch = /^\/api\/cases\/([^/]+)\/actions$/.exec(url.pathname);
+    if (actionMatch && method === "POST") {
+        const acting = body.asAgentId ? loadBusinessAgentActor(db, requireUuid(body.asAgentId, "Agent"), actor.userId) : actor;
+        return { status: 200, body: applyCaseAction(db, options.dataRoot, acting, requireUuid(actionMatch[1], "案例"), body) };
+    }
+    if (method === "GET" && url.pathname === "/api/knowledge/search") {
+        const result = searchKnowledge(db, options.dataRoot, actor, url.searchParams.get("q") ?? "");
+        recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "knowledge.search", resourceType: "knowledge_document", decision: "completed", metadata: { count: result.count, ids: result.results.map((item) => item.id) } });
+        return { status: 200, body: result };
+    }
+    if (method === "GET" && url.pathname === "/api/audit") {
+        assertCan(db, actor, { action: "read", resourceType: "audit_event", resourceId: null });
+        return { status: 200, body: { events: recentAudit(db) } };
+    }
+    if (method === "GET" && url.pathname === "/api/admin/workflow")
+        return { status: 200, body: listWorkflow(db, actor) };
+    if (method === "POST" && url.pathname === "/api/admin/workflow/versions")
+        return { status: 201, body: saveWorkflowDraft(db, actor, body.prompts) };
+    const publishMatch = /^\/api\/admin\/workflow\/versions\/([^/]+)\/publish$/.exec(url.pathname);
+    if (publishMatch && method === "POST") {
+        publishWorkflow(db, actor, requireUuid(publishMatch[1], "工作流"));
+        return { status: 200, body: { ok: true } };
+    }
+    if (method === "GET" && url.pathname === "/api/retrieval/library") {
+        return { status: 200, body: libraryFor(db, actor.username, { deptCode: null, owner: actor.principalClass === "super_admin" && !actor.agentId }) };
+    }
+    const ops = await handleOps(options, { owner: actor.principalClass === "super_admin" && !actor.agentId, dept: "", label: actor.username, userId: actor.userId }, method, url, body);
+    if (ops)
+        return ops;
+    if (method === "GET" && url.pathname === "/api/retrieval/query") {
+        return { status: 200, body: queryForActor(db, options.dataRoot, actor, url.searchParams.get("q") ?? "") };
+    }
+    if (method === "POST" && url.pathname === "/api/retrieval/query") {
+        return { status: 200, body: queryForActor(db, options.dataRoot, actor, String(body.question ?? "")) };
+    }
+    if (method === "POST" && url.pathname === "/api/retrieval/promote") {
+        return { status: 202, body: submitCompanyIndex(db, actor, requireUuid(body.memoryId, "记忆"), requiredText(body.reason, "原因", 200)) };
+    }
+    if (method === "GET" && url.pathname === "/api/access/queue")
+        return { status: 200, body: listQueue(db, actor) };
+    if (method === "GET" && url.pathname === "/api/access/subjects")
+        return { status: 200, body: listSubjects(db) };
+    if (method === "POST" && url.pathname === "/api/access/requests") {
+        const created = submitGrantRequest(db, actor, body);
+        return { status: created.status === "pending" ? 202 : 201, body: created };
+    }
+    const accessDecision = /^\/api\/access\/queue\/([^/]+)\/decide$/.exec(url.pathname);
+    if (accessDecision && method === "POST") {
+        const decision = body.decision === "approve" ? "approve" : body.decision === "reject" ? "reject" : "";
+        if (!decision)
+            throw new AppError(400, "invalid_field", "决定只能是批准或拒绝。");
+        const outcome = decideRequest(db, actor, requireUuid(accessDecision[1], "申请"), decision, String(body.note ?? ""));
+        return { status: 200, body: finishDecision(db, options.dataRoot, outcome) };
+    }
+    if (method === "GET" && url.pathname === "/api/admin/grants")
+        return { status: 200, body: listGrants(db, actor) };
+    if (method === "POST" && url.pathname === "/api/admin/grants") {
+        if (actor.principalClass !== "super_admin" || actor.agentId) {
+            throw new AppError(403, "approval_admin_only", "只有管理员能直接授予权限。员工请走申请队列。");
+        }
+        const created = submitGrantRequest(db, actor, body);
+        return { status: created.status === "pending" ? 202 : 201, body: created };
+    }
+    const revokeGrantMatch = /^\/api\/admin\/grants\/([^/]+)\/revoke$/.exec(url.pathname);
+    if (revokeGrantMatch && method === "POST") {
+        return { status: 200, body: revokeGrant(db, actor, requireUuid(revokeGrantMatch[1], "授权"), requiredText(body.reason, "原因", 200)) };
+    }
+    if (method === "GET" && url.pathname === "/api/tools/gateway")
+        return { status: 200, body: listGateway(db, actor) };
+    if (method === "GET" && url.pathname === "/api/support")
+        return { status: 200, body: supportView(db, actor) };
+    if (method === "GET" && url.pathname === "/api/agents")
+        return { status: 200, body: { agents: listAgents(db, actor) } };
+    if (method === "GET" && url.pathname === "/api/desk")
+        return { status: 200, body: deskFor(db, actor) };
+    const messageMatch = /^\/api\/agents\/([^/]+)\/messages$/.exec(url.pathname);
+    if (messageMatch && method === "POST") {
+        return { status: 201, body: await postAgentMessage(db, options.dataRoot, actor, requireUuid(messageMatch[1], "Agent"), body) };
+    }
+    if (method === "GET" && url.pathname === "/api/conversations")
+        return { status: 200, body: listOwnConversations(db, actor) };
+    const threadMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
+    if (threadMatch && method === "GET")
+        return { status: 200, body: listMessages(db, actor, requireUuid(threadMatch[1], "会话")) };
+    if (method === "POST" && url.pathname === "/api/tools/route") {
+        return {
+            status: 200,
+            body: routeCall(db, actor, {
+                kind: typeof body.kind === "string" ? body.kind : undefined,
+                name: typeof body.name === "string" ? body.name : undefined,
+                args: body.args,
+                taskId: typeof body.taskId === "string" ? body.taskId : null,
+            }, options.dataRoot),
+        };
+    }
+    const toolMatch = /^\/api\/cases\/([^/]+)\/tools$/.exec(url.pathname);
+    if (toolMatch && method === "GET")
+        return { status: 200, body: listToolRecords(db, actor, requireUuid(toolMatch[1], "案例")) };
+    if (method === "POST" && url.pathname === "/api/preset-sql") {
+        if ("sql" in body || "statement" in body)
+            throw new AppError(400, "raw_sql_rejected", "不接受任意 SQL");
+        const params = body.params;
+        if (!params || typeof params !== "object" || Array.isArray(params))
+            throw new AppError(400, "invalid_preset_params", "预置查询参数不匹配");
+        const stringParams = {};
+        for (const [key, value] of Object.entries(params)) {
+            if (typeof value !== "string")
+                throw new AppError(400, "invalid_preset_params", "预置查询参数不匹配");
+            stringParams[key] = value;
+        }
+        return { status: 200, body: runPresetQuery(db, actor, String(body.name ?? ""), stringParams) };
+    }
+    const lifeMatch = /^\/api\/files\/([^/]+)\/lifecycle$/.exec(url.pathname);
+    if (lifeMatch && method === "POST")
+        return { status: 200, body: fileLifecycle(db, options.dataRoot, actor, requireUuid(lifeMatch[1], "文件"), body) };
+    const downloadMatch = /^\/api\/files\/([^/]+)\/versions\/([^/]+)$/.exec(url.pathname);
+    if (downloadMatch && method === "GET") {
+        const file = readAuthorizedFile(db, options.dataRoot, actor, requireUuid(downloadMatch[1], "文件"), requireUuid(downloadMatch[2], "版本"));
+        return { status: 200, raw: file.bytes, contentType: "application/octet-stream", disposition: `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(file.name)}` };
+    }
+    const diffMatch = /^\/api\/files\/([^/]+)\/diff$/.exec(url.pathname);
+    if (diffMatch && method === "GET") {
+        const assetId = requireUuid(diffMatch[1], "文件");
+        const from = readAuthorizedFile(db, options.dataRoot, actor, assetId, requireUuid(url.searchParams.get("from"), "版本"));
+        const to = readAuthorizedFile(db, options.dataRoot, actor, assetId, requireUuid(url.searchParams.get("to"), "版本"));
+        return { status: 200, body: { diff: diffLines(from.bytes.toString("utf8"), to.bytes.toString("utf8")) } };
+    }
+    throw new AppError(404, "not_found", "没有这个接口");
+}
+function authorizeRequest(db, actor, body) {
+    const action = String(body.action ?? "");
+    if (!isAction(action))
+        throw new AppError(400, "invalid_action", "动作无效");
+    return authorize(db, actor, {
+        action,
+        resourceType: String(body.resourceType ?? ""),
+        resourceId: typeof body.resourceId === "string" ? body.resourceId : null,
+        operation: typeof body.operation === "string" ? body.operation : null,
+        workflowPrerequisiteSatisfied: body.workflowPrerequisiteSatisfied === true,
+    });
+}
+function profileOf(db, userId) {
+    const user = get(db, "SELECT username, display_name, principal_class FROM internal_users WHERE id = ?", userId);
+    const memberships = all(db, `SELECT d.code, m.membership_role FROM department_memberships m JOIN departments d ON d.id = m.department_id WHERE m.user_id = ?`, userId);
+    return { username: user?.username, displayName: user?.display_name, principalClass: user?.principal_class, memberships, note: "部门职务不授予权限。" };
+}
+function recentAudit(db) {
+    return all(db, `SELECT occurred_at, actor_type, action, resource_type, decision, metadata_redacted FROM audit_events ORDER BY occurred_at DESC LIMIT 100`);
+}
+async function governKernel(options, staff, method, url, body) {
+    const db = options.db;
+    const owner = staff.role === "owner";
+    const departmentId = kernelDepartmentId(staff.deptId);
+    if (method === "GET" && url.pathname === "/api/retrieval/library") {
+        return { status: 200, body: libraryFor(db, staff.origin, { deptCode: owner ? null : staff.deptId, owner }) };
+    }
+    if (method === "GET" && url.pathname === "/api/retrieval/query") {
+        return { status: 200, body: queryForDepartment(db, options.dataRoot, departmentId, url.searchParams.get("q") ?? "", staff.origin, owner ? null : staff.deptId, owner) };
+    }
+    if (method === "POST" && url.pathname === "/api/retrieval/query") {
+        return { status: 200, body: queryForDepartment(db, options.dataRoot, departmentId, String(body.question ?? ""), staff.origin, owner ? null : staff.deptId, owner) };
+    }
+    const ops = await handleOps(options, kernelCaller(owner, staff.deptId, staff.origin), method, url, body);
+    if (ops)
+        return ops;
+    if (method === "POST" && url.pathname === "/api/retrieval/promote") {
+        if (owner || !departmentId)
+            throw new AppError(403, "memory_scope", "公司索引申请由部门员工提交，管理员只负责批准。");
+        return {
+            status: 202,
+            body: submitKernelCompanyIndex(db, staff.origin, staff.deptId, departmentId, requireUuid(body.memoryId, "记忆"), requiredText(body.reason, "原因", 200)),
+        };
+    }
+    if (method === "GET" && url.pathname === "/api/access/queue")
+        return { status: 200, body: listQueueForKernel(db, owner, staff.origin, staff.deptId) };
+    if (method === "GET" && url.pathname === "/api/access/subjects")
+        return { status: 200, body: listSubjects(db) };
+    if (method === "POST" && url.pathname === "/api/access/requests") {
+        if (owner)
+            throw new AppError(403, "approval_admin_only", "管理员直接在队列里批准，不给自己再提交一条申请。");
+        return { status: 202, body: submitKernelGrantRequest(db, staff.origin, staff.deptId, body) };
+    }
+    const accessDecision = /^\/api\/access\/queue\/([^/]+)\/decide$/.exec(url.pathname);
+    if (accessDecision && method === "POST") {
+        const decision = body.decision === "approve" ? "approve" : body.decision === "reject" ? "reject" : "";
+        if (!decision)
+            throw new AppError(400, "invalid_field", "决定只能是批准或拒绝。");
+        const outcome = decideKernelRequest(db, requireUuid(accessDecision[1], "申请"), decision, String(body.note ?? ""), staff.origin, staff.deptId, owner);
+        return { status: 200, body: finishDecision(db, options.dataRoot, outcome) };
+    }
+    if (method === "GET" && url.pathname === "/api/admin/grants") {
+        if (!owner)
+            throw new AppError(403, "approval_admin_only", "授权清单只给管理员。");
+        return { status: 200, body: listGrantsForAdmin(db) };
+    }
+    if (method === "POST" && url.pathname === "/api/admin/grants") {
+        if (!owner)
+            throw new AppError(403, "approval_admin_only", "只有管理员能直接授予低风险权限。");
+        const actor = loadUserActor(db, USER.super);
+        if (!actor)
+            throw new AppError(403, "approval_admin_only", "管理员身份没有就绪。");
+        const created = submitGrantRequest(db, actor, body);
+        return { status: created.status === "pending" ? 202 : 201, body: created };
+    }
+    const revokeGrantMatch = /^\/api\/admin\/grants\/([^/]+)\/revoke$/.exec(url.pathname);
+    if (revokeGrantMatch && method === "POST") {
+        if (!owner)
+            throw new AppError(403, "approval_admin_only", "只有管理员能撤销授权。");
+        return { status: 200, body: revokeGrantForAdmin(db, requireUuid(revokeGrantMatch[1], "授权"), USER.super, staff.origin, requiredText(body.reason, "原因", 200)) };
+    }
+    if (method === "GET" && url.pathname === "/api/tools/gateway") {
+        if (!owner)
+            return { status: 200, body: listGatewayForDepartment(db, departmentId) };
+        const actor = loadUserActor(db, USER.super);
+        if (!actor)
+            throw new AppError(403, "approval_admin_only", "工具清单还不能读取。");
+        return { status: 200, body: { ...listGateway(db, actor), invocations: listAdminInvocations(db, actor).invocations } };
+    }
+    return null;
+}
+function finishDecision(db, dataRoot, outcome) {
+    if (!outcome.tool || outcome.status !== "approved")
+        return { id: outcome.id, status: outcome.status, tool: null };
+    const actor = loadUserActor(db, outcome.tool.userId);
+    if (!actor)
+        return { id: outcome.id, status: outcome.status, tool: null };
+    const tool = routeCall(db, actor, { kind: "tool", name: outcome.tool.code, args: outcome.tool.args, approvalToken: outcome.id }, dataRoot);
+    return { id: outcome.id, status: outcome.status, tool };
+}
+function supportView(db, actor) {
+    const row = get(db, `SELECT d.code, d.id FROM permission_grants g
+     JOIN departments d ON d.id = g.resource_id
+     WHERE g.subject_type = 'user' AND g.subject_id = ? AND g.resource_type = 'support_scope'
+       AND g.action = 'read' AND g.effect = 'allow' AND g.revoked_at IS NULL LIMIT 1`, actor.userId);
+    if (!row)
+        throw new AppError(403, "no_matching_allow", "拒绝访问");
+    assertCan(db, actor, { action: "read", resourceType: "support_scope", resourceId: row.id });
+    return { scope: row.code };
+}
+function listAgents(db, actor) {
+    return all(db, `SELECT a.id, a.code, a.name, a.agent_class, a.owner_department_id, d.code AS department_code
+    FROM agents a LEFT JOIN departments d ON d.id = a.owner_department_id
+    WHERE a.agent_class = 'business' ORDER BY a.code`).filter((row) => actor.principalClass === "super_admin" || authorize(db, actor, { action: "read", resourceType: "department_work", resourceId: row.owner_department_id }, { audit: false }).allowed);
+}
+function fileLifecycle(db, dataRoot, actor, assetId, body) {
+    const op = String(body.op ?? "");
+    if (op === "mirror")
+        return { versionId: createMirror(db, dataRoot, actor, assetId, requireUuid(body.taskId, "任务")) };
+    if (op === "proposal")
+        return { versionId: saveProposal(db, dataRoot, actor, assetId, requireUuid(body.taskId, "任务"), requiredText(body.text, "提案正文", 20000)) };
+    if (op === "writeback")
+        return { versionId: writeback(db, dataRoot, actor, assetId, requireUuid(body.proposalVersionId, "提案"), requireUuid(body.expectedSourceVersionId, "源版本")) };
+    if (op === "restore")
+        return { versionId: restoreVersion(db, dataRoot, actor, assetId, requireUuid(body.versionId, "版本")) };
+    if (op === "pointer") {
+        assertCan(db, actor, { action: "read", resourceType: "file_asset", resourceId: assetId });
+        return { versionId: currentPointer(db, assetId) };
+    }
+    throw new AppError(400, "unknown_action", "没有这个文件动作");
+}
+async function handleOps(options, caller, method, url, body) {
+    const db = options.db;
+    if (method === "GET" && url.pathname === "/api/ops/logs")
+        return { status: 200, body: listOps(db, caller) };
+    if (method === "POST" && url.pathname === "/api/ops/feedback") {
+        return { status: 201, body: submitFeedback(db, caller, requiredText(body.title, "标题", 80), requiredText(body.detail, "说明", 400)) };
+    }
+    if (method === "GET" && url.pathname === "/api/workflow/round")
+        return { status: 200, body: listRounds(db) };
+    if (method === "POST" && url.pathname === "/api/workflow/final") {
+        return { status: 201, body: openFinalRound(db, caller, requiredText(body.batch, "批次", 40), String(body.orderId ?? ""), requiredText(body.summary, "说明", 500)) };
+    }
+    if (method === "POST" && url.pathname === "/api/workflow/judge") {
+        return { status: 200, body: judgeFinal(db, caller, requiredText(body.batch, "批次", 40), String(body.decision ?? ""), String(body.reason ?? "")) };
+    }
+    if (method === "POST" && url.pathname === "/api/admin/memory/merge") {
+        return { status: 200, body: mergeDepartmentMemory(db, caller, requiredText(body.dept, "部门", 40)) };
+    }
+    if (method === "POST" && url.pathname === "/api/it/mcp") {
+        return { status: 200, body: registerMcp(db, caller, requiredText(body.code, "代号", 40), requiredText(body.name, "名称", 40), requiredText(body.url, "地址", 200)) };
+    }
+    if (method === "POST" && url.pathname === "/api/it/mcp/dial") {
+        return { status: 200, body: await dialMcp(db, caller, requiredText(body.code, "代号", 40)) };
+    }
+    if (method === "POST" && url.pathname === "/api/it/publish") {
+        return { status: 200, body: publishPlugin(db, caller, requiredText(body.key, "插件", 40)) };
+    }
+    if (method === "POST" && url.pathname === "/api/it/sandbox") {
+        return { status: 200, body: await testPluginSandbox(db, caller, options.dataRoot, requiredText(body.dept, "部门", 40), requiredText(body.plugin, "插件", 40)) };
+    }
+    return null;
+}
+function deliverySatisfied(agentId, summary) {
+    const custom = summary.split("自定义提交：")[1]?.trim() ?? "";
+    if ([...custom].length >= 4)
+        return true;
+    const keys = {
+        cs: ["客户", "机型", "数量", "工况"],
+        finance: ["金额", "信用"],
+        procurement: ["缺料", "到货"],
+        manufacturing: ["开工", "完工", "风险"],
+        delivery: ["承运", "到达"],
+    };
+    const required = keys[agentId] ?? [];
+    return required.length > 0 && required.every((key) => summary.includes(key));
+}
+async function readRaw(req) {
+    const chunks = [];
+    for await (const chunk of req)
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(chunks);
+}
+async function kernelRole(cookie) {
+    if (!cookie)
+        return null;
+    try {
+        const response = await fetch(kernelUrl("/api/v1/auth/me"), {
+            headers: { cookie },
+            signal: AbortSignal.timeout(2000),
+        });
+        if (!response.ok)
+            return null;
+        const body = (await response.json());
+        return { role: String(body.user?.role ?? "").toLowerCase(), deptId: String(body.user?.deptId ?? "") };
+    }
+    catch {
+        return null;
+    }
+}
+async function proxyScopedState(req, res) {
+    const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+    const who = await kernelRole(cookie);
+    if (!who) {
+        res.writeHead(401, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "unauthorized", message: "请先登录" }));
+        return;
+    }
+    if (who.role === "customer") {
+        res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "forbidden", message: "客户不能读取内部交接" }));
+        return;
+    }
+    const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
+    const state = (await upstream.json().catch(() => null));
+    const events = (state?.events ?? []).filter((event) => who.role === "owner" || event.from === who.deptId || event.to === who.deptId);
+    res.writeHead(upstream.ok ? 200 : upstream.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify({ events }));
+}
+async function proxyOwnerReset(req, res) {
+    const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+    const who = await kernelRole(cookie);
+    if (!who || who.role !== "owner") {
+        res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "forbidden", message: "只有管理员能重置演示数据" }));
+        return;
+    }
+    await proxyKernel(req, res);
+}
+async function proxyGuardedHandoff(req, res, agentId) {
+    const raw = await readRaw(req);
+    let body = {};
+    try {
+        body = JSON.parse(raw.toString("utf8"));
+    }
+    catch {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "invalid_json", message: "请求体必须是 JSON" }));
+        return;
+    }
+    if (body.topic === "task.handoff" && !deliverySatisfied(agentId, String(body.summary ?? ""))) {
+        res.writeHead(422, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "delivery_incomplete", message: "按工作流交接要写齐本部门交付项。自定义提交要写明原因。" }));
+        return;
+    }
+    if (body.topic === "task.accept") {
+        const target = String(body.summary ?? "").match(/^\[accept:([^\]]+)\]/)?.[1] ?? "";
+        const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+        const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
+        const state = (await upstream.json().catch(() => null));
+        const event = (state?.events ?? []).find((item) => item.id === target && item.topic === "task.handoff");
+        if (!event || event.to !== agentId) {
+            res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+            res.end(JSON.stringify({ error: "accept_department", message: "这一步只能由接收它的下一部门验收。" }));
+            return;
+        }
+    }
+    await new Promise((resolve) => {
+        const headers = { ...req.headers, "content-length": String(raw.length) };
+        delete headers.connection;
+        delete headers["transfer-encoding"];
+        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers }, (upstream) => {
+            res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+            upstream.pipe(res);
+            upstream.on("end", () => resolve());
+        });
+        proxy.on("error", () => {
+            if (!res.headersSent) {
+                res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+            }
+            resolve();
+        });
+        proxy.end(raw);
+    });
+}
+function proxyKernel(req, res) {
+    return new Promise((resolve) => {
+        const headers = { ...req.headers };
+        delete headers.connection;
+        delete headers["transfer-encoding"];
+        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: req.method, path: req.url, headers }, (upstream) => {
+            res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+            upstream.pipe(res);
+            upstream.on("end", () => resolve());
+        });
+        proxy.on("error", () => {
+            if (!res.headersSent) {
+                res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+            }
+            resolve();
+        });
+        req.pipe(proxy);
+    });
+}
+function loopbackPeer(req) {
+    const address = req.socket.remoteAddress ?? "";
+    return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+function send(res, status, body, req, options) {
+    applyCors(req, res, options.corsOrigins);
+    const payload = body === null ? "" : JSON.stringify(body);
+    res.writeHead(status, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+    });
+    res.end(payload);
+}
+function applyCors(req, res, origins) {
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origins.has(origin)) {
+        res.setHeader("access-control-allow-origin", origin);
+        res.setHeader("vary", "origin");
+        res.setHeader("access-control-allow-headers", "authorization, content-type");
+        res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    }
+}
+function readJson(req) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        req.on("data", (chunk) => {
+            size += chunk.length;
+            if (size > 1_000_000) {
+                reject(new AppError(413, "payload_too_large", "请求体过大"));
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on("end", () => {
+            const text = Buffer.concat(chunks).toString("utf8");
+            if (!text) {
+                resolve({});
+                return;
+            }
+            try {
+                const parsed = JSON.parse(text);
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                    reject(new AppError(400, "invalid_json", "请求体必须是 JSON 对象"));
+                    return;
+                }
+                resolve(parsed);
+            }
+            catch {
+                reject(new AppError(400, "invalid_json", "JSON 无法解析"));
+            }
+        });
+        req.on("error", reject);
+    });
+}

@@ -1,0 +1,29 @@
+---
+import Portal from '../layouts/Portal.astro';
+import Icon from '../components/Icon.astro';
+---
+
+<Portal title="订单进度" active="track" guard="customer">
+  <div class="track-page">
+    <div class="svc-head">
+      <div>
+        <span class="kicker">ORDER TRACKING · 五个状态</span>
+        <h1 style="margin-top:10px">订单进度</h1>
+        <p>待支付 → 制造中 → 待交付 → 售后中 → 完成交付。每一次交接与物流节点都留在这里。</p>
+      </div>
+      <a class="btn" href="/service/"><Icon name="chat" size={14} />联系客服</a>
+    </div>
+
+    <div class="track-grid">
+      <aside class="order-list">
+        <div class="ol-head">我的订单 <span data-order-count>—</span></div>
+        <div data-order-list></div>
+      </aside>
+      <section class="track-detail" data-detail></section>
+    </div>
+  </div>
+
+  <script>
+    import '../scripts/track.ts';
+  </script>
+</Portal>

@@ -1,0 +1,76 @@
+---
+import Plain from '../layouts/Plain.astro';
+import Icon from '../components/Icon.astro';
+---
+
+<Plain title="登录">
+  <div class="auth-page">
+    <aside class="auth-left">
+      <a class="p-brand" href="/">
+        <span class="p-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none">
+            <path d="M4 7.2 10 4l6 3.2-6 3.2-6-3.2Z" fill="#eaf6ef" />
+            <path d="M4 10.6 10 13.8l6-3.2" stroke="#eaf6ef" stroke-width="1.5" stroke-linejoin="round" opacity=".8" />
+            <path d="M4 14 10 17.2 16 14" stroke="#eaf6ef" stroke-width="1.5" stroke-linejoin="round" opacity=".5" />
+          </svg>
+        </span>
+        <span class="p-brand-txt"><b>清排智造</b><i>柴油尾气后处理</i></span>
+      </a>
+
+      <div class="auth-copy">
+        <span class="kicker">SIGN IN</span>
+        <h1>两个身份，<br />同一份订单。</h1>
+        <p>客户看自己的订单进度与对话；员工进入五个部门 Agent 的协同工作台。订单状态只有五个，流程可以自己改。</p>
+        <div class="auth-list">
+          <div><span class="n">01</span><span>客户：咨询、下单、查进度、报修。</span></div>
+          <div><span class="n">02</span><span>员工：订单看板、审批、部门对话与接口。</span></div>
+          <div><span class="n">03</span><span>部门之间用 A2A 交接，人工审批留痕。</span></div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <span>© 2026 清排智造</span>
+        <span>会话保存在本地内核</span>
+      </div>
+    </aside>
+
+    <main class="auth-right">
+      <div class="auth-card">
+        <a class="auth-back" href="/"><Icon name="arrow" size={12} /> 返回官网</a>
+        <h2>登录</h2>
+        <p class="sub">选择身份，点账号即可填入。</p>
+
+        <div class="auth-tabs">
+          <a href="?role=employee" class="on" data-role="employee"><Icon name="grid" size={13} />员工</a>
+          <a href="?role=customer" data-role="customer"><Icon name="user" size={13} />客户</a>
+        </div>
+
+        <div class="auth-err" data-session hidden></div>
+
+        <form class="auth-form" data-login-form>
+          <label class="field">
+            <span>账号</span>
+            <input class="input" name="account" data-account autocomplete="username" placeholder="emp01" required />
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <input class="input" name="password" type="password" data-password autocomplete="current-password" placeholder="123456" required />
+          </label>
+          <div class="auth-err" data-err hidden></div>
+          <button class="btn primary" type="submit" data-submit>登录</button>
+        </form>
+
+        <div class="demo-box">
+          <div class="label"><b>账号 · 点一下填入</b><span>密码 123456</span></div>
+          <div class="chips" data-demo-chips></div>
+        </div>
+
+        <p class="demo-note">账号由本地内核校验；会话 Cookie 只发给本机 4310，不经过第三方。</p>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    import '../scripts/login.ts';
+  </script>
+</Plain>

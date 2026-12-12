@@ -1,0 +1,15 @@
+[package]
+name = "hermes-agent"
+version = "0.1.0"
+edition = "2021"
+description = "Rust agent core: draft the current step, call a provider, and sandbox the draft in Docker."
+publish = false
+
+[[bin]]
+name = "hermes-agent"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12.1", features = ["json"] }
