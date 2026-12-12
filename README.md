@@ -99,4 +99,4 @@ SESSION_TTL_SECONDS=28800
 
 ## 开源仓库
 
-1. [pdfium-render](https://github.com/ajrcarey/pdfium-render) 0.9.6。`kernel/modules/server/Cargo.toml` 用路径依赖 `kernel/vendor/pdfium-render`，默认打开 `pdfium` 特性。`kernel/modules/server/src/ide.rs` 用它打开 PDF、抽出文字。运行时加载 `kernel/lib/pdfium.dll`。
+1. https://github.com/ajrcarey/pdfium-render
