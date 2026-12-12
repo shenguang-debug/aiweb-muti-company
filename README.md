@@ -99,4 +99,22 @@ SESSION_TTL_SECONDS=28800
 
 ## 开源仓库
 
-1. https://github.com/ajrcarey/pdfium-render
+1. https://github.com/withastro/astro
+2. https://github.com/markedjs/marked
+3. https://github.com/rusqlite/rusqlite
+4. https://github.com/serde-rs/serde
+5. https://github.com/serde-rs/json
+6. https://github.com/zurawiki/tiktoken-rs
+7. https://github.com/zip-rs/zip2
+8. https://github.com/image-rs/image
+9. https://github.com/RazrFalcon/roxmltree
+10. https://github.com/tafia/calamine
+11. https://github.com/robertknight/ocrs
+12. https://github.com/robertknight/rten
+13. https://github.com/RustCrypto/hashes
+14. https://github.com/RustCrypto/password-hashes
+15. https://github.com/RustCrypto/AEADs
+16. https://github.com/marshallpierce/rust-base64
+17. https://github.com/rust-random/rand
+18. https://github.com/algesten/ureq
+19. https://github.com/ajrcarey/pdfium-render
