@@ -104,3 +104,9 @@ SESSION_TTL_SECONDS=28800
 代码里实际放进来的是：
 
 1. [pdfium-render](https://github.com/ajrcarey/pdfium-render) 0.9.6。`kernel/modules/server/Cargo.toml` 用路径依赖 `kernel/vendor/pdfium-render`，默认打开 `pdfium` 特性。`kernel/modules/server/src/ide.rs` 用它打开 PDF、抽出文字。运行时加载 `kernel/lib/pdfium.dll`。
+
+## 总结
+
+清排智造把柴油机尾气后处理这条演示订单放在一个本机工作台里。客服、销售、技术、财务看到的是同一份进度；部门 Agent 只起草，报价、下单、交付和验收仍要人点头。知识库里的数字标着「参考摘录」，不能拿去当已确认的参数或报价。
+
+跑起来只需要 Node.js 24。网页和业务库在 `127.0.0.1:4310`，Rust 内核在 `[::1]:4310`，两边都不对局域网开放。口令是 argon2id，仓库里没有会话密钥和模型密钥。外部那张候选清单没有接进来；PDF 阅读用的是仓库里的 pdfium-render。示范账号密码是 `123456`，登录页上就能点到。
