@@ -4,7 +4,6 @@
 ![Astro](https://img.shields.io/badge/Astro-5.16-BC52EE?style=for-the-badge&logo=astro&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-1.75-000000?style=for-the-badge&logo=rust&logoColor=white)
-![Star](https://img.shields.io/badge/Star-%E2%98%85-e3b341?style=for-the-badge&logo=github&logoColor=white)
 
 ## 介绍
 
