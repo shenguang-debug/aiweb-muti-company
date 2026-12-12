@@ -99,29 +99,8 @@ SESSION_TTL_SECONDS=28800
 
 ## 开源仓库
 
-下面的名单来自设计压缩包《多 Agent 企业工作平台》。压缩包把它们标成候选参考，不代表本仓库已经部署这些项目。本仓库实际借了其中三处做法：工作台左会话、右节点参考 Hermes Agent；界面层级参考 Astryx，页面用 Astro 和现有 CSS 写成；项目上下文、任务记录和记忆的交互参考 Orkas。PDF 阅读另外放入了 pdfium-render 0.9.6。
+对照依赖和调用之后，设计压缩包里的候选仓库没有接进这套代码。LangGraph、OpenCode、Hermes Agent、A2A 协议库、MCP 网关、gVisor、Kata Containers、Firecracker、ONLYOFFICE、Stirling-PDF、RAGFlow、Langfuse、OpenTelemetry、Prometheus、Keycloak、OpenFGA、Casbin、Vault、Infisical、Orkas、Astryx 都没有出现在 `Cargo.toml`、`package.json` 或源码引用里。`agents/hermes` 是本仓库自己的程序。页面上的 A2A 是交接记录的名字。沙箱走的是本机 Docker 的 `docker run`，镜像是 `node:24-alpine`。
 
-1. [LangGraph](https://github.com/langchain-ai/langgraph)：Agent 与工作流编排的候选。
-2. [OpenCode](https://github.com/anomalyco/opencode)：面向编码任务的 Agent 运行方式候选。
-3. [Hermes Agent](https://github.com/NousResearch/hermes-agent)：员工工作台的会话和工具记录布局。本仓库按这个用法组织界面。
-4. [A2A](https://github.com/a2aproject/A2A)：Agent 之间交接的协议参考。
-5. [Microsoft MCP Gateway](https://github.com/microsoft/mcp-gateway)：工具路由和 MCP 网关候选。
-6. [Agent Gateway](https://github.com/agentgateway/agentgateway)：Agent 工具入口的网关候选。
-7. [MCP Context Forge](https://github.com/IBM/mcp-context-forge)：MCP 上下文管理候选。
-8. [gVisor](https://github.com/google/gvisor)：任务沙箱的内核隔离参考。
-9. [Kata Containers](https://github.com/kata-containers/kata-containers)：用轻量虚拟机做沙箱的参考。
-10. [Firecracker](https://github.com/firecracker-microvm/firecracker)：微虚拟机沙箱的参考。
-11. [ONLYOFFICE Document Server](https://github.com/ONLYOFFICE/DocumentServer)：办公文档在线处理的参考。
-12. [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF)：PDF 处理工具的参考。
-13. [RAGFlow](https://github.com/infiniflow/ragflow)：文档解析和知识检索的参考。
-14. [Langfuse](https://github.com/langfuse/langfuse)：模型调用观测的候选。
-15. [OpenTelemetry Collector](https://github.com/open-telemetry/opentelemetry-collector)：指标和链路采集的候选。
-16. [Prometheus](https://github.com/prometheus/prometheus)：指标存储和查询的候选。
-17. [Keycloak](https://github.com/keycloak/keycloak)：身份认证产品候选。
-18. [OpenFGA](https://github.com/openfga/openfga)：细粒度授权的候选。
-19. [Casbin](https://github.com/casbin/casbin)：访问控制模型的候选。
-20. [Vault](https://github.com/hashicorp/vault)：秘密管理的候选。
-21. [Infisical](https://github.com/Infisical/infisical)：密钥托管的候选。
-22. [Orkas](https://github.com/Orkas-AI/Orkas)：项目上下文、任务记录、结果审查和可管理记忆的交互参考。布局设计稿指向它的[简体中文 README](https://github.com/Orkas-AI/Orkas/blob/main/README.zh-CN.md)。
-23. [Astryx](https://github.com/meta/astryx)：信息层级、卡片、面板和状态反馈的视觉参考。它的组件库要求 React，本仓库没有安装 React。
-24. [pdfium-render](https://github.com/ajrcarey/pdfium-render)：Pdfium 的 Rust 绑定，0.9.6 的源码在 `kernel/vendor/pdfium-render`。这一项是代码里实际带上的依赖，不在上面的候选表里。
+代码里实际放进来的是：
+
+1. [pdfium-render](https://github.com/ajrcarey/pdfium-render) 0.9.6。`kernel/modules/server/Cargo.toml` 用路径依赖 `kernel/vendor/pdfium-render`，默认打开 `pdfium` 特性。`kernel/modules/server/src/ide.rs` 用它打开 PDF、抽出文字。运行时加载 `kernel/lib/pdfium.dll`。
