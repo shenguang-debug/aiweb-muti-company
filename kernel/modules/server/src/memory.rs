@@ -222,19 +222,44 @@ impl MemoryStore {
         out
     }
 
-    /// 检索：有向量按余弦取前 k，没向量按最近使用/时间兜底。
-    pub fn recall(&self, agent_id: &str, owner: &str, query: Option<&[f32]>, k: usize) -> Vec<MemoryItem> {
+    /// 检索：有向量按余弦取前 k。嵌入不可用时按二字窗口打分，不退回「只取最近」。
+    pub fn recall(
+        &self,
+        agent_id: &str,
+        owner: &str,
+        query: Option<&[f32]>,
+        query_text: &str,
+        k: usize,
+    ) -> Vec<MemoryItem> {
         let mut list = self.visible(agent_id, owner);
         if let Some(q) = query {
-            list.retain(|m| m.vec.len() == q.len());
-            list.sort_by(|a, b| {
-                cosine(&b.vec, q)
-                    .partial_cmp(&cosine(&a.vec, q))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-        } else {
-            list.sort_by(|a, b| b.at.cmp(&a.at));
+            let mut vec_hits: Vec<MemoryItem> = list
+                .iter()
+                .filter(|m| !m.vec.is_empty() && m.vec.len() == q.len())
+                .cloned()
+                .collect();
+            if !vec_hits.is_empty() {
+                vec_hits.sort_by(|a, b| {
+                    cosine(&b.vec, q)
+                        .partial_cmp(&cosine(&a.vec, q))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                vec_hits.truncate(k);
+                return vec_hits;
+            }
         }
+        let q = query_text.trim().to_lowercase();
+        if !q.is_empty() {
+            list.sort_by(|a, b| {
+                text_score(&q, &b.text.to_lowercase())
+                    .cmp(&text_score(&q, &a.text.to_lowercase()))
+                    .then(b.at.cmp(&a.at))
+            });
+            list.retain(|m| text_score(&q, &m.text.to_lowercase()) > 0);
+            list.truncate(k);
+            return list;
+        }
+        list.sort_by(|a, b| b.at.cmp(&a.at));
         list.truncate(k);
         list
     }
@@ -244,11 +269,12 @@ impl MemoryStore {
         agent_id: &str,
         owner: &str,
         query: Option<&[f32]>,
+        query_text: &str,
         mem_chars: usize,
         hist_chars: usize,
     ) -> (String, String) {
         let mut mem = String::new();
-        for item in self.recall(agent_id, owner, query, 5) {
+        for item in self.recall(agent_id, owner, query, query_text, 5) {
             if mem.chars().count() + item.text.chars().count() > mem_chars {
                 break;
             }
@@ -288,6 +314,25 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// 二字窗口重合数。整句包含时给高分。
+pub(crate) fn text_score(query: &str, hay: &str) -> i32 {
+    if query.is_empty() {
+        return 0;
+    }
+    if hay.contains(query) {
+        return 100;
+    }
+    let chars: Vec<char> = query.chars().collect();
+    let mut score = 0;
+    for window in chars.windows(2) {
+        let gram: String = window.iter().collect();
+        if hay.contains(&gram) {
+            score += 1;
+        }
+    }
+    score
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -320,6 +365,24 @@ pub fn extract_memory(text: &str) -> Option<String> {
 }
 
 /// 记忆条目按 agent 分组统计（给建设台看）。
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recall_without_vectors_prefers_overlap() {
+        let dir = std::env::temp_dir().join(format!("ma-mem-{}-{}", std::process::id(), now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = MemoryStore::open(&dir);
+        store.remember("cs", "", "agent", "矿卡客户只推箱式侧抽", vec![]);
+        store.remember("cs", "", "agent", "报价必须带清灰工时", vec![]);
+        let hits = store.recall("cs", "staff:1", None, "矿卡怎么选", 2);
+        assert_eq!(hits.first().map(|m| m.text.as_str()), Some("矿卡客户只推箱式侧抽"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 pub fn stats(items: &[MemoryItem]) -> HashMap<String, usize> {
     let mut map = HashMap::new();
     for item in items {

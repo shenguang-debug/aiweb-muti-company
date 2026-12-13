@@ -681,17 +681,26 @@ fn supported_languages() -> Value {
     ])
 }
 
-fn metrics() -> Value {
+fn metrics(ctx: &Ctx) -> Value {
+    let stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+    let lookups = stats.tool_hits + stats.tool_misses + stats.answer_hits + stats.answer_misses;
+    let hits = stats.tool_hits + stats.answer_hits;
+    let cache_hit = if lookups == 0 { 0 } else { hits * 100 / lookups };
+    let context_pct = if stats.context_limit == 0 {
+        0
+    } else {
+        stats.context_tokens.saturating_mul(100) / stats.context_limit
+    };
     json!({
-        "context_pct": 68,
-        "context_tokens": 98304,
-        "context_limit": 131072,
-        "cache_hit": 82,
-        "cache_tokens": 12,
-        "cache_total": 14,
+        "context_pct": context_pct,
+        "context_tokens": stats.context_tokens,
+        "context_limit": stats.context_limit,
+        "cache_hit": cache_hit,
+        "cache_tokens": hits,
+        "cache_total": lookups,
         "gateway": "127.0.0.1:4310",
         "gateway_online": true,
-        "latency_ms": 42
+        "latency_ms": stats.latency_ms
     })
 }
 
@@ -715,7 +724,7 @@ fn envelope(ctx: &Ctx, st: &IdeState, a: &Actor) -> Value {
         "approval": st.approval,
         "version": st.version,
         "backups": st.backups,
-        "metrics": metrics(),
+        "metrics": metrics(ctx),
         "updated_at": st.last_saved
     })
 }

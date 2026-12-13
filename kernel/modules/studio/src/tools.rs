@@ -52,6 +52,20 @@ fn cache_key(method: &str, url: &str, body: &str) -> String {
     format!("{method} {url} {body}")
 }
 
+/// 只读请求才缓存。没单独配置 TTL 的 GET / HEAD 用 30 秒。写操作一律不缓存。
+fn read_ttl_ms(method: &str, configured: u64) -> u64 {
+    match method {
+        "GET" | "HEAD" => {
+            if configured > 0 {
+                configured
+            } else {
+                30_000
+            }
+        }
+        _ => 0,
+    }
+}
+
 pub fn run_http(tool: &ToolSpec, input: &str, cache: &mut ToolCache) -> ToolRun {
     let started = Instant::now();
     let method = if tool.method.trim().is_empty() {
@@ -62,9 +76,10 @@ pub fn run_http(tool: &ToolSpec, input: &str, cache: &mut ToolCache) -> ToolRun 
     let url = build_url(tool, input);
     let body = tool.body.replace("{{input}}", input);
     let key = cache_key(&method, &url, &body);
-    if tool.cache_ttl_ms > 0 {
+    let ttl_ms = read_ttl_ms(&method, tool.cache_ttl_ms);
+    if ttl_ms > 0 {
         if let Some((at, cached_body)) = cache.get(&key) {
-            if at.elapsed() < Duration::from_millis(tool.cache_ttl_ms) {
+            if at.elapsed() < Duration::from_millis(ttl_ms) {
                 return ToolRun {
                     id: tool.id.clone(),
                     name: tool.name.clone(),
@@ -108,7 +123,7 @@ pub fn run_http(tool: &ToolSpec, input: &str, cache: &mut ToolCache) -> ToolRun 
             let status = resp.status();
             let text: String = resp.into_string().unwrap_or_default();
             let body: String = text.chars().take(4000).collect();
-            if tool.cache_ttl_ms > 0 {
+            if ttl_ms > 0 && (200..300).contains(&status) {
                 cache.insert(key, (Instant::now(), body.clone()));
             }
             ToolRun {
@@ -206,6 +221,15 @@ mod tests {
         let run = run_http(&tool("http://127.0.0.1:1/nope"), "x", &mut cache);
         assert!(!run.ok);
         assert!(run.ms < 2000.0);
+    }
+
+    #[test]
+    fn only_reads_get_a_ttl() {
+        assert_eq!(read_ttl_ms("GET", 0), 30_000);
+        assert_eq!(read_ttl_ms("HEAD", 1500), 1500);
+        assert_eq!(read_ttl_ms("POST", 5000), 0);
+        assert_eq!(read_ttl_ms("PUT", 0), 0);
+        assert_eq!(read_ttl_ms("DELETE", 30_000), 0);
     }
 
     #[test]

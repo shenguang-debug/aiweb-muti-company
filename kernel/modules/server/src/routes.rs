@@ -1876,12 +1876,62 @@ fn replace_money(seg: &str, cost: f64) -> String {
     out
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let n = text.chars().count();
-    if n <= max {
-        return text.to_string();
+struct PromptParts {
+    knowledge: String,
+    history: String,
+    memory: String,
+    business: String,
+    dropped_history: bool,
+}
+
+fn pack_context(parts: &PromptParts) -> String {
+    let mut context = parts.knowledge.clone();
+    if !parts.history.trim().is_empty() {
+        context.push_str("\n## 最近对话\n");
+        context.push_str(parts.history.trim_end());
+        context.push('\n');
     }
-    text.chars().skip(n - max).collect()
+    if parts.dropped_history {
+        context.push_str("（更早的对话没有放进这次上下文）\n");
+    }
+    if !parts.memory.trim().is_empty() {
+        context.push_str("\n## 长期记忆（回答部门情况、客户偏好、历史结论时必须先用这里）\n");
+        context.push_str(parts.memory.trim_end());
+        context.push('\n');
+    }
+    if !parts.business.trim().is_empty() {
+        context.push_str("\n## 业务数据（真实，可直接引用）\n");
+        context.push_str(parts.business.trim_end());
+        context.push('\n');
+    }
+    context
+}
+
+/// 先丢掉最早的对话，再缩短知识片段的后部。系统提示、规则和技能不在这里，保持前缀稳定。
+fn shrink_context(parts: &mut PromptParts) -> bool {
+    let lines: Vec<&str> = parts.history.lines().filter(|line| !line.trim().is_empty()).collect();
+    if lines.len() > 2 {
+        parts.history = lines[1..].join("\n");
+        parts.history.push('\n');
+        parts.dropped_history = true;
+        return true;
+    }
+    let knowledge = parts.knowledge.chars().count();
+    if knowledge > 400 {
+        parts.knowledge = clip(&parts.knowledge, knowledge * 2 / 3);
+        return true;
+    }
+    let memory = parts.memory.chars().count();
+    if memory > 200 {
+        parts.memory = clip(&parts.memory, memory / 2);
+        return true;
+    }
+    let business = parts.business.chars().count();
+    if business > 400 {
+        parts.business = clip(&parts.business, business * 2 / 3);
+        return true;
+    }
+    false
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -2150,6 +2200,16 @@ fn agent_chat_as(
     let (mut http_runs, _, merged) = tool_run::run_parallel(http_tools, message.clone(), cache.clone());
     cache = merged;
     *ctx.tool_cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
+    {
+        let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+        for run in &http_runs {
+            if run.cached {
+                stats.tool_hits += 1;
+            } else {
+                stats.tool_misses += 1;
+            }
+        }
+    }
     tool_results.append(&mut http_runs);
     // 没查到东西的工具结果不注入提示词，避免“空结果”干扰模型
     tool_results.retain(|t| !tool_result_empty(t));
@@ -2161,68 +2221,84 @@ fn agent_chat_as(
     } else {
         None
     };
+    let mut parts = PromptParts {
+        knowledge: context,
+        history: String::new(),
+        memory: String::new(),
+        business: String::new(),
+        dropped_history: false,
+    };
     let mut mem_chars = 0usize;
     let mut hist_chars = 0usize;
     if let Some(owner) = &owner_key {
         let (mem, hist) = {
             let store = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
-            store.context_for(id, owner, mem_vec.as_deref(), 700, 1200)
+            store.context_for(id, owner, mem_vec.as_deref(), &message, 700, 1200)
         };
         mem_chars = mem.chars().count();
         hist_chars = hist.chars().count();
-        if !hist.is_empty() {
-            context.push_str("\n## 最近对话\n");
-            context.push_str(&hist);
-        }
-        if !mem.is_empty() {
-            context.push_str("\n## 长期记忆（回答部门情况、客户偏好、历史结论时必须先用这里）\n");
-            context.push_str(&mem);
-        }
+        parts.history = hist;
+        parts.memory = mem;
     }
     if let Some(extra) = &extra {
-        if !extra.trim().is_empty() {
-            context.push_str("\n## 业务数据（真实，可直接引用）\n");
-            context.push_str(extra);
-            context.push('\n');
-        }
+        parts.business = extra.clone();
     }
 
-    // 上下文硬上限 256k 字符：超了先丢最早的内容，只保留最近的检索/对话/记忆。
     const CONTEXT_LIMIT_CHARS: usize = 256 * 1024;
-    if context.chars().count() > CONTEXT_LIMIT_CHARS {
-        context = tail_chars(&context, CONTEXT_LIMIT_CHARS.saturating_sub(2000));
-        context.push_str("\n（上下文超过 256k，较早的内容已压缩）\n");
-    }
+    while pack_context(&parts).chars().count() > CONTEXT_LIMIT_CHARS && shrink_context(&mut parts) {}
     let skills_dir = ctx.var_dir.join("skills");
-    let mut system = build_system(&agent, &context, &tool_results, &skills_dir);
-    if system.chars().count() > CONTEXT_LIMIT_CHARS {
-        context = tail_chars(&context, CONTEXT_LIMIT_CHARS / 2);
-        context.push_str("\n（上下文超过 256k，旧片段已压缩）\n");
-        system = build_system(&agent, &context, &tool_results, &skills_dir);
-    }
-    // Token 预算：按模型 tokenizer 计数，超预算先丢工具结果，再压上下文。
     let budget = crate::tokenizer::budget(&agent.provider.model);
     let reserve = agent.provider.max_tokens.max(512) as usize;
+    let mut prompt_tools: Vec<tool_run::ToolRun> = tool_results.clone();
+    let mut context = pack_context(&parts);
+    let mut system = build_system(&agent, &context, &prompt_tools, &skills_dir);
     let mut context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     if context_tokens + reserve > budget {
-        system = build_system(&agent, &context, &[], &skills_dir);
+        prompt_tools.clear();
+        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
-    for _ in 0..4 {
+    for _ in 0..12 {
         if context_tokens + reserve <= budget {
             break;
         }
-        let keep = context.chars().count() / 2;
-        context = tail_chars(&context, keep);
-        context.push_str("\n（上下文超出 token 预算，旧片段已压缩）\n");
-        system = build_system(&agent, &context, &[], &skills_dir);
+        if !shrink_context(&mut parts) {
+            break;
+        }
+        context = pack_context(&parts);
+        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
-    let (answer, used, provider_error) = match prov::chat(&agent.provider, &system, &message) {
-        Ok(out) => (out.text, true, String::new()),
-        Err(e) => {
-            let reply = ma_brain::agent_reply(&state, id, &message);
-            (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+    let cacheable = !crate::answer_cache::operational(&message)
+        && tool_results.iter().all(|tool| !crate::answer_cache::factual_tool(&tool.id));
+    let mut from_cache = false;
+    let (answer, used, provider_error) = if cacheable {
+        if let Some(hit) = ctx
+            .answer_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(id, &message)
+        {
+            ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_hits += 1;
+            from_cache = true;
+            (hit, true, String::new())
+        } else {
+            ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_misses += 1;
+            match prov::chat(&agent.provider, &system, &message) {
+                Ok(out) => (out.text, true, String::new()),
+                Err(e) => {
+                    let reply = ma_brain::agent_reply(&state, id, &message);
+                    (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+                }
+            }
+        }
+    } else {
+        match prov::chat(&agent.provider, &system, &message) {
+            Ok(out) => (out.text, true, String::new()),
+            Err(e) => {
+                let reply = ma_brain::agent_reply(&state, id, &message);
+                (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+            }
         }
     };
 
@@ -2354,6 +2430,18 @@ fn agent_chat_as(
         if let Some(fact) = memory::extract_memory(&message) {
             store.remember(id, owner, "agent", &fact, mem_vec.clone().unwrap_or_default());
         }
+    }
+    if cacheable && used && provider_error.is_empty() && !from_cache && crate::answer_cache::storable(&shown_answer) {
+        ctx.answer_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .store(id, &message, &shown_answer);
+    }
+    {
+        let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+        stats.context_tokens = context_tokens as u64;
+        stats.context_limit = budget as u64;
+        stats.latency_ms = latency_ms.round() as u64;
     }
     Response::json(
         200,

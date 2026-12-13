@@ -7,6 +7,7 @@
 //!
 //! 不引 web 框架：一个 TcpListener + 线程即可，方便审计也方便嵌到别处。
 
+pub mod answer_cache;
 pub mod appdb;
 pub mod bench;
 pub mod http;
@@ -79,6 +80,17 @@ impl Config {
     }
 }
 
+#[derive(Default)]
+pub struct CacheStats {
+    pub tool_hits: u64,
+    pub tool_misses: u64,
+    pub answer_hits: u64,
+    pub answer_misses: u64,
+    pub context_tokens: u64,
+    pub context_limit: u64,
+    pub latency_ms: u64,
+}
+
 pub struct Ctx {
     pub store: Mutex<Store>,
     pub studio: Mutex<StudioStore>,
@@ -87,6 +99,9 @@ pub struct Ctx {
     pub session_meta: Mutex<HashMap<String, session::Meta>>,
     /// HTTP 工具 TTL 缓存（跨请求复用，按 method+url+body 命中）
     pub tool_cache: Mutex<ma_studio::tools::ToolCache>,
+    /// 知识问答的短期答案缓存，以及本进程内的真实命中计数
+    pub answer_cache: Mutex<answer_cache::AnswerCache>,
+    pub cache_stats: Mutex<CacheStats>,
     /// 对话与工具调用留档（管理员在建设台「监控」里看）
     pub monitor: Mutex<monitor::Monitor>,
     /// 长期记忆与最近对话（按 agent / 使用者分区）
@@ -163,6 +178,8 @@ impl Ctx {
             sessions: Mutex::new(sessions),
             session_meta: Mutex::new(session_meta),
             tool_cache: Mutex::new(ma_studio::tools::ToolCache::new()),
+            answer_cache: Mutex::new(answer_cache::AnswerCache::new()),
+            cache_stats: Mutex::new(CacheStats::default()),
             monitor: Mutex::new(monitor::Monitor::open(&var)),
             memory: Mutex::new(memory::MemoryStore::open(&var)),
 
