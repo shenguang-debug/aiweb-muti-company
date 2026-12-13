@@ -205,7 +205,10 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("POST", ["studio", "memory", id]) => Some(memory_api("update", id, req, ctx)),
         ("DELETE", ["studio", "memory", id]) => Some(memory_api("del", id, req, ctx)),
         ("POST", ["me", "chat"]) => Some(me_chat(req, ctx)),
+        ("POST", ["me", "handoff"]) => Some(me_handoff(req, ctx)),
         ("GET", ["me", "thread"]) => Some(me_thread(req, ctx)),
+        ("POST", ["portal", "files"]) => Some(portal_file_save(req, ctx)),
+        ("GET", ["portal", "files", id]) => Some(portal_file_open(req, ctx, id)),
         ("GET", ["cs", "inbox"]) => Some(cs_inbox(req, ctx, "", "")),
         ("GET", ["cs", "inbox", customer]) => Some(cs_inbox(req, ctx, customer, "open")),
         ("POST", ["cs", "inbox", customer, "takeover"]) => Some(cs_inbox(req, ctx, customer, "takeover")),
@@ -1042,7 +1045,7 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
                 dept_name: info.dept_name.clone(),
             }),
             true,
-            None,
+            staff_order_note(ctx, &info, body.get("message").and_then(|v| v.as_str()).unwrap_or("")),
         );
         return with_reply_alias(response);
     }
@@ -1081,6 +1084,71 @@ fn with_reply_alias(response: Response) -> Response {
 
 /// 部门当前能看到的订单：管理员看全部；员工只看流程当前阶段属于自己部门的订单。
 /// 订单一旦交接给下一部门，上一部门就不再从该接口看到客户与订单详情。
+fn dept_desk(id: &str) -> &'static str {
+    match id {
+        "cs" => "客服",
+        "finance" => "财务",
+        "procurement" => "采购",
+        "manufacturing" => "制造",
+        "delivery" => "交付",
+        "quality" => "质量",
+        "warehouse" => "仓储",
+        "hr" => "人事",
+        "rd" => "研发",
+        _ => "当前环节的部门",
+    }
+}
+
+/// 发给助手时，把员工订单列表里已有的这张单附上。不含价格、交期和验收标准。
+fn staff_order_note(ctx: &Ctx, info: &LoginInfo, message: &str) -> Option<String> {
+    if message.is_empty() {
+        return None;
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let mut seen = Vec::new();
+    let mut blocks = Vec::new();
+    for order in &state.orders {
+        if seen.iter().any(|id: &String| id == &order.id) {
+            continue;
+        }
+        if !message.contains(&order.id) {
+            continue;
+        }
+        if !order_visible_to(info, state, order) {
+            continue;
+        }
+        seen.push(order.id.clone());
+        let stage = state.flow.iter().find(|s| s.id == order.stage_id);
+        let stage_name = stage.map(|s| s.name.as_str()).unwrap_or("—");
+        let desk = stage.map(|s| dept_desk(&s.owner)).unwrap_or("—");
+        let product = if order.product_name.is_empty() {
+            order.product.as_str()
+        } else {
+            order.product_name.as_str()
+        };
+        let status_name = STATUSES
+            .iter()
+            .find(|row| row.id == order.status)
+            .map(|row| row.name)
+            .unwrap_or("处理中");
+        blocks.push(format!(
+            "订单 {}\n客户 {}\n产品 {}\n数量 {} 套\n状态 {}\n环节 {}\n该谁处理 {}",
+            order.id, order.customer, product, order.qty, status_name, stage_name, desk
+        ));
+        if blocks.len() >= 3 {
+            break;
+        }
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "【员工订单列表里已有的记录，不是报价】\n{}\n价格、交期和验收标准没有放进这段记录。没有的就写未确认，不要编数字。不要改订单状态。账单库没有同一单号时，不能说系统里没有这张订单。",
+        blocks.join("\n")
+    ))
+}
+
 fn order_visible_to(info: &LoginInfo, state: &AppState, order: &Order) -> bool {
     if info.role == LoginRole::Owner { return true; }
     if info.role != LoginRole::Employee || info.dept_id.is_empty() { return false; }
@@ -4377,6 +4445,256 @@ fn bill_value(b: &appdb::BillRow, flow: &[(String, String)]) -> Value {
     v
 }
 
+fn portal_dir(ctx: &Ctx) -> std::path::PathBuf {
+    ctx.var_dir.join("portal-files")
+}
+
+fn portal_status(code: &str) -> &'static str {
+    match code {
+        "unpaid" => "待支付",
+        "making" => "制造中",
+        "ready" => "待交付",
+        "aftersales" => "售后中",
+        "done" => "完成交付",
+        _ => "处理中",
+    }
+}
+
+fn customer_order_line(ctx: &Ctx, company: &str, customer_id: &str, bill_id: &str) -> Result<crate::inbox::InboxFile, String> {
+    if bill_id.is_empty() || bill_id.len() > 40 {
+        return Err("没有这张订单".into());
+    }
+    let rows = ctx.appdb.bills(None).unwrap_or_default();
+    if let Some(bill) = rows.iter().find(|bill| {
+        bill.bill_no == bill_id
+            && ((!bill.company.is_empty() && bill.company == company)
+                || (!bill.client_account.is_empty() && bill.client_account == customer_id))
+    }) {
+        let status = if bill.status.is_empty() { "unpaid" } else { bill.status.as_str() };
+        return Ok(crate::inbox::InboxFile {
+            id: bill.bill_no.clone(),
+            name: bill.product.clone(),
+            kind: "order".into(),
+            detail: format!("{} 套 · {}", bill.amount, portal_status(status)),
+        });
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let found = store.state().orders.iter().find(|order| {
+        order.id == bill_id && (order.customer == company || order.customer_id == customer_id)
+    });
+    let Some(order) = found else {
+        return Err("没有这张订单".into());
+    };
+    Ok(crate::inbox::InboxFile {
+        id: order.id.clone(),
+        name: order.product_name.clone(),
+        kind: "order".into(),
+        detail: format!("{} 套 · {}", order.qty, portal_status(order.status.as_str())),
+    })
+}
+
+fn portal_refs(ctx: &Ctx, customer_id: &str, value: Option<&Value>) -> Result<Vec<crate::inbox::InboxFile>, String> {
+    let Some(list) = value.and_then(|item| item.as_array()) else {
+        return Ok(Vec::new());
+    };
+    if list.len() > 3 {
+        return Err("一次最多 3 个附件".into());
+    }
+    let mut files = Vec::new();
+    for item in list {
+        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if kind == "order" {
+            return Err("客服回复里不能再附一张订单".into());
+        }
+        if kind != "image" && kind != "file" {
+            return Err("附件类型不能用".into());
+        }
+        let loaded = crate::portal_files::load(&portal_dir(ctx), id)?;
+        if loaded.customer_id != customer_id || loaded.kind != kind {
+            return Err("没有这份附件".into());
+        }
+        files.push(crate::inbox::InboxFile {
+            id: id.to_string(),
+            name: loaded.name,
+            kind: loaded.kind,
+            detail: String::new(),
+        });
+    }
+    Ok(files)
+}
+
+fn customer_attachments(ctx: &Ctx, company: &str, customer_id: &str, value: Option<&Value>) -> Result<Vec<crate::inbox::InboxFile>, String> {
+    let Some(list) = value.and_then(|item| item.as_array()) else {
+        return Ok(Vec::new());
+    };
+    if list.len() > 3 {
+        return Err("一次最多 3 个附件".into());
+    }
+    let mut files = Vec::new();
+    for item in list {
+        let kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if kind == "order" {
+            files.push(customer_order_line(ctx, company, customer_id, id)?);
+            continue;
+        }
+        if kind != "image" && kind != "file" {
+            return Err("附件类型不能用".into());
+        }
+        let loaded = crate::portal_files::load(&portal_dir(ctx), id)?;
+        if loaded.customer_id != customer_id || loaded.kind != kind {
+            return Err("没有这份附件".into());
+        }
+        files.push(crate::inbox::InboxFile {
+            id: id.to_string(),
+            name: loaded.name,
+            kind: loaded.kind,
+            detail: String::new(),
+        });
+    }
+    Ok(files)
+}
+
+fn stored_customer_text(message: &str, files: &[crate::inbox::InboxFile]) -> String {
+    let mut caption = message.trim().to_string();
+    if matches!(caption.as_str(), "（图片）" | "（文件）" | "（附件）") {
+        caption.clear();
+    }
+    let mut lines = Vec::new();
+    for file in files.iter().filter(|file| file.kind == "order") {
+        if caption.contains(&file.id) {
+            caption.clear();
+        }
+        lines.push(format!("咨询订单「{}」，订单号 {}，{}", file.name, file.id, file.detail));
+    }
+    if !caption.is_empty() {
+        lines.insert(0, caption);
+    }
+    for file in files.iter().filter(|file| file.kind != "order") {
+        if file.kind == "image" {
+            lines.push(format!("（图片 {}）", file.name));
+        } else {
+            lines.push(format!("（文件 {}）", file.name));
+        }
+    }
+    lines.join("\n")
+}
+
+fn wants_human(message: &str) -> bool {
+    ["转人工", "找人工", "转接人工"].iter().any(|mark| message.contains(mark))
+}
+
+fn media_only(message: &str, files: &[crate::inbox::InboxFile]) -> bool {
+    if files.is_empty() || files.iter().any(|file| file.kind == "order") {
+        return false;
+    }
+    let caption = message.trim();
+    caption.is_empty() || matches!(caption, "（图片）" | "（文件）" | "（附件）")
+}
+
+fn media_answer(files: &[crate::inbox::InboxFile]) -> String {
+    let image = files.iter().any(|file| file.kind == "image");
+    let other = files.iter().any(|file| file.kind == "file");
+    if image && other {
+        "已收到图片和文件。我打不开附件，也看不到画面。请用文字说明，或转人工让客服看。".into()
+    } else if image {
+        "已收到图片。我看不到画面，请用文字说一下现象或单号。需要人看图，点转人工。".into()
+    } else {
+        "已收到文件。我打不开附件，请用文字说明要点，或转人工让客服看。".into()
+    }
+}
+
+fn attachment_note(files: &[crate::inbox::InboxFile]) -> String {
+    let mut note = String::new();
+    for file in files.iter().filter(|file| file.kind == "order") {
+        note.push_str(&format!(
+            "客户发来自己的订单：{} · {} · {}。不要编价格、交期或这条记录里没有的数字。\n",
+            file.id, file.name, file.detail
+        ));
+    }
+    if files.iter().any(|file| file.kind == "image") {
+        note.push_str("客户附了图片。你看不到画面，不要描述图里的内容。\n");
+    }
+    if files.iter().any(|file| file.kind == "file") {
+        note.push_str("客户附了文件。你打不开附件，不要编文件里的数字。\n");
+    }
+    note
+}
+
+fn me_handoff(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer || info.customer_id.is_empty() {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以转人工"}));
+    }
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let who = studio
+        .doc()
+        .customers
+        .iter()
+        .find(|c| c.id == info.customer_id && c.enabled)
+        .map(|c| (c.contact.clone(), c.company.clone()));
+    let Some((contact, company)) = who else {
+        return Response::json(403, &json!({"error":"forbidden","message":"账号已停用，请联系销售"}));
+    };
+    drop(studio);
+    let channel_name = req
+        .json()
+        .and_then(|v| v.get("channel").and_then(|c| c.as_str()).map(|s| s.to_string()));
+    let channel = crate::inbox::channel_of(channel_name.as_deref());
+    crate::inbox::request_human(ctx, &info.customer_id, &contact, &company, channel)
+}
+
+fn portal_file_save(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    let body = req.json().unwrap_or(Value::Null);
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let data = body.get("data").and_then(|v| v.as_str()).unwrap_or("");
+    let owner = if info.role == LoginRole::Customer {
+        if info.customer_id.is_empty() {
+            return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以上传"}));
+        }
+        info.customer_id.clone()
+    } else if info.role == LoginRole::Employee && info.dept_id == "cs" {
+        let customer = body.get("customerId").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !crate::inbox::customer_ok(customer) {
+            return Response::json(422, &json!({"error":"attachment","message":"先选中一通客户对话"}));
+        }
+        customer.to_string()
+    } else {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户和客服可以上传这份附件"}));
+    };
+    match crate::portal_files::save(&portal_dir(ctx), &owner, name, data) {
+        Ok(saved) => Response::json(201, &json!({ "id": saved.id, "name": saved.name, "kind": saved.kind, "size": saved.size })),
+        Err(message) => Response::json(422, &json!({"error":"attachment","message": message})),
+    }
+}
+
+fn portal_file_open(req: &Request, ctx: &Ctx, id: &str) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    let loaded = match crate::portal_files::load(&portal_dir(ctx), id) {
+        Ok(file) => file,
+        Err(message) => return Response::json(404, &json!({"error":"not_found","message": message})),
+    };
+    let allowed = match info.role {
+        LoginRole::Customer => loaded.customer_id == info.customer_id,
+        LoginRole::Employee => info.dept_id == "cs",
+        LoginRole::Owner => false,
+    };
+    if !allowed {
+        return Response::json(403, &json!({"error":"forbidden","message":"不能打开这份附件"}));
+    }
+    let mut res = Response::text(200, crate::handoff_files::content_type(&loaded.name), loaded.bytes);
+    res.headers.push(("Content-Disposition".into(), crate::handoff_files::disposition(&loaded.name)));
+    res
+}
+
 fn me_thread(req: &Request, ctx: &Ctx) -> Response {
     let Some(info) = current_login(req, ctx) else {
         return unauthorized("未登录");
@@ -4424,8 +4742,13 @@ fn cs_inbox(req: &Request, ctx: &Ctx, customer: &str, action: &str) -> Response 
         "takeover" => crate::inbox::takeover(ctx, customer, &name, &company, channel, &info.staff_id, &info.name),
         "release" => crate::inbox::release(ctx, customer, channel, &info.staff_id),
         "reply" => {
-            let text = req.json().and_then(|v| v.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())).unwrap_or_default();
-            crate::inbox::reply(ctx, customer, channel, &info.staff_id, &info.name, &text)
+            let body = req.json().unwrap_or(Value::Null);
+            let text = body.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            let files = match portal_refs(ctx, customer, body.get("files")) {
+                Ok(rows) => rows,
+                Err(message) => return Response::json(422, &json!({"error":"attachment","message": message})),
+            };
+            crate::inbox::reply(ctx, customer, channel, &info.staff_id, &info.name, &text, &files)
         }
         _ => Response::json(404, &json!({"error":"not_found","message":"没有这个动作"})),
     }
@@ -4453,8 +4776,43 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
         let body = req.json().unwrap_or(Value::Null);
         let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
-        if message.is_empty() {
+        let files = match customer_attachments(ctx, &company, &customer_id, body.get("attachments")) {
+            Ok(rows) => rows,
+            Err(message) => return Response::json(422, &json!({"error":"attachment","message": message})),
+        };
+        if message.is_empty() && files.is_empty() {
             return bad("message 不能为空");
+        }
+        let stored = stored_customer_text(&message, &files);
+        if wants_human(&message) {
+            let response = crate::inbox::request_human(ctx, &customer_id, &contact, &company, channel);
+            let only_phrase = files.is_empty() && ["转人工", "找人工", "转接人工"].iter().any(|mark| message == *mark);
+            if !only_phrase {
+                crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &stored, &files);
+            }
+            return response;
+        }
+        if crate::inbox::ai_paused(ctx, &customer_id, channel) {
+            crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &stored, &files);
+            return Response::json(200, &json!({
+                "object": "agent.chat",
+                "answer": "",
+                "takenOver": true,
+                "mode": crate::inbox::mode_of(ctx, &customer_id, channel)
+            }));
+        }
+        if media_only(&message, &files) {
+            let answer = media_answer(&files);
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, &answer, &files);
+            return Response::json(200, &json!({
+                "object": "agent.chat",
+                "answer": answer,
+                "provider": { "used": false, "vendor": "", "model": "", "error": "" },
+                "cache": { "hit": false, "eligible": false },
+                "knowledge": { "queried": false, "hits": 0, "unavailable": false, "note": "附件不送进模型。" },
+                "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                "latencyMs": 0
+            }));
         }
         let raw_orders = customer_orders_block(ctx, &company);
         let orders_block = if raw_orders.is_empty() {
@@ -4479,17 +4837,8 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
             );
         };
-        if crate::inbox::is_human(ctx, &customer_id, channel) {
-            crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &message);
-            return Response::json(200, &json!({
-                "object": "agent.chat",
-                "agent": agent_id,
-                "answer": "",
-                "takenOver": true
-            }));
-        }
         if let Some(reason) = crate::customer_gate::reject(&message) {
-            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, reason);
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, reason, &files);
             return Response::json(200, &json!({
                 "object": "agent.chat",
                 "agent": agent_id,
@@ -4520,7 +4869,17 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 dept_name: company.clone(),
             }),
             false,
-            Some(orders_block),
+            Some({
+                let mut note = orders_block;
+                let extra = attachment_note(&files);
+                if !extra.is_empty() {
+                    if !note.is_empty() {
+                        note.push('\n');
+                    }
+                    note.push_str(&extra);
+                }
+                note
+            }),
         );
         if response.status == 200 {
             if let Ok(mut parsed) = serde_json::from_slice::<Value>(&response.body) {
@@ -4534,7 +4893,7 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                     };
                     parsed["answer"] = json!(answer);
                 }
-                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
+                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, &answer, &files);
                 if scrubbed {
                     return Response::json(200, &parsed);
                 }

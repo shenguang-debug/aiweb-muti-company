@@ -1762,6 +1762,23 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
   color: #eef5f0;
   border-radius: 12px 3px 12px 12px;
 }
+.msg.staff .bubble.brief {
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+  white-space: normal;
+}
+.msg.staff .bubble.brief b {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+.msg.staff .bubble.brief span {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #d5ebe3;
+}
 .msg.system {
   max-width: 100%;
   align-self: center;
@@ -3159,6 +3176,32 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
 .inbox-bubble { margin: 0 0 10px; }
 .inbox-bubble b { display: block; font-size: 12px; margin-bottom: 2px; }
 .inbox-bubble p { margin: 0; white-space: pre-wrap; line-height: 1.5; }
+.inbox-attach {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 8px;
+}
+.inbox-attach[hidden] { display: none; }
+.inbox-attach button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12px;
+}
+.inbox-pending {
+  margin: 0 14px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.inbox-pending[hidden] { display: none; }
+.inbox-bubble .attach-pic { max-width: 220px; max-height: 160px; border-radius: 8px; display: block; margin-top: 6px; }
+.inbox-bubble .attach-file { display: inline-flex; margin-top: 6px; color: var(--green); }
+.inbox-bubble .attach-order { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); display: grid; gap: 2px; }
+.inbox-bubble .attach-order b { margin: 0; }
+.inbox-row.wait { background: #f4f8f5; }
 .plugin-list {
   border-top: 1px solid var(--line);
 }

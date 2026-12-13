@@ -17,24 +17,29 @@ import Icon from '../components/Icon.astro';
     <div class="svc-grid2">
       <aside class="svc-side">
         <section class="side-card">
-          <div class="sc-head">我的订单 <a class="small" style="color:var(--green)" href="/track/">全部</a></div>
+          <div class="sc-head">我的订单 <a class="sc-more" href="/track/">全部</a></div>
           <div data-mini-orders></div>
         </section>
         <section class="side-card">
           <div class="sc-head">怎么问更快</div>
-          <div class="sc-body">
-            <ul class="rule-list">
-              <li>说车型 + 排量，例如「矿卡 10L，40 套」，先给结构倾向。</li>
-              <li>报修说现象，例如「再生灯常亮、动力发闷」，先按压差与碳载初判。</li>
-              <li>价格与交期由人工核价，这里不报回复时限。AI 不编数字。</li>
-            </ul>
-          </div>
+          <ul class="ask-tips">
+            <li>
+              <span>选型</span>
+              <p>说车型和排量，先给结构倾向。<span class="ex">例如「矿卡 10L，40 套」</span></p>
+            </li>
+            <li>
+              <span>报修</span>
+              <p>说现象，先按压差与碳载初判。<span class="ex">例如「再生灯常亮、动力发闷」</span></p>
+            </li>
+            <li>
+              <span>核价</span>
+              <p>价格与交期由人工核价。<span class="ex">这里不报回复时限。AI 不编数字。</span></p>
+            </li>
+          </ul>
         </section>
         <section class="side-card">
           <div class="sc-head">需要人处理？</div>
-          <div class="sc-body">
-            <p class="small muted" style="line-height:1.65">复杂选型、合同条款与现场维修，Agent 会把会话摘要交给对应的同事，不用重复描述。</p>
-          </div>
+          <p class="ask-note">点加号可以转人工，或把订单、图片、文件发过来。转人工后，客服同事在自己的工位看到这通对话。</p>
         </section>
       </aside>
 
@@ -52,15 +57,40 @@ import Icon from '../components/Icon.astro';
         <div class="pmsgs" data-msgs></div>
         <div class="pcomposer">
           <div class="quick" data-quick></div>
+          <div class="p-attach" data-attach hidden>
+            <div class="arow">
+              <button type="button" data-a="human"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.6 13.6v-1.4a7.4 7.4 0 0 1 14.8 0v1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="2.6" y="12.4" width="4.2" height="6.2" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="17.2" y="12.4" width="4.2" height="6.2" rx="1.7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.3 18.6c0 1.5-1.7 2.6-4.3 2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>转人工</button>
+              <button type="button" data-a="order"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2.9h12v18.2l-2.4-1.6-2.4 1.6-2.4-1.6-2.4 1.6L6 21.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.3 8.3h5.4M9.3 12h5.4M9.3 15.4h3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>订单</button>
+            </div>
+            <div class="arow">
+              <button type="button" data-a="image"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><path d="M3 17.5 8.5 12l4 3.5 3.5-3.5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span>图片</button>
+              <button type="button" data-a="file"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2.8h8.5L19 7.3V21H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14.5 2.8v4.5H19M9.5 12.5h5M9.5 15.6h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>文件</button>
+            </div>
+          </div>
           <div class="pcomposer-row">
+            <button class="plus" type="button" data-plus aria-label="添加附件">
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
             <textarea data-input rows="1" placeholder="说车型和排量，或直接描述现象…"></textarea>
             <button class="send" type="button" data-send aria-label="发送">
               <Icon name="send" size={16} />
             </button>
           </div>
+          <input data-file type="file" hidden />
         </div>
       </div>
     </div>
+  </div>
+
+  <div class="opick-mask" data-order-pick hidden>
+    <div class="opick" role="dialog" aria-modal="true" aria-label="发送订单">
+      <div class="opick-hd"><b>发送订单</b><button type="button" data-order-close aria-label="关闭">✕</button></div>
+      <div class="opick-list" data-order-list></div>
+    </div>
+  </div>
+  <div class="lightbox" data-lightbox hidden>
+    <button type="button" data-lightbox-close aria-label="关闭">✕</button>
+    <img alt="" />
   </div>
 
   <script>

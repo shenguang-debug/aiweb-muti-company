@@ -31,6 +31,23 @@ struct Thread {
     messages: Vec<Turn>,
 }
 
+#[derive(Clone)]
+pub struct InboxFile {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct FileRef {
+    id: String,
+    name: String,
+    kind: String,
+    #[serde(default)]
+    detail: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Turn {
     id: String,
@@ -38,6 +55,8 @@ struct Turn {
     from: String,
     name: String,
     text: String,
+    #[serde(default)]
+    files: Vec<FileRef>,
 }
 
 fn now_ms() -> i64 {
@@ -90,26 +109,45 @@ pub fn is_human(ctx: &Ctx, customer_id: &str, channel: &str) -> bool {
     is_human_at(&book_path(ctx), customer_id, channel)
 }
 
+pub fn ai_paused(ctx: &Ctx, customer_id: &str, channel: &str) -> bool {
+    paused_at(&book_path(ctx), customer_id, channel)
+}
+
+pub fn mode_of(ctx: &Ctx, customer_id: &str, channel: &str) -> String {
+    read(&book_path(ctx))
+        .threads
+        .iter()
+        .find(|t| t.customer_id == customer_id && t.channel == channel)
+        .map(|t| t.mode.clone())
+        .unwrap_or_else(|| "ai".into())
+}
+
 fn is_human_at(path: &Path, customer_id: &str, channel: &str) -> bool {
     read(path).threads.iter().any(|t| {
         t.customer_id == customer_id && t.channel == channel && t.mode == "human"
     })
 }
 
-pub fn push_ai(ctx: &Ctx, customer_id: &str, name: &str, company: &str, channel: &str, question: &str, answer: &str) {
+fn paused_at(path: &Path, customer_id: &str, channel: &str) -> bool {
+    read(path).threads.iter().any(|t| {
+        t.customer_id == customer_id && t.channel == channel && t.mode != "ai"
+    })
+}
+
+pub fn push_ai(ctx: &Ctx, customer_id: &str, name: &str, company: &str, channel: &str, question: &str, answer: &str, files: &[InboxFile]) {
     let path = book_path(ctx);
     update(&path, |book| {
         let thread = ensure(book, customer_id, name, company, channel);
-        push_turn(thread, "customer", name, question);
-        push_turn(thread, "ai", "客服 AI", answer);
+        push_turn(thread, "customer", name, question, files);
+        push_turn(thread, "ai", "客服 AI", answer, &[]);
     });
 }
 
-pub fn push_customer(ctx: &Ctx, customer_id: &str, name: &str, company: &str, channel: &str, text: &str) {
+pub fn push_customer(ctx: &Ctx, customer_id: &str, name: &str, company: &str, channel: &str, text: &str, files: &[InboxFile]) {
     let path = book_path(ctx);
     update(&path, |book| {
         let thread = ensure(book, customer_id, name, company, channel);
-        push_turn(thread, "customer", name, text);
+        push_turn(thread, "customer", name, text, files);
     });
 }
 
@@ -140,10 +178,13 @@ fn ensure<'a>(book: &'a mut Book, customer_id: &str, name: &str, company: &str, 
     book.threads.last_mut().unwrap()
 }
 
-fn push_turn(thread: &mut Thread, from: &str, name: &str, text: &str) {
-    let text = clip(text, 2000);
-    if text.is_empty() {
+fn push_turn(thread: &mut Thread, from: &str, name: &str, text: &str, files: &[InboxFile]) {
+    let mut text = clip(text, 2000);
+    if text.is_empty() && files.is_empty() {
         return;
+    }
+    if text.is_empty() {
+        text = "（附件）".into();
     }
     thread.messages.push(Turn {
         id: next_id(),
@@ -151,6 +192,15 @@ fn push_turn(thread: &mut Thread, from: &str, name: &str, text: &str) {
         from: from.to_string(),
         name: name.to_string(),
         text,
+        files: files
+            .iter()
+            .map(|file| FileRef {
+                id: file.id.clone(),
+                name: file.name.clone(),
+                kind: file.kind.clone(),
+                detail: file.detail.clone(),
+            })
+            .collect(),
     });
     if thread.messages.len() > 200 {
         let extra = thread.messages.len() - 200;
@@ -179,6 +229,7 @@ fn view_thread(thread: &Thread) -> Value {
         "company": thread.company,
         "channel": thread.channel,
         "mode": thread.mode,
+        "handoff": thread.mode != "ai",
         "holderName": thread.holder_name,
         "messages": thread.messages.iter().map(|m| json!({
             "id": m.id,
@@ -186,6 +237,12 @@ fn view_thread(thread: &Thread) -> Value {
             "from": m.from,
             "name": m.name,
             "text": m.text,
+            "files": m.files.iter().map(|file| json!({
+                "id": file.id,
+                "name": file.name,
+                "kind": file.kind,
+                "detail": file.detail,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>()
     })
 }
@@ -312,11 +369,46 @@ pub fn release(ctx: &Ctx, customer_id: &str, channel: &str, staff_id: &str) -> R
     open(ctx, customer_id, channel)
 }
 
-pub fn reply(ctx: &Ctx, customer_id: &str, channel: &str, staff_id: &str, staff_name: &str, text: &str) -> Response {
+pub fn request_human(ctx: &Ctx, customer_id: &str, name: &str, company: &str, channel: &str) -> Response {
     if !customer_ok(customer_id) {
         return Response::json(400, &json!({"error":"bad_customer","message":"客户编号无效"}));
     }
-    let text = clip(text, 2000);
+    let path = book_path(ctx);
+    let mut fresh = false;
+    update(&path, |book| {
+        let thread = ensure(book, customer_id, name, company, channel);
+        if thread.mode == "ai" {
+            thread.mode = "waiting".into();
+            push_turn(thread, "customer", name, "转人工", &[]);
+            fresh = true;
+        }
+    });
+    let opened = open(ctx, customer_id, channel);
+    let mut value = serde_json::from_slice::<Value>(&opened.body).unwrap_or_else(|_| json!({}));
+    value["fresh"] = json!(fresh);
+    value["takenOver"] = json!(true);
+    value["answer"] = json!(if fresh {
+        "已转给客服同事。请在这里等回复，助手先不继续答。"
+    } else {
+        ""
+    });
+    Response::json(opened.status, &value)
+}
+
+pub fn reply(ctx: &Ctx, customer_id: &str, channel: &str, staff_id: &str, staff_name: &str, text: &str, files: &[InboxFile]) -> Response {
+    if !customer_ok(customer_id) {
+        return Response::json(400, &json!({"error":"bad_customer","message":"客户编号无效"}));
+    }
+    let mut text = clip(text, 2000);
+    if text.is_empty() {
+        text = if files.iter().any(|file| file.kind == "image") {
+            "（图片）".into()
+        } else if !files.is_empty() {
+            "（文件）".into()
+        } else {
+            String::new()
+        };
+    }
     if text.is_empty() {
         return Response::json(400, &json!({"error":"empty","message":"回复不能为空"}));
     }
@@ -332,7 +424,7 @@ pub fn reply(ctx: &Ctx, customer_id: &str, channel: &str, staff_id: &str, staff_
             not_held = true;
             return;
         }
-        push_turn(thread, "staff", staff_name, &text);
+        push_turn(thread, "staff", staff_name, &text, files);
     });
     if missing {
         return Response::json(404, &json!({"error":"no_thread","message":"还没有这通客户对话"}));
@@ -353,20 +445,35 @@ mod tests {
         let _ = fs::remove_file(&path);
         update(&path, |book| {
             let sales = ensure(book, "cust01", "赵工", "华北矿运", "sales");
-            push_turn(sales, "customer", "赵工", "矿卡怎么选");
-            push_turn(sales, "ai", "客服 AI", "先看排量");
+            push_turn(sales, "customer", "赵工", "矿卡怎么选", &[]);
+            push_turn(sales, "ai", "客服 AI", "先看排量", &[]);
         });
         update(&path, |book| {
             let sales = ensure(book, "cust01", "赵工", "华北矿运", "sales");
             sales.mode = "human".into();
             sales.holder_id = "cs02".into();
-            push_turn(sales, "staff", "陈默", "我来接");
+            push_turn(sales, "staff", "陈默", "我来接", &[]);
         });
         let book = load(&path);
         assert_eq!(book.threads.len(), 1);
         assert!(is_human_at(&path, "cust01", "sales"));
         assert!(!is_human_at(&path, "cust01", "after"));
         assert!(book.threads[0].messages.iter().all(|m| m.from != "employee"));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn waiting_pauses_the_assistant_without_taking_the_seat() {
+        let path = std::env::temp_dir().join(format!("cs-inbox-wait-{}.json", std::process::id()));
+        let _ = fs::remove_file(&path);
+        update(&path, |book| {
+            let sales = ensure(book, "cust01", "赵工", "华北矿运", "sales");
+            sales.mode = "waiting".into();
+            push_turn(sales, "customer", "赵工", "转人工", &[]);
+        });
+        assert!(paused_at(&path, "cust01", "sales"));
+        assert!(!is_human_at(&path, "cust01", "sales"));
+        assert!(!paused_at(&path, "cust01", "after"));
         let _ = fs::remove_file(&path);
     }
 }

@@ -19,6 +19,7 @@ pub mod presets;
 pub mod security;
 pub mod handoff;
 pub mod handoff_files;
+pub mod portal_files;
 pub mod ide;
 pub mod inbox;
 pub mod office;

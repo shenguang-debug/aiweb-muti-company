@@ -212,7 +212,7 @@ import Workspace from '../../layouts/Workspace.astro';
           <h3>客户对话</h3>
           <span class="small faint">和你自己的助手对话分开</span>
         </div>
-        <p class="sandbox-note">这里只看客户和客服 AI 的对话。接管之后由你直接回复，AI 不再插话。Agent 页仍是你和助手的对话，两边不共用记录。销售和售后也分开。</p>
+        <p class="sandbox-note">这里只看客户和客服 AI 的对话。客户转人工，或发来订单、图片、文件，都会出现在左边。接管之后由你直接回复，AI 不再插话。销售和售后分开。</p>
         <div class="inbox-grid">
           <div class="panel inbox-side" data-inbox-list></div>
           <div class="chat panel inbox-chat">
@@ -226,10 +226,17 @@ import Workspace from '../../layouts/Workspace.astro';
               <button class="btn" type="button" data-inbox-release disabled>交还 AI</button>
             </div>
             <form class="composer" data-inbox-form>
+              <div class="inbox-attach" data-inbox-attach hidden>
+                <button type="button" data-inbox-kind="image">图片</button>
+                <button type="button" data-inbox-kind="file">文件</button>
+              </div>
+              <div class="inbox-pending" data-inbox-pending hidden></div>
               <div class="composer-row">
+                <button class="btn sm" type="button" data-inbox-plus disabled aria-label="添加图片或文件">＋</button>
                 <textarea data-inbox-input rows="1" placeholder="接管后再写。不会进助手对话。" maxlength="2000" disabled></textarea>
                 <button class="btn primary" type="submit" data-inbox-send disabled>发给客户</button>
               </div>
+              <input data-inbox-file type="file" hidden />
             </form>
           </div>
         </div>

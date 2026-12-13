@@ -1081,6 +1081,10 @@
   gap: 12px;
   position: sticky;
   top: 84px;
+  max-height: calc(100vh - 196px);
+  overflow: auto;
+  align-content: start;
+  scrollbar-width: thin;
 }
 .svc-side .side-card {
   background: #fff;
@@ -1098,29 +1102,90 @@
 }
 .mini-order .mo-top {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 .mini-order .oid {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--faint);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mini-order b {
   display: block;
-  margin-top: 3px;
-  font-size: 12.3px;
-  font-weight: 550;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  margin-top: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: keep-all;
+  line-break: strict;
+}
+.mini-order .pill {
+  flex: none;
+  height: 20px;
+  margin-top: 1px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 .mini-order .mo-foot {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 10.5px;
   color: var(--faint);
+  margin-top: 5px;
+}
+.svc-side .sc-more {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--green);
+}
+.svc-side .sc-more:hover {
+  text-decoration: underline;
+}
+.ask-tips {
+  margin: 0;
+  padding: 12px 14px 14px;
+  list-style: none;
+  display: grid;
+  gap: 11px;
+}
+.ask-tips li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.ask-tips span {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.55;
+  color: var(--green);
+}
+.ask-tips p,
+.ask-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: keep-all;
+  line-break: strict;
+}
+.ask-tips p {
+  color: var(--ink-2);
+}
+.ask-tips .ex {
+  display: block;
   margin-top: 2px;
+  color: var(--faint);
+}
+.ask-note {
+  padding: 12px 14px 14px;
+  color: var(--muted);
 }
 
 .pchat {
@@ -1388,6 +1453,235 @@
 }
 .pcomposer .send:hover {
   background: #185b46;
+}
+.p-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 8px;
+}
+.p-attach[hidden] {
+  display: none;
+}
+.p-attach .arow {
+  display: flex;
+  gap: 6px;
+}
+.p-attach button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.p-attach button:hover {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.p-attach button span {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+.p-attach button:hover span {
+  background: #fff;
+  color: var(--green);
+}
+.p-attach svg {
+  width: 18px;
+  height: 18px;
+}
+.pcomposer .plus {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pcomposer .plus:hover,
+.pcomposer .plus.on {
+  border-color: #4b9778;
+  color: var(--green);
+  background: var(--green-soft);
+}
+.pcomposer .plus.on svg {
+  transform: rotate(45deg);
+}
+.attach-order {
+  margin-top: 8px;
+  background: #fff;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 2px;
+}
+.attach-order b {
+  font-size: 13px;
+}
+.attach-order span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.attach-order .mono {
+  color: var(--green);
+}
+.attach-pic {
+  display: block;
+  margin-top: 8px;
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+.attach-file {
+  display: flex;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.opick-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(12, 24, 18, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.opick-mask[hidden] {
+  display: none;
+}
+.opick {
+  width: min(420px, 100%);
+  max-height: min(78vh, 560px);
+  background: #fff;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.opick-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.opick-hd b {
+  font-size: 15px;
+}
+.opick-hd button {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.opick-list {
+  overflow: auto;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.opick-list .empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ocard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcf9;
+}
+.ocard .ometa {
+  flex: 1;
+  min-width: 0;
+}
+.ocard .oname {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ocard .oid {
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--green);
+}
+.ocard .ost {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ocard .osend {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--green);
+  color: #fff;
+  font-size: 12.5px;
+}
+.ocard .osend:hover {
+  background: #185b46;
+}
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(6, 18, 14, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 34px;
+}
+.lightbox[hidden] {
+  display: none;
+}
+.lightbox img {
+  max-width: min(92vw, 1100px);
+  max-height: 80vh;
+  border-radius: 10px;
+}
+.lightbox button {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
 }
 
 /* ---------- 订单进度 ---------- */
@@ -1704,6 +1998,8 @@
   .svc-side {
     position: static;
     order: 2;
+    max-height: none;
+    overflow: visible;
   }
   .order-list {
     position: static;

@@ -113,6 +113,7 @@ export type Message = {
   role: 'agent' | 'staff' | 'customer' | 'system';
   at: number;
   text: string;
+  brief?: { title: string; lines: string[] };
   chips?: string[];
   handoff?: { from: string; to: string; topic: string; orderId?: string; summary?: string };
   approvalId?: string;
@@ -132,6 +133,13 @@ export type CustomAgent = {
   enabled: boolean;
 };
 
+export type PortalFile = {
+  id: string;
+  name: string;
+  kind: 'image' | 'file' | 'order';
+  detail?: string;
+};
+
 export type PortalMessage = {
   id: string;
   at: number;
@@ -139,6 +147,7 @@ export type PortalMessage = {
   channel: 'sales' | 'after';
   text: string;
   orderId?: string;
+  files?: PortalFile[];
   card?: { kind: 'order-form' } | { kind: 'order-ok'; orderId: string };
 };
 

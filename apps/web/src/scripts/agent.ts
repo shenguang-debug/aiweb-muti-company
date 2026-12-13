@@ -164,7 +164,11 @@ function msgHtml(m: Message) {
     ${staff ? '' : `<span class="av" style="background:${a.soft};color:${a.color}">${esc(a.initial)}</span>`}
     <div class="msg-body">
       <div class="msg-meta"><b>${esc(author)}</b><span>${timeAgo(m.at)}</span></div>
-      <div class="bubble${m.role === 'agent' ? ' md' : ''}">${m.role === 'agent' ? renderMarkdown(m.text) : esc(m.text)}</div>
+      ${
+        m.brief
+          ? `<div class="bubble brief"><b>${esc(m.brief.title)}</b>${m.brief.lines.map((line) => `<span>${esc(line)}</span>`).join('')}</div>`
+          : `<div class="bubble${m.role === 'agent' ? ' md' : ''}">${m.role === 'agent' ? renderMarkdown(m.text) : esc(m.text)}</div>`
+      }
       ${m.card ? cardHtml(m) : ''}
       ${m.chips ? `<div class="chips">${m.chips.map((c) => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
       ${m.handoff ? `<div class="handoff">交接给 <b>${esc(people.agent(s, m.handoff.to).name)}</b><span class="topic">${esc(m.handoff.topic)}</span></div>` : ''}
@@ -308,14 +312,15 @@ function reviewPrompt(item: Approval): string {
   ].join('\n');
 }
 
-async function send(raw?: string, advisory = false) {
+async function send(raw?: string, advisory = false, brief?: { title: string; lines: string[] }) {
   if (!input && !raw) return;
   const typed = raw ?? input?.value.trim() ?? '';
   const extra = raw ? '' : attachments.map((item) => `${item.kind}：${item.label}${item.detail ? `（${item.detail}）` : ''}`).join('\n');
   const text = [extra ? `【附带】\n${extra}` : '', typed].filter(Boolean).join('\n');
   if (!text) return;
   if (!s.messages[id]) s.messages[id] = [];
-  s.messages[id].push({ id: uid('m'), agentId: id, role: 'staff', at: Date.now(), text });
+  const shown = brief ? [brief.title, ...brief.lines].filter(Boolean).join('\n') : text;
+  s.messages[id].push({ id: uid('m'), agentId: id, role: 'staff', at: Date.now(), text: shown, brief });
   state.save(s);
   if (!raw && input) {
     input.value = '';
@@ -557,14 +562,24 @@ document.addEventListener('click', (event) => {
   if (sendOrder) {
     const order = liveOrders.find((row) => row.id === sendOrder.dataset.sendOrder);
     if (!order) return;
-    void send(orderPrompt(order), true);
+    void send(orderPrompt(order), true, {
+      title: order.id,
+      lines: [
+        [order.customer, order.productName || order.product || ''].filter(Boolean).join(' · '),
+        [statusMeta(order.status as 'unpaid').name, STAGE_NAME[order.stageId || ''] || order.stageId || ''].filter(Boolean).join(' · '),
+      ].filter(Boolean),
+    });
     return;
   }
   const review = target.closest<HTMLButtonElement>('[data-review]');
   if (!review) return;
   const item = liveApprovals.find((row) => row.id === review.dataset.review);
   if (!item) return;
-  void send(reviewPrompt(item), true);
+  const order = s.orders.find((row) => row.id === item.orderId);
+  void send(reviewPrompt(item), true, {
+    title: item.id,
+    lines: [APPROVAL_LABEL[item.type] || item.type, order ? `${order.id} · ${order.customer}` : item.orderId].filter(Boolean),
+  });
 });
 
 /* ---------- 启动 ---------- */

@@ -1,7 +1,7 @@
 import { state, auth, portal } from '../lib/store';
 import { PRODUCTS, productBySku } from '../data/catalog';
-import { timeAgo, shortDate } from '../data/types';
-import type { PortalMessage } from '../data/types';
+import { timeAgo, shortDate, statusMeta } from '../data/types';
+import type { OrderStatus, PortalFile, PortalMessage } from '../data/types';
 import { renderMarkdown } from '../lib/markdown';
 import { qs, qsa, toast, esc, statusPill } from '../lib/ui';
 
@@ -62,11 +62,40 @@ function formHtml() {
   </form>`;
 }
 
+const KNOWN_STATUS = ['unpaid', 'making', 'ready', 'aftersales', 'done'];
+let deskMode: 'ai' | 'waiting' | 'human' = 'ai';
+
+function statusName(status: string): string {
+  return KNOWN_STATUS.includes(status) ? statusMeta(status as OrderStatus).name : '处理中';
+}
+
+function fileHtml(files: PortalFile[] | undefined): string {
+  return (files || [])
+    .map((file) => {
+      if (file.kind === 'order') {
+        return `<div class="attach-order"><b>${esc(file.name)}</b><span class="mono">${esc(file.id)}</span><span>${esc(file.detail || '')}</span></div>`;
+      }
+      if (file.kind === 'image') {
+        return `<img class="attach-pic" src="/api/v1/portal/files/${encodeURIComponent(file.id)}" alt="${esc(file.name)}" />`;
+      }
+      return `<a class="attach-file" href="/api/v1/portal/files/${encodeURIComponent(file.id)}">${esc(file.name)}</a>`;
+    })
+    .join('');
+}
+
+function visibleText(text: string, files: PortalFile[] | undefined): string {
+  const placeholder = text === '（图片）' || text === '（文件）' || text === '（附件）';
+  const order = (files || []).find((file) => file.kind === 'order');
+  if (!text || (placeholder && files?.length) || (order && text.includes(order.id))) return '';
+  return text;
+}
+
 function msgHtml(m: PortalMessage) {
   const mine = m.role === 'customer';
   const human = m.role === 'staff';
-  const text = mine ? esc(m.text).replace(/\n/g, '<br />') : `<div class="md">${renderMarkdown(m.text)}</div>`;
-  const body = `<div class="pbubble${mine ? '' : ' md'}">${text}${
+  const shown = visibleText(m.text, m.files);
+  const text = !shown ? '' : mine ? esc(shown).replace(/\n/g, '<br />') : `<div class="md">${renderMarkdown(shown)}</div>`;
+  const body = `<div class="pbubble${mine ? '' : ' md'}">${text}${fileHtml(m.files)}${
     m.card?.kind === 'order-form'
       ? formHtml()
       : m.card?.kind === 'order-ok'
@@ -119,9 +148,8 @@ function renderMini() {
     ? miniOrders
         .map(
           (o) => `<a class="mini-order" href="/track/?no=${o.id}">
-        <div class="mo-top"><span class="oid">${o.id}</span>${statusPill(o.status)}</div>
-        <b>${esc(o.productName)} · ${o.qty} 套</b>
-        <div class="mo-foot"><span>${esc(o.customer)}</span><span>${shortDate(o.createdAt)}</span></div>
+        <div class="mo-top"><b>${esc(o.productName)} · ${o.qty} 套</b>${statusPill(o.status)}</div>
+        <div class="mo-foot"><span class="oid">${esc(o.id)}</span><span>${shortDate(o.createdAt)}</span></div>
       </a>`
         )
         .join('')
@@ -143,33 +171,45 @@ function renderChannel() {
   history.replaceState(null, '', url.toString());
   ensureGreeting();
   renderMsgs();
+  void pullStaff();
 }
 
-async function send() {
-  if (!input || !session) return;
-  const text = input.value.trim();
-  if (!text) return;
+function setDesk(mode: string) {
+  deskMode = mode === 'waiting' || mode === 'human' ? mode : 'ai';
+  const banner = qs<HTMLElement>('[data-human]');
+  if (!banner) return;
+  banner.hidden = deskMode === 'ai';
+  banner.textContent = deskMode === 'human' ? '人工客服已接入，助手先不回复。' : '已转人工，等待客服接入。助手先不回复。';
+}
+
+function wantsHuman(text: string): boolean {
+  return /转人工|找人工|转接人工/.test(text);
+}
+
+async function postChat(text: string, files: PortalFile[] = []) {
+  if (!session) return;
   const list = portal.thread(s, session.id);
-  list.push({ id: 'm' + Date.now().toString(36), at: Date.now(), role: 'customer', channel, text });
-  input.value = '';
-  input.style.height = 'auto';
+  list.push({ id: 'm' + Date.now().toString(36), at: Date.now(), role: 'customer', channel, text, files: files.length ? files : undefined });
   state.save(s);
   renderMsgs();
-
-  if (msgsEl) {
+  const askModel = deskMode === 'ai' && !wantsHuman(text) && !files.some((file) => file.kind !== 'order');
+  if (askModel && msgsEl) {
     const t = document.createElement('div');
     t.className = 'pmsg';
     t.innerHTML = `<span class="avatar">${channel === 'sales' ? '销' : '售'}</span><div class="pbubble"><span class="typing"><i></i><i></i><i></i></span></div>`;
     msgsEl.appendChild(t);
     msgsEl.scrollTop = msgsEl.scrollHeight;
   }
-
   try {
     const res = await fetch('/api/v1/me/chat', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message: text, channel }),
+      body: JSON.stringify({
+        message: text,
+        channel,
+        attachments: files.map((file) => ({ id: file.id, kind: file.kind, name: file.name })),
+      }),
     });
     if (res.status === 401) {
       location.replace('/login/?role=customer&next=' + encodeURIComponent(location.pathname));
@@ -177,15 +217,18 @@ async function send() {
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-    if (data.takenOver) {
-      const banner = qs<HTMLElement>('[data-human]');
-      if (banner) banner.hidden = false;
+    if (data.handoff || data.takenOver) setDesk(data.mode || 'waiting');
+    if (data.takenOver && !data.answer) {
       state.save(s);
       renderMsgs();
       return;
     }
-    const answer = data.answer || data.reply?.text || '（没有返回内容）';
-    const wantsOrder = channel === 'sales' && /下单|购买|订货|要货|买/.test(text);
+    const answer = data.answer || data.reply?.text || '';
+    if (!answer) {
+      renderMsgs();
+      return;
+    }
+    const wantsOrder = channel === 'sales' && deskMode === 'ai' && /下单|购买|订货|要货|买/.test(text);
     list.push({
       id: 'm' + Date.now().toString(36) + 'r',
       at: Date.now(),
@@ -208,6 +251,15 @@ async function send() {
     toast((e as Error).message, 'bad');
   }
   renderMsgs();
+}
+
+async function send() {
+  if (!input || !session) return;
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  input.style.height = 'auto';
+  await postChat(text);
 }
 
 qsa<HTMLButtonElement>('[data-channel] button').forEach((b) =>
@@ -304,18 +356,26 @@ async function pullStaff() {
     const res = await fetch(`/api/v1/me/thread?channel=${channel}`, { credentials: 'same-origin' });
     if (!res.ok) return;
     const data = await res.json();
-    const banner = qs<HTMLElement>('[data-human]');
-    if (banner) banner.hidden = data.mode !== 'human';
+    setDesk(String(data.mode || 'ai'));
     const list = portal.thread(s, session.id);
     let changed = false;
     for (const item of data.messages || []) {
       if (item.from !== 'staff' || list.some((row) => row.id === item.id)) continue;
+      const files = Array.isArray(item.files)
+        ? item.files.map((file: Record<string, unknown>) => ({
+            id: String(file.id || ''),
+            name: String(file.name || ''),
+            kind: String(file.kind || 'file') as PortalFile['kind'],
+            detail: String(file.detail || ''),
+          }))
+        : undefined;
       list.push({
         id: String(item.id),
         at: Number(item.at || Date.now()),
         role: 'staff',
         channel,
         text: String(item.text || ''),
+        files,
       });
       changed = true;
     }
@@ -327,6 +387,147 @@ async function pullStaff() {
     /* 下一次再拉 */
   }
 }
+
+const attachEl = qs<HTMLElement>('[data-attach]');
+const plusBtn = qs<HTMLButtonElement>('[data-plus]');
+const filePick = qs<HTMLInputElement>('[data-file]');
+const orderMask = qs<HTMLElement>('[data-order-pick]');
+const orderList = qs<HTMLElement>('[data-order-list]');
+
+function closeAttach() {
+  if (attachEl) attachEl.hidden = true;
+  plusBtn?.classList.remove('on');
+}
+
+plusBtn?.addEventListener('click', () => {
+  if (!attachEl) return;
+  attachEl.hidden = !attachEl.hidden;
+  plusBtn.classList.toggle('on', !attachEl.hidden);
+});
+
+attachEl?.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-a]');
+  if (!button) return;
+  const kind = button.dataset.a;
+  closeAttach();
+  if (kind === 'human') {
+    void postChat('转人工');
+    return;
+  }
+  if (kind === 'order') {
+    void openOrderPick();
+    return;
+  }
+  if (!filePick) return;
+  filePick.accept = kind === 'image' ? 'image/png,image/jpeg,image/webp,image/gif' : '.pdf,.txt,.md,.csv,.json';
+  filePick.dataset.kind = kind;
+  filePick.value = '';
+  filePick.click();
+});
+
+function readFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读不到这个文件'));
+    reader.readAsDataURL(file);
+  });
+}
+
+filePick?.addEventListener('change', () => {
+  const file = filePick.files?.[0];
+  if (!file) return;
+  const kind = filePick.dataset.kind === 'image' ? 'image' : 'file';
+  void sendUpload(file, kind);
+});
+
+async function sendUpload(file: File, kind: 'image' | 'file') {
+  if (file.size > 1_500_000) {
+    toast('单份附件不能超过 1.5 MB', 'warn');
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    const res = await fetch('/api/v1/portal/files', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: file.name, data }),
+    });
+    const saved = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(saved.message || `HTTP ${res.status}`);
+    await postChat(kind === 'image' ? '（图片）' : '（文件）', [
+      { id: String(saved.id || ''), name: String(saved.name || file.name), kind },
+    ]);
+  } catch (error) {
+    toast((error as Error).message, 'bad');
+  }
+}
+
+async function openOrderPick() {
+  if (!orderMask || !orderList) return;
+  orderMask.hidden = false;
+  orderList.innerHTML = `<div class="empty">正在读取订单…</div>`;
+  try {
+    const res = await fetch('/api/v1/me/orders', { credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+    const rows = (data.data || []) as Record<string, unknown>[];
+    orderList.innerHTML = rows.length
+      ? rows
+          .map((row) => {
+            const id = String(row.billId || row.id || '');
+            const name = String(row.productName || '');
+            const qty = Number(row.qty || 0);
+            const status = String(row.status || '');
+            const label = statusName(status);
+            return `<div class="ocard"><div class="ometa"><div class="oname">${esc(name)}</div><div class="oid">${esc(id)}</div><div class="ost">${esc(label)} · ${qty} 套</div></div><button type="button" class="osend" data-bill="${esc(id)}" data-name="${esc(name)}" data-qty="${qty}" data-label="${esc(label)}">发送</button></div>`;
+          })
+          .join('')
+      : `<div class="empty">还没有订单</div>`;
+  } catch (error) {
+    orderList.innerHTML = `<div class="empty">${esc((error as Error).message)}</div>`;
+  }
+}
+
+function closeOrderPick() {
+  if (orderMask) orderMask.hidden = true;
+}
+
+qs('[data-order-close]')?.addEventListener('click', closeOrderPick);
+orderMask?.addEventListener('click', (event) => {
+  if (event.target === orderMask) closeOrderPick();
+});
+orderList?.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-bill]');
+  if (!button) return;
+  const id = button.dataset.bill || '';
+  const name = button.dataset.name || '';
+  const qty = button.dataset.qty || '';
+  const label = button.dataset.label || '';
+  closeOrderPick();
+  void postChat(`咨询订单「${name}」，订单号 ${id}`, [
+    { id, name, kind: 'order', detail: `${qty} 套 · ${label}` },
+  ]);
+});
+
+const lightbox = qs<HTMLElement>('[data-lightbox]');
+qs('[data-lightbox-close]')?.addEventListener('click', () => {
+  if (lightbox) lightbox.hidden = true;
+});
+lightbox?.addEventListener('click', (event) => {
+  if (event.target === lightbox) lightbox.hidden = true;
+});
+msgsEl?.addEventListener('click', (event) => {
+  const img = (event.target as HTMLElement).closest<HTMLImageElement>('img.attach-pic');
+  if (!img || !lightbox) return;
+  const view = lightbox.querySelector('img');
+  if (view) {
+    view.src = img.src;
+    view.alt = img.alt;
+  }
+  lightbox.hidden = false;
+});
 
 renderChannel();
 void loadMini();
