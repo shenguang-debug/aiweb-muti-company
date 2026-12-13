@@ -81,7 +81,7 @@ export function agentReply(s: AppState, agentId: string, raw: string): Reply {
     const pick = selection(text);
     if (pick) {
       return {
-        text: `倾向 ${pick.name}。${pick.why}\n报价与交期要财务核价，通常 2 小时内回。`,
+        text: `倾向 ${pick.name}。${pick.why}\n报价与交期要财务核价，这里不报回复时限。`,
         chips: ['skill · 选型速查', 'data · catalog.json'],
         card: {
           kind: 'table',
@@ -96,14 +96,14 @@ export function agentReply(s: AppState, agentId: string, raw: string): Reply {
     }
     if (has(lower, ['价格', '报价', '多少钱', '优惠', '货期', '交期'])) {
       return {
-        text: '价格与货期由财务人工核价，我不编数字。\n把机型、排量、数量和交付地发我，我转财务并请他们 2 小时内回。',
+        text: '价格与货期由财务人工核价，我不编数字。\n把机型、排量、数量和交付地发我，我转财务。这里不报回复时限。',
         chips: ['skill · 会话摘要'],
         handoff: { from: 'cs', to: 'finance', topic: 'quote.request', summary: text.slice(0, 40) },
       };
     }
     if (has(lower, ['再生', '故障', '报修', '压差', '没劲', '结晶', '灯亮'])) {
       return {
-        text: '这类是售后范围。先看压差读数和最近一次再生是否完成，再判断碳烟、灰分还是压差管。\n我转交付，24 小时内首次响应。',
+        text: '这类是售后范围。先看压差读数和最近一次再生是否完成，再判断碳烟、灰分还是压差管。\n我转交付，由人安排，这里不报响应时限。',
         chips: ['skill · 对客 FAQ', 'data · 症状剧本'],
         handoff: { from: 'cs', to: 'delivery', topic: 'service.request', summary: text.slice(0, 40) },
       };
@@ -162,7 +162,7 @@ export function agentReply(s: AppState, agentId: string, raw: string): Reply {
     }
     if (has(lower, ['缺料', '齐套', '到货', '交期'])) {
       return {
-        text: '齐套按 BOM 三项核：载体、衬垫、喷嘴。\n缺任何一项，我提前 72 小时报制造，并给替代料方案。',
+        text: '齐套按 BOM 三项核：载体、衬垫、喷嘴。\n缺任何一项就告诉制造，并给出已有的替代料。不报提前多少小时。',
         chips: ['skill · 齐套检查'],
       };
     }
@@ -225,7 +225,7 @@ export function agentReply(s: AppState, agentId: string, raw: string): Reply {
     }
     if (has(lower, ['售后', '报修', '工单', '维修'])) {
       return {
-        text: '报修先初判，客户同意后才建工单；24 小时内首次响应。\n工单里写清现象、压差读数与到场时间，不承诺「一定修好」。',
+        text: '报修先初判，客户同意后才建工单。这里不报响应时限。\n工单里写清现象、压差读数与到场时间，不承诺「一定修好」。',
         chips: ['skill · 售后工单', 'data · 工单库'],
       };
     }
@@ -268,12 +268,12 @@ export function portalReply(s: AppState, session: Session, channel: 'sales' | 'a
   if (channel === 'after') {
     if (has(lower, ['再生', '灯', '压差', '没劲', '闷', '结晶', '尿素', '堵', '冒烟', '故障'])) {
       return {
-        text: '先做三步初判：\n1. 读压差与碳载，看最近一次再生是否完成；\n2. 检查压差管有没有接反、堵塞；\n3. 灰分不能靠再生烧掉，清灰后压差仍高就要评估滤芯。\n需要我建维修工单吗？回复「建单」即可，24 小时内联系你。',
+        text: '先做三步初判：\n1. 读压差与碳载，看最近一次再生是否完成；\n2. 检查压差管有没有接反、堵塞；\n3. 灰分不能靠再生烧掉，清灰后压差仍高就要评估滤芯。\n需要我建维修工单吗？回复「建单」即可。联系时间由交付同事定，这里不报时限。',
       };
     }
     if (has(lower, ['建单', '工单', '报修', '上门', '维修'])) {
       return {
-        text: `已登记报修。工单会在 24 小时内由交付同事联系你确认到场时间，单号稍后同步到订单进度。\n现场请准备：车型、排量、当前压差读数、最近一次再生时间。`,
+        text: `已登记报修。交付同事会联系你确认到场时间，这里不报时限。单号稍后同步到订单进度。\n现场请准备：车型、排量、当前压差读数、最近一次再生时间。`,
       };
     }
     if (has(lower, ['质保', '保修', '保多久'])) {
@@ -285,14 +285,14 @@ export function portalReply(s: AppState, session: Session, channel: 'sales' | 'a
   const pick = selection(text);
   if (pick) {
     return {
-      text: `按你说的工况，倾向 ${pick.name}。${pick.why}\n报价和交期由财务人工核价，通常 2 小时内回；要下单的话回复「下单」，我给你一张表。`,
+      text: `按你说的工况，倾向 ${pick.name}。${pick.why}\n报价和交期由财务人工核价，这里不报回复时限。要下单的话回复「下单」，我给你一张表。`,
     };
   }
   if (has(lower, ['下单', '购买', '订货', '要货', '买'])) {
     return { text: '好的。填一张简单的需求表，我按填的内容建单；价格与交期待财务核价后确认。', };
   }
   if (has(lower, ['价格', '报价', '多少钱', '优惠', '货期', '交期'])) {
-    return { text: '选型我可以先给倾向；价格与交期必须人工核价，我不编数字。\n把车型、排量、数量和交付地发我，财务通常 2 小时内回。' };
+    return { text: '选型我可以先给倾向；价格与交期必须人工核价，我不编数字。\n把车型、排量、数量和交付地发我。财务核价，这里不报回复时限。' };
   }
   if (has(lower, ['产品', '有什么', '几种', '区别'])) {
     return { text: '三种外形装的是同一套净化功能：筒式（直筒）轴向最长、成本最低；U 型折返、绕开车架；箱式可侧抽清灰，适合矿卡、农机与高粉尘。\n说车型和排量，我给你一个倾向。' };

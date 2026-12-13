@@ -9,6 +9,7 @@ export type FolderId = (typeof FOLDERS)[number]["id"];
 export type MirrorEngine = "docker" | "node";
 
 const TEXT = new Set(["md", "txt", "json", "csv"]);
+const IMAGE = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
 const PDF = new Set(["pdf"]);
 const SPECIAL = new Set(["step", "dwg", "dxf", "stp"]);
@@ -33,6 +34,10 @@ export function extOf(name: string): string {
 
 export function isTextFile(name: string): boolean {
   return TEXT.has(extOf(name));
+}
+
+export function isImageFile(name: string): boolean {
+  return IMAGE.has(extOf(name));
 }
 
 export function isOfficeFile(name: string): boolean {

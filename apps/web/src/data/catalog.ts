@@ -56,7 +56,7 @@ export const FLOW = [
   { key: "intake", name: "接单与选型", desc: "机型 + 排量定外形，客户也可在门户自助建单", owner: "客服 / 销售" },
   { key: "finance", name: "核价与信用", desc: "成本、毛利、额度一次核清，超限挂审批", owner: "财务" },
   { key: "procurement", name: "采购与齐套", desc: "BOM 展开、三家比价、锁交期", owner: "采购" },
-  { key: "manufacturing", name: "实验批到量产", desc: "3 套试制 → 台架 12 项 → 转段放行 → 两班爬坡", owner: "制造" },
+  { key: "manufacturing", name: "实验批到量产", desc: "实验批、台架和量产。放行由人决定。", owner: "制造" },
   { key: "delivery", name: "发运与签收", desc: "排运、在途节点、现场安装、售后工单", owner: "交付" },
 ];
 
@@ -75,7 +75,7 @@ export const FAQ = [
   },
   {
     q: "报价和交期多久能给？",
-    a: "选型可以先给结构倾向；价格与交期由人工核价，通常 2 小时内回复。留下机型和排量，客服会把需求直接交给财务。",
+    a: "选型可以先给结构倾向。价格与交期由人工核价，这里不报回复时限。留下机型和排量，客服会把需求交给财务。",
   },
   {
     q: "订单进度在哪里看？",

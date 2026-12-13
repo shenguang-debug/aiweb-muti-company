@@ -17,6 +17,10 @@
 | [ops/templates/](ops/templates/) | A2 模板 |
 | [../业务/rule1.md](../业务/rule1.md) | 销售规范 |
 | [../业务/rule2.md](../业务/rule2.md) | 售后规范 |
+| [../业务/quality.md](../业务/quality.md) | 质量：意见不是放行 |
+| [../业务/warehouse.md](../业务/warehouse.md) | 仓储：登记不是库存 |
+| [../业务/hr.md](../业务/hr.md) | 人事：查看不是审批 |
+| [../业务/rd.md](../业务/rd.md) | 研发：说明不是图纸 |
 
 ## 原理与硬件（docs）
 

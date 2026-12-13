@@ -342,6 +342,45 @@ svg {
 .textarea::placeholder {
   color: #aab0a8;
 }
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  color-scheme: light;
+  min-width: 12.5rem;
+}
+.affair-form select {
+  appearance: none;
+  background-image: none;
+  cursor: pointer;
+}
+.affair-form input[type="date"],
+.affair-form input[type="time"],
+.affair-form input[type="datetime-local"] {
+  position: relative;
+}
+.affair-form input[type="date"]::-webkit-calendar-picker-indicator,
+.affair-form input[type="time"]::-webkit-calendar-picker-indicator,
+.affair-form input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  display: none !important;
+  opacity: 0 !important;
+}
+.affair-form label.field:has(input[type="date"]),
+.affair-form label.field:has(input[type="time"]),
+.affair-form label.field:has(input[type="datetime-local"]) {
+  position: relative;
+}
+.affair-form label.field:has(input[type="date"])::after,
+.affair-form label.field:has(input[type="time"])::after,
+.affair-form label.field:has(input[type="datetime-local"])::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 42px;
+  height: calc(var(--field) - 4px);
+  background: #fff;
+  pointer-events: none;
+}
 
 /* 标签、状态 */
 .pill {

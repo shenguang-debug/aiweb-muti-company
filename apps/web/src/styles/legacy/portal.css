@@ -773,8 +773,15 @@ a:hover { text-decoration: underline; }
 
 .chat-empty { color: var(--faint); font-size: 13px; text-align: center; margin: auto; padding: 30px; }
 
-.chat-input { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); }
-.chat-input textarea { min-height: 44px; max-height: 140px; resize: vertical; }
+.chat-input { display: flex; align-items: center; gap: 8px; padding: 8px; margin: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.chat-input textarea { flex: 1; min-height: 40px; max-height: 120px; resize: none; border: 0; padding: 8px 10px; }
+.chat-input .btn { height: 40px; flex: none; }
+.folder-btn { padding: 6px 10px; border-radius: 7px; background: #f4f6f2; color: var(--ink); font-size: 12px; border: 1px solid var(--line); cursor: pointer; }
+.folder-btn.on { background: #e7f1ec; border-color: #1c6b52; color: #1c6b52; }
+.folder-view { margin-top: 10px; display: grid; }
+.folder-view article { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.folder-view b { display: block; }
+.folder-view span { color: var(--muted); font-size: 12px; }
 
 .suggests { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px; }
 

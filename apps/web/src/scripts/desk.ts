@@ -1,10 +1,12 @@
 import { bindCadRotate, paintCad, readCad } from "../lib/cad";
+import { pluginSample, renderFileView } from "../lib/plugin-preview";
 import { loadPrefs } from "../lib/prefs";
 import { auth } from "../lib/store";
 import { kernelApi } from "../lib/api";
 import { esc, qs, qsa, toast } from "../lib/ui";
 import {
   currentText,
+  isImageFile,
   isOfficeFile,
   isPdfFile,
   isSpecialFile,
@@ -26,10 +28,16 @@ let selectedOrder = "";
 let selectedKey = "";
 let writing = false;
 
-type DeskPane = "agent" | "files" | "plugins" | "customers" | "memory" | "query";
+type DeskPane = "agent" | "files" | "plugins" | "customers" | "memory" | "query" | "duty";
+const DUTY_IDS = new Set(["quality", "warehouse", "hr", "rd"]);
+
+function dutyAllowed(): boolean {
+  return DUTY_IDS.has(new URLSearchParams(location.search).get("id") || "");
+}
 
 function paneFromUrl(): DeskPane {
   const pane = new URLSearchParams(location.search).get("pane");
+  if (pane === "duty" && dutyAllowed()) return "duty";
   if (pane === "agent" || pane === "files" || pane === "plugins" || pane === "memory" || pane === "query") return pane;
   if (pane === "customers" && session?.deptId === "cs") return pane;
   if (pane) return "agent";
@@ -66,6 +74,7 @@ function showPane(name: DeskPane) {
   if (name === "customers") document.dispatchEvent(new Event("desk-customers"));
   if (name === "memory") document.dispatchEvent(new Event("desk-memory"));
   if (name === "query") document.dispatchEvent(new Event("desk-query"));
+  if (name === "duty") document.dispatchEvent(new Event("desk-duty"));
 }
 
 function orderDocs(): Doc[] {
@@ -100,6 +109,18 @@ function renderFiles() {
   tree.innerHTML = `<section class="file-folder"><h4>用户文件夹 <span>沙箱副本，在这里改</span></h4>${copyHtml || `<div class="file-empty">还没有副本。点下面的源文件，会直接镜像进来。</div>`}</section><section class="file-folder"><h4>项目文件夹 <span>订单源文件，点一下即镜像</span></h4>${sourceHtml || `<div class="file-empty">这个订单没有源文件</div>`}</section>`;
 }
 
+function readable(name: string): boolean {
+  return isTextFile(name) || isImageFile(name) || isOfficeFile(name) || isPdfFile(name) || isSpecialFile(name);
+}
+
+function paintFileView(name: string, text: string) {
+  const view = qs<HTMLElement>("[data-file-view]");
+  if (!view) return;
+  const html = name ? renderFileView(name, text) : "";
+  view.hidden = !html;
+  view.innerHTML = html;
+}
+
 function openKey(key: string) {
   selectedKey = key;
   const editor = qs<HTMLTextAreaElement>("[data-file-editor]");
@@ -109,18 +130,23 @@ function openKey(key: string) {
   const download = qs<HTMLButtonElement>("[data-file-download]");
   if (key.startsWith("source:")) {
     const name = key.slice(7);
-    editor.value = isTextFile(name) || isOfficeFile(name) || isPdfFile(name) || isSpecialFile(name)
-      ? `源文件「${name}」只读，不会放进容器。正在写入用户文件夹里的沙箱副本。`
-      : `「${name}」还没有对应的阅读器。源文件保持只读。`;
+    const sheet = sourceSheet(name);
+    editor.value = sheet.text;
+    const view = qs<HTMLElement>("[data-file-view]");
+    if (view) {
+      view.hidden = false;
+      view.innerHTML = sheet.html;
+    }
     editor.readOnly = true;
     save.disabled = true;
     if (download) download.disabled = true;
-    meta.textContent = isSpecialFile(name) ? "图纸 · 源文件只读，点一下会镜像到副本再阅读" : "源文件 · 只读";
+    meta.textContent = `${name} · 已打开 · 源文件只读`;
     showCad("", "");
   } else {
     const row = proposals.find((p) => `proposal:${p.id}` === key);
     const pdf = Boolean(row && isPdfFile(row.name));
     editor.value = row ? currentText(row) : "";
+    paintFileView(row?.name || "", editor.value);
     editor.readOnly = pdf || !row;
     save.disabled = !row || pdf || writing;
     if (download) download.disabled = !row || !isOfficeFile(row.name);
@@ -259,7 +285,7 @@ async function copySource() {
     return;
   }
   const name = selectedKey.slice(7);
-  if (!(isTextFile(name) || isOfficeFile(name) || isPdfFile(name) || isSpecialFile(name))) {
+  if (!readable(name)) {
     toast("这个格式不能镜像进沙箱", "warn");
     return;
   }
@@ -375,16 +401,21 @@ async function rollbackTo(index: number) {
   }
 }
 
+function sourceSheet(name: string): { text: string; html: string } {
+  const doc = orderDocs().find((item) => item.name === name);
+  const kind = doc?.kind || "登记文件";
+  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+  const sample = ext ? pluginSample(ext) : null;
+  const extra = sample && sample.note !== "没有阅读器" ? sample.html : "";
+  const text = [`文件：${name}`, `类型：${kind}`, `订单：${selectedOrder || "未选"}`, "", "订单只登记了文件名。这一页用来打开查看，不是源文件正文，也不是已确认的检验结论。"].join("\n");
+  const html = `<article class="wb-sheet"><b>${esc(name)}</b><p>${esc(kind)} · ${esc(selectedOrder || "未选订单")}</p><p>订单只登记了文件名。这一页用来打开查看，不是源文件正文。</p>${extra}</article>`;
+  return { text, html };
+}
+
 qs("[data-file-tree]")?.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-file-key]");
   const key = button?.dataset.fileKey;
   if (!key) return;
-  if (key.startsWith("source:")) {
-    selectedKey = key;
-    renderFiles();
-    void copySource();
-    return;
-  }
   openKey(key);
 });
 qs("[data-file-order]")?.addEventListener("change", (event) => {
@@ -476,7 +507,7 @@ qs(".desk-rail")?.addEventListener("click", (event) => {
   if (!link?.dataset.desk) return;
   event.preventDefault();
   const name = link.dataset.desk;
-  if (name === "agent" || name === "files" || name === "plugins" || name === "customers" || name === "memory" || name === "query") {
+  if (name === "agent" || name === "files" || name === "plugins" || name === "customers" || name === "memory" || name === "query" || (name === "duty" && dutyAllowed())) {
     showPane(name);
   }
 });

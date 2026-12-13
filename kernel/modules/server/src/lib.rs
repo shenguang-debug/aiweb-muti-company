@@ -7,8 +7,10 @@
 //!
 //! 不引 web 框架：一个 TcpListener + 线程即可，方便审计也方便嵌到别处。
 
+pub mod affairs;
 pub mod answer_cache;
 pub mod customer_gate;
+pub mod duty_gate;
 pub mod appdb;
 pub mod bench;
 pub mod http;
@@ -16,6 +18,7 @@ pub mod memory;
 pub mod presets;
 pub mod security;
 pub mod handoff;
+pub mod handoff_files;
 pub mod ide;
 pub mod inbox;
 pub mod office;
@@ -23,6 +26,7 @@ pub mod viewer;
 pub mod tokenizer;
 pub mod summary;
 pub mod monitor;
+pub mod dept_notes;
 pub mod routes;
 pub mod session;
 pub mod skills;
@@ -125,7 +129,7 @@ impl Ctx {
         let var = var_dir.into();
         let mut studio = StudioStore::open(&var)
             .unwrap_or_else(|e| panic!("初始化工作台失败（{}）：{e}", var.display()));
-        // 部门提示词、Office 技能、管理员 agent（幂等）
+        // 部门提示词、部门工具、管理员 agent（幂等）
         presets::apply(&mut studio, &var);
         let appdb = appdb::AppDb::open(&var);
         if let Err(e) = appdb.ensure() {

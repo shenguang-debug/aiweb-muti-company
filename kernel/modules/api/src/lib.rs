@@ -134,9 +134,17 @@ pub fn api_response(
 
         Action::Orders => {
             // Agent 的订单接口也必须以流程当前阶段为准，不能用历史 owner 放行。
+            let mut seen = Vec::new();
             let mine: Vec<&Order> = state
                 .orders
                 .iter()
+                .filter(|o| {
+                    if seen.iter().any(|id: &String| id == &o.id) {
+                        return false;
+                    }
+                    seen.push(o.id.clone());
+                    true
+                })
                 .filter(|o| {
                     state
                         .stage(&o.stage_id)

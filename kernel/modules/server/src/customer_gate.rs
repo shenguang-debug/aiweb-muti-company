@@ -43,9 +43,9 @@ fn product_task(text: &str) -> bool {
 }
 
 fn off_product(text: &str) -> bool {
-    const MARKS: [&str; 40] = [
+    const MARKS: [&str; 42] = [
         "写诗", "写一首", "写代码", "写程序", "编程", "代码", "翻译", "天气", "股票", "基金", "比特币", "彩票",
-        "作业", "论文", "作文", "数学题", "做饭", "菜谱", "食谱", "游戏", "八卦", "算命", "占卜", "情书",
+        "作业", "论文", "作文", "数学题", "做饭", "菜谱", "食谱", "吃什么", "吃饭", "游戏", "八卦", "算命", "占卜", "情书",
         "表白", "星座", "电影", "歌词", "笑话", "段子", "旅游", "机票", "酒店", "简历", "减肥", "讲个故事",
         "帮我写", "算卦", "算一卦", "解梦",
     ];
@@ -63,6 +63,7 @@ mod tests {
         assert!(reject("写一段排序代码").is_some());
         assert!(reject("这只股票能不能买").is_some());
         assert!(reject("帮我写作业").is_some());
+        assert!(reject("今晚吃什么菜").is_some());
         assert!(reject("订一张去北京的机票").is_some());
         assert!(reject("讲个故事").is_some());
         assert!(reject("帮我算一卦").is_some());

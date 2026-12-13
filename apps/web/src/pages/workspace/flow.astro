@@ -17,6 +17,10 @@ import Workspace from '../../layouts/Workspace.astro';
     <section class="panel">
       <div class="section-head"><h3>提交</h3><span class="small faint">本部门发出</span></div>
       <form class="stack" data-ho-form>
+        <label class="field" data-ho-from-wrap hidden>
+          <span>发出部门</span>
+          <select class="select" name="from" data-ho-from></select>
+        </label>
         <label class="field">
           <span>订单</span>
           <select class="select" name="order" data-ho-order required></select>
@@ -24,6 +28,13 @@ import Workspace from '../../layouts/Workspace.astro';
         <div class="field">
           <span>文件</span>
           <div class="file-checks" data-ho-files></div>
+        </div>
+        <div class="field">
+          <span>附件</span>
+          <button class="btn sm" type="button" data-ho-pick>添加附件</button>
+          <input data-ho-attach type="file" multiple hidden />
+          <div class="attach-row" data-ho-picked></div>
+          <p class="small faint">附件随这次交接交给对方，可以打开。源文件不会被改掉。</p>
         </div>
         <label class="field">
           <span>交给 <i>默认是工作流的下一部门</i></span>

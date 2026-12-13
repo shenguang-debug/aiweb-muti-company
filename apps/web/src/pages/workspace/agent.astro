@@ -1,6 +1,5 @@
 ---
 import Workspace from '../../layouts/Workspace.astro';
-import Icon from '../../components/Icon.astro';
 ---
 
 <Workspace title="工作台" active="agents">
@@ -12,15 +11,15 @@ import Icon from '../../components/Icon.astro';
       <a data-desk="memory" href="/workspace/agent/?pane=memory">记忆</a>
       <a data-desk="query" href="/workspace/agent/?pane=query">向量查询</a>
       <a data-desk="customers" href="/workspace/agent/?pane=customers">客户</a>
+      <a data-desk="duty" href="/workspace/agent/?pane=duty" hidden>本职</a>
     </nav>
     <div class="desk-body">
     <div data-desk-panel="agent">
     <div class="panel agent-head" data-agent-head></div>
 
     <div class="tabs" role="tablist">
-      <button class="tab on" type="button" data-tab="chat" role="tab">对话 <span class="n">内部</span></button>
-      <button class="tab" type="button" data-tab="caps" role="tab">能力与规则</button>
-      <button class="tab" type="button" data-tab="api" role="tab">接口</button>
+      <button class="tab on" type="button" data-tab="chat" role="tab">对话</button>
+      <button class="tab" type="button" data-tab="caps" role="tab">能力</button>
     </div>
 
     <section data-panel="chat">
@@ -30,12 +29,15 @@ import Icon from '../../components/Icon.astro';
             <span class="av" data-chat-av>·</span>
             <b data-chat-name>部门 Agent</b>
             <span class="state"><i></i>在线 · 本地内核</span>
-            <a class="btn sm ghost push-end" href="/workspace/agents/">全部部门</a>
           </div>
           <div class="msgs" data-msgs></div>
           <div class="composer">
             <div class="sugg" data-sugg></div>
+            <div class="attach-row" data-attach hidden></div>
             <div class="composer-row">
+              <button class="plus" type="button" data-plus aria-label="添加" aria-expanded="false">+</button>
+              <div class="plus-menu" data-plus-menu hidden></div>
+              <input data-plus-file type="file" hidden />
               <textarea data-input rows="1" placeholder="给这个部门发一条消息…（Enter 发送，Shift+Enter 换行）"></textarea>
               <button class="send" type="button" data-send aria-label="发送">
                 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10 17 3.5 12.5 17l-2.6-5.4L3 10Z"/><path d="m9.9 11.6 3.6-3.6"/></svg>
@@ -45,19 +47,19 @@ import Icon from '../../components/Icon.astro';
         </div>
 
         <div class="stack">
-          <div class="side-card">
-            <div class="sc-head">规则摘要 <a class="small link-green" href="#caps" data-jump-caps>全部</a></div>
-            <div class="sc-body"><ul class="rule-list" data-rule-mini></ul></div>
-          </div>
-          <div class="side-card">
-            <div class="sc-head">最近交接</div>
-            <div class="sc-body"><div class="mini-a2a" data-mini-a2a></div></div>
-          </div>
-          <div class="side-card">
-            <div class="sc-head">接口</div>
+          <div class="side-card order-card">
+            <div class="sc-head">订单</div>
             <div class="sc-body">
-              <div class="mono small muted mb-8" data-api-base></div>
-              <a class="btn sm" href="#api" data-jump-api>打开接口文档 <Icon name="code" size={13} /></a>
+              <p class="small faint">点一张发给助手。助手按这张单的记录回答，不改环节，也不编价格。</p>
+              <div data-order-list></div>
+            </div>
+          </div>
+          <div class="side-card review-card">
+            <div class="sc-head">交接审批</div>
+            <div class="sc-body">
+              <p class="small faint">助手按这个部门的规则检查，只写建议。不会提交，也不会通过。</p>
+              <div data-review-list></div>
+              <p class="small" data-review-note></p>
             </div>
           </div>
         </div>
@@ -82,63 +84,19 @@ import Icon from '../../components/Icon.astro';
             <div data-datasets></div>
           </section>
           <section class="panel">
-            <div class="section-head"><h3>交接对象</h3><span class="small faint">A2A</span></div>
+            <div class="section-head"><h3>交接对象</h3><span class="small faint">交给人</span></div>
             <div class="sc-body" data-handoff></div>
           </section>
         </div>
       </div>
     </section>
 
-    <section data-panel="api" hidden>
-      <div class="api-grid">
-        <section class="panel">
-          <div class="section-head">
-            <h3>接口文档</h3>
-            <span class="small faint">REST · JSON</span>
-          </div>
-          <div class="auth-line">
-            <Icon name="lock" size={13} />
-            <span>Authorization: Bearer</span>
-            <code data-api-token>—</code>
-            <button class="icon-btn" type="button" data-copy-token aria-label="复制 token"><Icon name="copy" size={14} /></button>
-          </div>
-          <div class="ep-list" data-ep-list></div>
-          <div class="api-block">
-            <div class="api-label">请求示例</div>
-            <div class="code" data-req></div>
-            <div class="api-label">成功响应</div>
-            <div class="code" data-resp-doc></div>
-            <div class="api-label">说明</div>
-            <div class="small muted" data-ep-desc></div>
-          </div>
-        </section>
+    </div>
 
-        <section class="panel play">
-          <div class="section-head">
-            <h3>在工作台里试一次</h3>
-            <span class="tag">本地内核</span>
-          </div>
-          <div class="sc-body pt-0">
-            <label class="field mb-10">
-              <span>请求体 <i>JSON</i></span>
-              <textarea class="textarea" data-api-body spellcheck="false"></textarea>
-            </label>
-            <button class="btn primary" type="button" data-api-send>
-              <Icon name="play" size={13} />发送请求
-            </button>
-            <div class="resp-head">
-              <span>响应</span>
-              <span class="http" data-http>—</span>
-              <span data-ms></span>
-            </div>
-            <pre class="code resp" data-api-resp>等待请求…</pre>
-            <p class="small faint mt-12">
-              请求发到本机内核。路径、鉴权和字段与上面的示例一致。
-            </p>
-          </div>
-        </section>
-      </div>
-    </section>
+    <div data-desk-panel="duty" hidden>
+      <section class="panel" data-duty-host>
+        <p class="small faint">正在读取本职。</p>
+      </section>
     </div>
 
     <div data-desk-panel="files" hidden>
@@ -164,6 +122,7 @@ import Icon from '../../components/Icon.astro';
             <div data-file-history></div>
             <p class="small" data-cad-note hidden></p>
             <canvas class="cad-view" data-cad-view hidden></canvas>
+            <div class="file-view" data-file-view hidden></div>
             <textarea class="textarea file-editor" data-file-editor readonly placeholder="选择左侧文件"></textarea>
           </div>
         </div>
@@ -283,6 +242,7 @@ import Icon from '../../components/Icon.astro';
 <script>
   import '../../scripts/agent.ts';
   import '../../scripts/desk.ts';
+  import '../../scripts/duty.ts';
   import '../../scripts/inbox.ts';
   import '../../scripts/memory.ts';
   import '../../scripts/query.ts';

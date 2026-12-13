@@ -576,7 +576,7 @@ const portalSeeds: Record<string, PortalMessage[]> = {
       at: at(24, 9, 15),
       role: 'agent',
       channel: 'after',
-      text: '已建维修工单 Q20261124091200，交付会在 24 小时内联系你确认到场时间。\n现场先测压差，再决定清灰还是更换滤芯。',
+      text: '已建维修工单 Q20261124091200。交付同事会联系你确认到场时间，这里不报时限。\n现场先测压差，再决定清灰还是更换滤芯。',
       orderId: 'P20261112006',
     },
   ],

@@ -6,8 +6,10 @@ import { qs, qsa, toast, statusPill, esc, debounce } from '../lib/ui';
 
 const s = state.load();
 const session = auth.get();
+type KernelEvent = { from: string; to: string; topic: string; summary: string; at: number; orderId?: string };
 let orders: Order[] = [];
 let approvals: Approval[] = [];
+let kernelEvents: KernelEvent[] = [];
 let query = '';
 let owner = '';
 let currentId: string | null = null;
@@ -29,15 +31,12 @@ const toneColor: Record<string, string> = {
   green: '#5fa17f',
 };
 
-const deptScope = session?.role === 'employee' ? session.deptId : undefined;
-
 if (ownerFilter) {
   ownerFilter.innerHTML =
-    `<option value="">${deptScope ? '本部门' : '全部部门'}</option>` +
+    `<option value="">全部</option>` +
     people
       .agentList(s)
-      .filter((a) => !deptScope || a.id === deptScope)
-      .map((a) => `<option value="${a.id}">${esc(a.name)}</option>`)
+      .map((a) => `<option value="${esc(a.id)}">${esc(a.short || a.name)}</option>`)
       .join('');
   ownerFilter.addEventListener('change', () => {
     owner = ownerFilter.value;
@@ -117,7 +116,7 @@ function pipe(order: Order) {
 
 function detailHtml(o: Order) {
   const pending = approvals.find((a) => a.orderId === o.id && a.status === 'pending');
-  const a2a = s.events.filter((e) => e.orderId === o.id).slice(0, 4);
+  const a2a = kernelEvents.filter((e) => e.orderId === o.id).slice(0, 4);
   const docs = (o.docs || []).length
     ? o.docs
         .map(
@@ -221,12 +220,14 @@ function detailHtml(o: Order) {
 }
 
 async function refresh() {
-  const [orderList, approvalList] = await Promise.all([
+  const [orderList, approvalList, stateBody] = await Promise.all([
     api<{ data: Order[] }>('/orders'),
     api<{ data: Approval[]; recent?: Approval[] }>('/approvals').catch(() => ({ data: [] })),
+    api<{ events?: KernelEvent[] }>('/state').catch(() => ({ events: [] })),
   ]);
   orders = orderList.data || [];
   approvals = approvalList.data || [];
+  kernelEvents = stateBody.events || [];
   if (badgeEl) {
     badgeEl.textContent = String(approvals.length);
     badgeEl.hidden = approvals.length === 0;

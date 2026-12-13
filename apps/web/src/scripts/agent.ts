@@ -1,24 +1,50 @@
 import { state, auth, people } from '../lib/store';
 import { agentById } from '../data/agents';
-import { apiToken } from '../lib/brain';
-import { timeAgo, uid } from '../data/types';
+import { APPROVAL_LABEL } from '../data/flow';
+import { timeAgo, uid, statusMeta } from '../data/types';
 import type { Approval, Message } from '../data/types';
 import { renderMarkdown } from '../lib/markdown';
-import { qs, qsa, toast, esc, copyText } from '../lib/ui';
+import { kernelApi } from '../lib/api';
+import { qs, qsa, toast, esc } from '../lib/ui';
 
 let s = state.load();
 const session = auth.get();
-const id = new URLSearchParams(location.search).get('id') || session?.deptId || 'cs';
-const base = agentById(id);
+const id =
+  new URLSearchParams(location.search).get('id') ||
+  session?.deptId ||
+  (session?.role === 'employee' && !session.deptId ? 'admin' : 'cs');
+const base = id === 'admin' ? null : agentById(id);
 const custom = s.custom.find((c) => c.id === id && c.enabled);
 if (session?.role === 'employee' && session.deptId && session.deptId !== id) {
   location.replace('/workspace/');
 }
-if (!base && !custom) {
+if (id !== 'admin' && !base && !custom) {
   location.replace('/workspace/agents/');
 }
 
-const meta = base
+const adminDesk = {
+  id: 'admin',
+  name: '管理员',
+  role: '跨部门总结与记忆维护',
+  color: '#1c6b52',
+  soft: '#e7f1ec',
+  initial: '管',
+  purpose: '看各部门手上的订单和交接，整理该谁处理。不代替部门审批，也不编价格。',
+  model: 'deepseek-chat',
+  sla: '管理',
+  rules: ['只根据系统里的订单、交接和记忆说话。', '不编价格、成本、报价或验收标准。', '不代替部门提交或通过审批。'],
+  skills: [] as { name: string; desc: string; calls: number }[],
+  datasets: [] as { name: string; desc: string; rows: string }[],
+  topics: [] as string[],
+  handoffTo: [] as string[],
+  actions: [],
+  sample: '现在有哪些单还停在部门之间？',
+  apiBase: '/api/v1/agents/admin',
+};
+
+const meta = id === 'admin'
+  ? adminDesk
+  : base
   ? {
       id: base.id,
       name: base.name,
@@ -37,7 +63,6 @@ const meta = base
       actions: base.actions,
       sample: base.sample,
       apiBase: `/api/v1/agents/${base.id}`,
-      token: base.token,
     }
   : {
       id: custom!.id,
@@ -54,14 +79,9 @@ const meta = base
       datasets: [] as { name: string; desc: string; rows: string }[],
       topics: ['task.request'],
       handoffTo: [] as string[],
-      actions: [
-        { name: '对话', method: 'POST' as const, path: '/chat', desc: '发送一条消息，返回本部门答复' },
-        { name: '在建订单', method: 'GET' as const, path: '/orders', desc: '返回本部门负责的订单' },
-        { name: '交接', method: 'POST' as const, path: '/handoff', desc: '把任务交给其他部门' },
-      ],
+      actions: [],
       sample: '这个部门能处理什么？',
       apiBase: `/api/v1/agents/${custom!.id}`,
-      token: apiToken(custom!.id),
     };
 
 /* ---------- 页头 ---------- */
@@ -74,12 +94,7 @@ if (head) {
       <p>${esc(meta.purpose)}</p>
       <div class="agent-meta">
         <span class="tag">${esc(meta.model)}</span>
-        ${meta.topics.slice(0, 3).map((t) => `<span class="tag mono" style="font-size:10px">${esc(t)}</span>`).join('')}
       </div>
-    </div>
-    <div class="agent-side">
-      <span class="tag mono">${esc(meta.apiBase)}</span>
-      <button class="btn sm" type="button" data-jump-api>接口与试用</button>
     </div>`;
 }
 
@@ -90,38 +105,25 @@ qsa('[data-chat-av]').forEach((el) => {
 });
 const chatName = qs<HTMLElement>('[data-chat-name]');
 if (chatName) chatName.textContent = `${meta.name} 工作台`;
-qsa('[data-api-base]').forEach((el) => (el.textContent = `POST ${meta.apiBase}/chat`));
-qsa<HTMLElement>('[data-api-token]').forEach((el) => (el.textContent = meta.token));
-
 /* ---------- 标签页 ---------- */
 function switchTab(name: string) {
   qsa<HTMLButtonElement>('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   qsa<HTMLElement>('[data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== name));
-  if (name === 'api') renderApi();
   if (name === 'caps') renderCaps();
   history.replaceState(null, '', name === 'chat' ? location.pathname + location.search : `#${name}`);
 }
 qsa<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab!)));
-document.addEventListener('click', (e) => {
-  const t = e.target as HTMLElement;
-  if (t.closest('[data-jump-api]')) {
-    e.preventDefault();
-    switchTab('api');
-  }
-  if (t.closest('[data-jump-caps]')) {
-    e.preventDefault();
-    switchTab('caps');
-  }
-});
 
 /* ---------- 对话 ---------- */
 const msgsEl = qs<HTMLElement>('[data-msgs]');
 const input = qs<HTMLTextAreaElement>('[data-input]');
 const sugg = qs<HTMLElement>('[data-sugg]');
 
-const suggestions = base
-  ? [base.sample, '帮我看下这个订单', '有哪些规则？']
-  : ['你能处理什么？', '介绍下你的职责'];
+const suggestions = id === 'admin'
+  ? [adminDesk.sample, '帮我看下这个订单', '有哪些规则？']
+  : base
+    ? [base.sample, '帮我看下这个订单', '有哪些规则？']
+    : ['你能处理什么？', '介绍下你的职责'];
 
 if (sugg) {
   sugg.innerHTML = suggestions.map((x) => `<button type="button" data-sugg-text="${esc(x)}">${esc(x)}</button>`).join('');
@@ -181,31 +183,146 @@ function renderMsgs(scroll = true) {
   if (scroll) msgsEl.scrollTop = msgsEl.scrollHeight;
 }
 
-function renderMini() {
-  const mini = qs<HTMLElement>('[data-mini-a2a]');
-  if (mini) {
-    const list = s.events.filter((e) => e.from === id || e.to === id).slice(0, 3);
-    mini.innerHTML = list.length
-      ? list
-          .map(
-            (e) => `<div><b>${esc(people.agent(s, e.from).short)} → ${esc(people.agent(s, e.to).short)}</b><br />${esc(e.summary)}<br /><span class="faint">${timeAgo(e.at)}</span></div>`
-          )
-          .join('')
-      : `<div class="faint">暂无交接记录</div>`;
-  }
-  const ruleMini = qs<HTMLElement>('[data-rule-mini]');
-  if (ruleMini) ruleMini.innerHTML = meta.rules.slice(0, 3).map((r) => `<li>${esc(r)}</li>`).join('');
+type Attach = { kind: '文件' | '技能' | '对话' | '业务'; label: string; detail: string };
+let attachments: Attach[] = [];
+
+function paintAttach() {
+  const row = qs<HTMLElement>('[data-attach]');
+  if (!row) return;
+  row.hidden = attachments.length === 0;
+  row.innerHTML = attachments
+    .map((item, index) => `<span>${esc(item.kind)} · ${esc(item.label)}<button type="button" data-attach-drop="${index}" aria-label="去掉">×</button></span>`)
+    .join('');
 }
 
-async function send() {
-  if (!input) return;
-  const text = input.value.trim();
+const DEPT_APPROVAL: Record<string, Approval['type']> = {
+  finance: 'credit',
+  procurement: 'po',
+  manufacturing: 'release',
+  quality: 'release',
+  delivery: 'ship',
+};
+const NO_REVIEW = new Set(['warehouse', 'hr', 'rd']);
+let liveApprovals: Approval[] = [];
+
+const STAGE_NAME: Record<string, string> = {
+  intake: '接单与选型',
+  finance: '核价与信用',
+  procurement: '采购与齐套',
+  trial: '实验批与台架',
+  mass: '量产与质检',
+  ship: '发运与签收',
+};
+
+type LiveOrder = {
+  id: string;
+  customer: string;
+  productName?: string;
+  product?: string;
+  status: string;
+  stageId?: string;
+};
+
+let liveOrders: LiveOrder[] = [];
+
+function orderLine(order: LiveOrder): string {
+  const product = order.productName || order.product || '';
+  const stage = STAGE_NAME[order.stageId || ''] || order.stageId || '';
+  return [order.customer, product, statusMeta(order.status as 'unpaid').name, stage].filter(Boolean).join(' · ');
+}
+
+function orderPrompt(order: LiveOrder): string {
+  return [
+    '请看这张订单。只根据系统里已有的记录说明现在的环节、该谁处理、还缺什么。不要编价格、交期或验收标准。不要改订单状态。',
+    `订单：${order.id}`,
+    `客户：${order.customer}`,
+    `产品：${order.productName || order.product || ''}`,
+    `状态：${statusMeta(order.status as 'unpaid').name}`,
+    `环节：${STAGE_NAME[order.stageId || ''] || order.stageId || ''}`,
+  ].join('\n');
+}
+
+async function renderOrders() {
+  const host = qs<HTMLElement>('[data-order-list]');
+  if (!host) return;
+  try {
+    const body = await kernelApi<{ data?: LiveOrder[] }>('/orders');
+    liveOrders = body.data || [];
+  } catch {
+    liveOrders = [];
+  }
+  host.innerHTML = liveOrders.length
+    ? liveOrders
+        .slice(0, 12)
+        .map(
+          (order) => `<article class="review-item">
+            <b>${esc(order.id)}</b>
+            <span>${esc(orderLine(order))}</span>
+            <button class="btn sm" type="button" data-send-order="${esc(order.id)}">发给助手</button>
+          </article>`,
+        )
+        .join('')
+    : `<div class="faint">这个账号现在看不到订单。</div>`;
+}
+
+async function renderReview() {
+  const host = qs<HTMLElement>('[data-review-list]');
+  if (!host) return;
+  if (NO_REVIEW.has(id)) {
+    host.innerHTML = `<div class="faint">本职登记在「本职」里。这里不代替审批。</div>`;
+    return;
+  }
+  try {
+    const body = await kernelApi<{ data?: Approval[] }>('/approvals');
+    liveApprovals = body.data || [];
+  } catch {
+    liveApprovals = [];
+  }
+  const kind = DEPT_APPROVAL[id];
+  const list = liveApprovals.filter((item) => item.status === 'pending' && (!kind || item.type === kind)).slice(0, 6);
+  host.innerHTML = list.length
+    ? list
+        .map((item) => {
+          const order = s.orders.find((row) => row.id === item.orderId);
+          return `<article class="review-item">
+            <b>${esc(item.id)} · ${esc(APPROVAL_LABEL[item.type] || item.type)}</b>
+            <span>${esc(order ? `${order.id} · ${order.customer}` : item.orderId)}</span>
+            <span>${esc(item.need)}</span>
+            <button class="btn sm" type="button" data-review="${esc(item.id)}">请助手检查</button>
+          </article>`;
+        })
+        .join('')
+    : `<div class="faint">这个部门没有待检查的交接。</div>`;
+}
+
+function reviewPrompt(item: Approval): string {
+  const order = s.orders.find((row) => row.id === item.orderId);
+  const rules = meta.rules.map((rule) => `- ${rule}`).join('\n');
+  return [
+    '请只做检查，给出建议。不要写成已经提交，也不要写成已经通过。',
+    `部门规则：\n${rules}`,
+    `待检查：${APPROVAL_LABEL[item.type] || item.type} ${item.id}`,
+    order ? `订单：${order.id} · ${order.customer} · ${order.productName} · ${statusMeta(order.status).name}` : `订单：${item.orderId}`,
+    `事项：${item.title}。${item.need}`,
+    '对照规则说明哪一条对得上、哪一条对不上。对不上的写待确认。最后用一句话写建议，并写明要由人决定。',
+  ].join('\n');
+}
+
+async function send(raw?: string, advisory = false) {
+  if (!input && !raw) return;
+  const typed = raw ?? input?.value.trim() ?? '';
+  const extra = raw ? '' : attachments.map((item) => `${item.kind}：${item.label}${item.detail ? `（${item.detail}）` : ''}`).join('\n');
+  const text = [extra ? `【附带】\n${extra}` : '', typed].filter(Boolean).join('\n');
   if (!text) return;
   if (!s.messages[id]) s.messages[id] = [];
   s.messages[id].push({ id: uid('m'), agentId: id, role: 'staff', at: Date.now(), text });
   state.save(s);
-  input.value = '';
-  input.style.height = 'auto';
+  if (!raw && input) {
+    input.value = '';
+    input.style.height = 'auto';
+    attachments = [];
+    paintAttach();
+  }
   renderMsgs();
   if (msgsEl) {
     const t = document.createElement('div');
@@ -237,7 +354,7 @@ async function send() {
       card: reply.card as Message['card'],
       orderId: reply.order_id,
     };
-    if (reply.handoff) {
+    if (!advisory && reply.handoff) {
       msg.handoff = reply.handoff;
       const h = reply.handoff;
       s.events.unshift({
@@ -265,14 +382,18 @@ async function send() {
     toast((e as Error).message, 'bad');
   }
   renderMsgs();
-  renderMini();
+  renderReview();
+  if (advisory) {
+    const note = qs<HTMLElement>('[data-review-note]');
+    if (note) note.textContent = '回复在左边的对话里。助手不能改订单，也不能通过审批。';
+  }
 }
 
-qs('[data-send]')?.addEventListener('click', send);
+qs('[data-send]')?.addEventListener('click', () => void send());
 input?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
-    send();
+    void send();
   }
 });
 input?.addEventListener('input', () => {
@@ -293,7 +414,7 @@ function renderCaps() {
   if (skills) {
     skills.innerHTML = meta.skills.length
       ? meta.skills
-          .map((k) => `<div class="skill"><b>${esc(k.name)}</b><p>${esc(k.desc)}</p><span>调用 ${k.calls.toLocaleString('zh-CN')} 次</span></div>`)
+          .map((k) => `<div class="skill"><b>${esc(k.name)}</b><p>${esc(k.desc)}</p></div>`)
           .join('')
       : `<div class="empty" style="grid-column:1/-1"><b>还没有技能</b><span>自定义部门可以在流程页补充职责说明；技能与数据挂载由一个插件接入。</span></div>`;
   }
@@ -301,7 +422,7 @@ function renderCaps() {
   if (ds) {
     ds.innerHTML = meta.datasets.length
       ? meta.datasets
-          .map((d) => `<div class="data-row"><b>${esc(d.name)}</b><i>${esc(d.desc)}</i><span>${esc(d.rows)}</span></div>`)
+          .map((d) => `<div class="data-row"><b>${esc(d.name)}</b><i>${esc(d.desc)}</i></div>`)
           .join('')
       : `<div class="empty"><b>还没有数据</b><span>自定义部门默认不挂载数据源。</span></div>`;
   }
@@ -312,183 +433,142 @@ function renderCaps() {
           .map((t) => `<a class="ep" href="/workspace/agent/?id=${t}" style="margin-bottom:6px"><span class="av" style="background:${people.agent(s, t).soft};color:${people.agent(s, t).color};width:22px;height:22px;font-size:10px">${people.agent(s, t).initial}</span><code>${esc(people.agent(s, t).name)}</code><span class="desc">交接目标</span></a>`)
           .join('')
       : `<div class="small faint">没有配置交接对象。</div>`;
-    ho.innerHTML = `<div style="display:grid;gap:6px">${targets}</div><div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:5px">${meta.topics.map((t) => `<span class="tag mono" style="font-size:10px">${esc(t)}</span>`).join('')}</div>`;
+    ho.innerHTML = `<div style="display:grid;gap:6px">${targets}</div>`;
   }
 }
 
-/* ---------- 接口 ---------- */
-const actionState = { index: 0, action: 'chat' as 'chat' | 'orders' | 'handoff' };
-let apiDone = false;
+/* ---------- 加号 ---------- */
+const plusMenu = qs<HTMLElement>('[data-plus-menu]');
+const plusBtn = qs<HTMLButtonElement>('[data-plus]');
+const filePick = qs<HTMLInputElement>('[data-plus-file]');
 
-const reqSamples: Record<string, Record<string, unknown>> = {
-  chat: { message: meta.sample },
-  orders: {},
-  handoff: {
-    to: meta.handoffTo[0] ?? 'cs',
-    topic: meta.topics[0] ?? 'task.request',
-    order_id: s.orders[0]?.id ?? 'P20261124001',
-    summary: '按流程交接，附会话摘要与订单信息',
-  },
-};
-
-function actionOf(i: number): 'chat' | 'orders' | 'handoff' {
-  const path = meta.actions[i]?.path ?? '/chat';
-  return path === '/orders' ? 'orders' : path === '/handoff' ? 'handoff' : 'chat';
+function closePlus() {
+  if (!plusMenu || !plusBtn) return;
+  plusMenu.hidden = true;
+  plusBtn.setAttribute('aria-expanded', 'false');
 }
 
-function renderApi() {
-  if (!apiDone) {
-    apiDone = true;
-    const list = qs<HTMLElement>('[data-ep-list]');
-    if (list) {
-      list.innerHTML = meta.actions
-        .map((a, i) => {
-          const m = a.method.toLowerCase();
-          return `<button class="ep ${i === 0 ? 'on' : ''}" type="button" data-ep="${i}">
-            <span class="m ${m}">${a.method}</span><code>${esc(meta.apiBase + a.path)}</code><span class="desc">${esc(a.name)}</span>
-          </button>`;
-        })
-        .join('');
-    }
-    list?.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-ep]');
-      if (!b) return;
-      actionState.index = Number(b.dataset.ep);
-      actionState.action = actionOf(actionState.index);
-      qsa('[data-ep]').forEach((x) => x.classList.toggle('on', x === b));
-      renderApiDetail();
-    });
-    qs('[data-copy-token]')?.addEventListener('click', () => copyText(meta.token));
-    qs('[data-api-send]')?.addEventListener('click', sendApi);
-  }
-  renderApiDetail();
+function openPlus(html: string) {
+  if (!plusMenu || !plusBtn) return;
+  plusMenu.innerHTML = html;
+  plusMenu.hidden = false;
+  plusBtn.setAttribute('aria-expanded', 'true');
 }
 
-function renderApiDetail() {
-  const action = actionState.action;
-  const a = meta.actions[actionState.index];
-  const sample = reqSamples[action];
-  const reqEl = qs<HTMLElement>('[data-req]');
-  const descEl = qs<HTMLElement>('[data-ep-desc]');
-  const bodyEl = qs<HTMLTextAreaElement>('[data-api-body]');
-  const respDoc = qs<HTMLElement>('[data-resp-doc]');
-
-  const bodyText = action === 'orders' ? '' : JSON.stringify(sample, null, 2);
-  if (reqEl) {
-    reqEl.textContent =
-      action === 'orders'
-        ? `GET ${meta.apiBase}/orders\nAuthorization: Bearer ${meta.token}`
-        : `POST ${meta.apiBase}${a.path}\nAuthorization: Bearer ${meta.token}\nContent-Type: application/json\n\n${bodyText}`;
-  }
-  if (descEl) descEl.textContent = a.desc;
-  if (bodyEl) {
-    bodyEl.value = action === 'orders' ? '（GET 请求无请求体）' : bodyText;
-    bodyEl.disabled = action === 'orders';
-  }
-  if (respDoc) {
-    respDoc.textContent =
-      action === 'chat'
-        ? `{
-  "object": "agent.reply",
-  "agent": "${meta.id}",
-  "request_id": "req_8f2c1a",
-  "reply": {
-    "text": "结论放在第一句，附下一步。",
-    "chips": ["skill · 选型速查"],
-    "handoff": null,
-    "order_id": null
-  },
-  "usage": { "input_tokens": 18, "output_tokens": 96 }
-}`
-        : action === 'orders'
-          ? `{
-  "object": "list",
-  "agent": "${meta.id}",
-  "count": 2,
-  "data": [
-    {
-      "order_id": "P20261124001",
-      "customer": "华北矿运集团",
-      "status": "making",
-      "amount": 1284000,
-      "stage": "量产与质检"
-    }
-  ]
-}`
-          : `{
-  "object": "handoff",
-  "task_id": "a_9d2c7b",
-  "status": "accepted",
-  "from": "${meta.id}",
-  "to": "${meta.handoffTo[0] ?? 'cs'}",
-  "topic": "${meta.topics[0] ?? 'task.request'}",
-  "order_id": "P20261124001",
-  "next": "GET /api/v1/agents/${meta.handoffTo[0] ?? 'cs'}/orders"
-}`;
-  }
-
-  const sendBtn = qs<HTMLButtonElement>('[data-api-send]');
-  if (sendBtn) sendBtn.disabled = false;
-  const resp = qs<HTMLElement>('[data-api-resp]');
-  if (resp) resp.textContent = '等待请求…';
-  const http = qs<HTMLElement>('[data-http]');
-  if (http) {
-    http.textContent = '—';
-    http.classList.remove('bad');
-  }
-  const ms = qs<HTMLElement>('[data-ms]');
-  if (ms) ms.textContent = '';
+function plusHome() {
+  openPlus(`<button type="button" data-plus-act="file">上传文件</button>
+    <button type="button" data-plus-act="skill">选 skill</button>
+    <button type="button" data-plus-act="chat">选对话</button>
+    <button type="button" data-plus-act="biz">选业务</button>`);
 }
 
-async function sendApi() {
-  const action = actionState.action;
-  const bodyEl = qs<HTMLTextAreaElement>('[data-api-body]');
-  const resp = qs<HTMLElement>('[data-api-resp]');
-  const http = qs<HTMLElement>('[data-http]');
-  const ms = qs<HTMLElement>('[data-ms]');
-  if (!resp || !http) return;
-  let body: Record<string, unknown> = {};
-  if (action !== 'orders') {
-    try {
-      body = JSON.parse(bodyEl?.value ?? '{}');
-    } catch {
-      http.textContent = '422';
-      http.classList.add('bad');
-      resp.textContent = JSON.stringify({ error: 'invalid_json', message: '请求体不是合法 JSON' }, null, 2);
-      if (ms) ms.textContent = '';
-      return;
-    }
+plusBtn?.addEventListener('click', () => {
+  if (plusMenu && !plusMenu.hidden) closePlus();
+  else plusHome();
+});
+
+plusMenu?.addEventListener('click', (event) => {
+  const act = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-plus-act]');
+  if (!act) return;
+  const name = act.dataset.plusAct;
+  if (name === 'file') {
+    closePlus();
+    filePick?.click();
+    return;
   }
-  const started = performance.now();
-  try {
-    const endpoint = action === 'orders' ? `${meta.apiBase}/orders` : `${meta.apiBase}${action === 'handoff' ? '/handoff' : '/chat'}`;
-    const res = await fetch(endpoint, {
-      method: action === 'orders' ? 'GET' : 'POST',
-      headers: {
-        authorization: `Bearer ${meta.token}`,
-        ...(action === 'orders' ? {} : { 'content-type': 'application/json' }),
-      },
-      ...(action === 'orders' ? {} : { body: JSON.stringify(body) }),
-    });
-    const data = await res.json().catch(() => ({}));
-    http.textContent = String(res.status);
-    http.classList.toggle('bad', res.status >= 400);
-    if (ms) ms.textContent = `${Math.round(performance.now() - started)} ms · ${action === 'orders' ? 'GET' : 'POST'}`;
-    resp.textContent = JSON.stringify(data, null, 2);
-    if (res.ok && action === 'handoff') {
-      renderMini();
-      toast('交接已写入 A2A 记录');
-    }
-  } catch (e) {
-    http.textContent = 'ERR';
-    http.classList.add('bad');
-    if (ms) ms.textContent = '';
-    resp.textContent = JSON.stringify({ error: 'request_failed', message: (e as Error).message }, null, 2);
+  if (name === 'skill') {
+    const skills = meta.skills;
+    openPlus(
+      `<button type="button" data-plus-act="back">返回</button>` +
+        (skills.length
+          ? skills.map((skill, index) => `<button type="button" data-pick-skill="${index}">${esc(skill.name)}</button>`).join('')
+          : `<p class="small faint">这个部门还没有技能。</p>`),
+    );
+    return;
   }
-}
+  if (name === 'chat') {
+    const turns = (s.messages[id] ?? []).slice(-6);
+    openPlus(
+      `<button type="button" data-plus-act="back">返回</button>` +
+        (turns.length
+          ? turns.map((turn, index) => `<button type="button" data-pick-chat="${index}">${esc(turn.text.slice(0, 28))}</button>`).join('')
+          : `<p class="small faint">还没有对话。</p>`),
+    );
+    return;
+  }
+  if (name === 'biz') {
+    const rows = s.orders.filter((order) => order.owner === id).slice(0, 6);
+    const list = rows.length ? rows : s.orders.slice(0, 6);
+    openPlus(
+      `<button type="button" data-plus-act="back">返回</button>` +
+        list.map((order) => `<button type="button" data-pick-biz="${esc(order.id)}">${esc(order.id)} · ${esc(order.customer)}</button>`).join(''),
+    );
+    return;
+  }
+  if (name === 'back') plusHome();
+});
+
+plusMenu?.addEventListener('click', (event) => {
+  const skill = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-pick-skill]');
+  const chat = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-pick-chat]');
+  const biz = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-pick-biz]');
+  if (skill) {
+    const item = meta.skills[Number(skill.dataset.pickSkill)];
+    if (item) attachments.push({ kind: '技能', label: item.name, detail: item.desc });
+  }
+  if (chat) {
+    const turn = (s.messages[id] ?? []).slice(-6)[Number(chat.dataset.pickChat)];
+    if (turn) attachments.push({ kind: '对话', label: turn.text.slice(0, 40), detail: '' });
+  }
+  if (biz) {
+    const order = s.orders.find((row) => row.id === biz.dataset.pickBiz);
+    if (order) attachments.push({ kind: '业务', label: `${order.id} · ${order.customer}`, detail: order.productName });
+  }
+  if (skill || chat || biz) {
+    paintAttach();
+    closePlus();
+  }
+});
+
+filePick?.addEventListener('change', async () => {
+  const file = filePick.files?.[0];
+  filePick.value = '';
+  if (!file) return;
+  let detail = '';
+  if (file.size <= 80_000 && /\.(txt|md|csv|json)$/i.test(file.name)) {
+    detail = (await file.text()).slice(0, 500);
+  }
+  attachments.push({ kind: '文件', label: file.name, detail });
+  paintAttach();
+});
+
+qs('[data-attach]')?.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-attach-drop]');
+  if (!button) return;
+  attachments.splice(Number(button.dataset.attachDrop), 1);
+  paintAttach();
+});
+
+document.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest('[data-plus]') || target.closest('[data-plus-menu]')) return;
+  closePlus();
+  const sendOrder = target.closest<HTMLButtonElement>('[data-send-order]');
+  if (sendOrder) {
+    const order = liveOrders.find((row) => row.id === sendOrder.dataset.sendOrder);
+    if (!order) return;
+    void send(orderPrompt(order), true);
+    return;
+  }
+  const review = target.closest<HTMLButtonElement>('[data-review]');
+  if (!review) return;
+  const item = liveApprovals.find((row) => row.id === review.dataset.review);
+  if (!item) return;
+  void send(reviewPrompt(item), true);
+});
 
 /* ---------- 启动 ---------- */
 renderMsgs();
-renderMini();
-if (location.hash === '#api') switchTab('api');
-else if (location.hash === '#caps') switchTab('caps');
+renderReview();
+void renderOrders();
+if (location.hash === '#caps') switchTab('caps');

@@ -15,7 +15,7 @@ import type { Actor } from "./authz.ts";
 import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } from "./cases.ts";
 import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.ts";
 import { deskFor } from "./desk.ts";
-import { deskDirectory, deskWho, listDeskMessages, postDeskMessage } from "./desk-mail.ts";
+import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImage } from "./desk-mail.ts";
 import { hashPassword, isoNow, verifyPassword } from "./crypto.ts";
 import { all, get, run } from "./db.ts";
 import { AppError, isAppError } from "./errors.ts";
@@ -226,7 +226,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
       throw new AppError(400, "unknown_action", "没有这个沙箱动作");
     }
   }
-  if (url.pathname === "/api/desk/directory" || url.pathname === "/api/desk/messages") {
+  if (url.pathname === "/api/desk/directory" || url.pathname === "/api/desk/messages" || url.pathname === "/api/desk/image") {
     const who = await deskWho(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined);
     if (!who) throw new AppError(401, "unauthenticated", "需要登录");
     if (req.method === "GET" && url.pathname === "/api/desk/directory") {
@@ -237,8 +237,19 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
       send(res, 200, listDeskMessages(options.dataRoot, who, String(url.searchParams.get("room") ?? "")), req, options);
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/desk/image") {
+      const image = readDeskImage(options.dataRoot, who, String(url.searchParams.get("id") ?? ""));
+      res.writeHead(200, {
+        "content-type": image.type,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(image.bytes);
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/desk/messages" && body) {
-      const posted = await postDeskMessage(options.dataRoot, who, typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, String(body.room ?? ""), String(body.text ?? ""));
+      const image = body.image && typeof body.image === "object" ? (body.image as { name?: unknown; type?: unknown; data?: unknown }) : null;
+      const posted = await postDeskMessage(options.dataRoot, who, typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, String(body.room ?? ""), String(body.text ?? ""), image);
       send(res, 201, posted, req, options);
       return;
     }
@@ -726,6 +737,10 @@ function deliverySatisfied(agentId: string, summary: string): boolean {
     procurement: ["缺料", "到货"],
     manufacturing: ["开工", "完工", "风险"],
     delivery: ["承运", "到达"],
+    quality: ["对象", "意见"],
+    warehouse: ["物料", "去向"],
+    rd: ["订单", "说明"],
+    hr: ["事项", "说明"],
   };
   const required = keys[agentId] ?? [];
   return required.length > 0 && required.every((key) => summary.includes(key));

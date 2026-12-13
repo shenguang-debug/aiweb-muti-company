@@ -2,6 +2,7 @@
 import Portal from '../layouts/Portal.astro';
 import Icon from '../components/Icon.astro';
 import { PRODUCTS, MODULES, FLOW, FAQ } from '../data/catalog';
+import { AGENTS } from '../data/agents';
 import { STATUSES } from '../data/types';
 ---
 
@@ -23,10 +24,10 @@ import { STATUSES } from '../data/types';
           <a class="p-btn line" href="/login/?role=customer&next=%2Ftrack%2F">登录查订单进度</a>
         </div>
         <div class="p-stats">
-          <div><b>3<i>种</i></b><span>封装外形</span></div>
-          <div><b>5<i>个</i></b><span>部门 Agent</span></div>
-          <div><b>5<i>个</i></b><span>订单状态</span></div>
-          <div><b>24<i>h</i></b><span>售后首次响应</span></div>
+          <div><b>{PRODUCTS.length}<i>种</i></b><span>封装外形</span></div>
+          <div><b>{AGENTS.length}<i>个</i></b><span>部门 Agent</span></div>
+          <div><b>{STATUSES.length}<i>个</i></b><span>订单状态</span></div>
+          <div><b>{FLOW.length}<i>段</i></b><span>门户上的流程</span></div>
         </div>
       </div>
 
@@ -178,7 +179,7 @@ import { STATUSES } from '../data/types';
         <div class="svc-card">
           <span class="ico"><Icon name="truck" size={18} /></span>
           <h3>售后与报修 · 先初判再建单</h3>
-          <p>再生灯、压差、尿素结晶先按现象初判；客户同意后才建维修工单，24 小时内首次响应。</p>
+          <p>再生灯、压差、尿素结晶先按现象初判。客户同意后才建维修工单，不承诺一定修好。</p>
           <div class="acts">
             <a href="/login/?role=customer&next=%2Fservice%2F%3Fchannel%3Dafter">打开售后助手 <Icon name="arrow" size={12} /></a>
             <a href="/login/?role=customer&next=%2Ftrack%2F">查已有订单</a>

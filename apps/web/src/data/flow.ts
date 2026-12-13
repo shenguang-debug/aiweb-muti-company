@@ -110,6 +110,42 @@ export const DEPT_REQUIREMENT: Record<string, { deliver: string; reject: string;
       { key: "arrival", label: "到达" },
     ],
   },
+  quality: {
+    deliver: "对象和意见由人填写。这不是放行，也不写通过或不合格。",
+    reject: "写成了通过、不合格，或把意见当成了转段放行。",
+    next: "manufacturing",
+    fields: [
+      { key: "target", label: "对象" },
+      { key: "note", label: "意见" },
+    ],
+  },
+  warehouse: {
+    deliver: "物料和去向由人填写。没有实点就写未实点。不改库存。",
+    reject: "写成了已经出库，或报了没有实点的库存数量。",
+    next: "manufacturing",
+    fields: [
+      { key: "item", label: "物料" },
+      { key: "where", label: "去向" },
+    ],
+  },
+  rd: {
+    deliver: "订单和说明由人填写。不写未确认的尺寸、材料和验收标准。",
+    reject: "写了未确认的尺寸、材料或验收标准。",
+    next: "manufacturing",
+    fields: [
+      { key: "order", label: "订单" },
+      { key: "note", label: "说明" },
+    ],
+  },
+  hr: {
+    deliver: "事项和说明由人填写。这里不通过、不驳回。",
+    reject: "把查看写成了已经通过或已经驳回。",
+    next: "cs",
+    fields: [
+      { key: "item", label: "事项" },
+      { key: "note", label: "说明" },
+    ],
+  },
 };
 
 export const APPROVAL_LABEL: Record<string, string> = {

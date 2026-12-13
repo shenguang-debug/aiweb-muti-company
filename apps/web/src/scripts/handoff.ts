@@ -9,8 +9,32 @@ type OrderRow = { id: string; customer: string; product_name?: string; owner?: s
 type EventRow = { id: string; at: number; from: string; to: string; topic: string; order_id?: string; summary: string };
 
 const session = auth.get();
-const dept = session?.role === "employee" ? session.deptId || "" : "";
-const DEPTS = ["cs", "finance", "procurement", "manufacturing", "delivery"];
+const sessionDept = session?.role === "employee" ? session.deptId || "" : "";
+let dept = sessionDept;
+
+function syncDept() {
+  const wrap = qs<HTMLElement>("[data-ho-from-wrap]");
+  const from = qs<HTMLSelectElement>("[data-ho-from]");
+  if (sessionDept) {
+    dept = sessionDept;
+    if (wrap) wrap.hidden = true;
+    return;
+  }
+  if (wrap && from) {
+    wrap.hidden = false;
+    if (!from.options.length) {
+      from.innerHTML = DEPTS.map((id) => `<option value="${id}">${esc(agentName(id))}</option>`).join("");
+      from.value = "cs";
+    }
+    dept = from.value || "cs";
+  } else {
+    dept = "cs";
+  }
+}
+const JUDGES = ["cs", "finance", "procurement", "manufacturing", "delivery"];
+const DEPTS = [...JUDGES, "quality", "warehouse", "rd", "hr"];
+type Picked = { key: string; name: string; file: File };
+const picked: Picked[] = [];
 let orders: OrderRow[] = [];
 let events: EventRow[] = [];
 let rounds: Array<{ batch: string; orderId: string; summary: string; delivered: boolean; judges: Array<{ dept: string; decision: string; reason: string }> }> = [];
@@ -32,6 +56,7 @@ async function load() {
     rounds = body.rounds || [];
   }
   render();
+  paintPicked();
 }
 
 function render() {
@@ -41,6 +66,7 @@ function render() {
   const inbox = qs<HTMLElement>("[data-ho-inbox]");
   const outbox = qs<HTMLElement>("[data-ho-out]");
   if (!orderPick || !target || !files || !inbox || !outbox) return;
+  syncDept();
   if (!dept) {
     inbox.innerHTML = `<div class="empty"><b>需要员工部门</b><span>用本部门账号登录后才能交接。</span></div>`;
     return;
@@ -104,10 +130,12 @@ function render() {
           if (e.topic === "task.final") return finalCard(e);
           const returned = events.find((r) => r.topic === "task.return" && r.summary.startsWith(`[return:${e.id}]`));
           const accepted = events.find((r) => r.topic === "task.accept" && r.from === dept && r.summary.startsWith(`[accept:${e.id}]`));
+          const shown = presentSummary(e.summary);
           return `<article class="handoff-card">
             <header><b>${esc(agentName(e.from))}</b> 交给本部门 · ${esc(e.order_id || "未挂订单")}</header>
             <p class="small">对方交付要求：${esc(DEPT_REQUIREMENT[e.from]?.deliver || "按交接说明核对。")}</p>
-            <p>${esc(e.summary)}</p>
+            <p>${esc(shown.text)}</p>
+            ${attachLinks(shown.files)}
             ${
               accepted
                 ? `<p class="small">本部门已验收。</p>`
@@ -130,9 +158,66 @@ function render() {
   const outgoing = events.filter((e) => e.from === dept && (e.topic === "task.handoff" || e.topic === "task.return" || e.topic === "task.final" || e.topic === "task.accept"));
   outbox.innerHTML = outgoing.length
     ? outgoing
-        .map((e) => `<article class="handoff-card"><header>${e.topic === "task.return" ? "打回" : "提交"} → ${esc(agentName(e.to))}</header><p>${esc(e.summary)}</p></article>`)
+        .map((e) => {
+          const shown = presentSummary(e.summary);
+          return `<article class="handoff-card"><header>${e.topic === "task.return" ? "打回" : "提交"} → ${esc(agentName(e.to))}</header><p>${esc(shown.text)}</p>${attachLinks(shown.files)}</article>`;
+        })
         .join("")
     : `<div class="empty"><b>还没有发出的交接</b><span>选择订单和文件后再提交。</span></div>`;
+}
+
+function presentSummary(summary: string): { text: string; files: Array<{ id: string; name: string }> } {
+  const files: Array<{ id: string; name: string }> = [];
+  const text = summary.replace(/附件:([0-9a-f]{32}):([^；]+)/g, (_all, id: string, name: string) => {
+    files.push({ id, name });
+    return `附件 ${name}`;
+  });
+  return { text, files };
+}
+
+function attachLinks(files: Array<{ id: string; name: string }>): string {
+  if (!files.length) return "";
+  return `<div class="attach-links">${files
+    .map((file) => `<a href="/api/v1/handoff/files/${esc(file.id)}">${esc(file.name)}</a>`)
+    .join("")}</div>`;
+}
+
+function paintPicked() {
+  const host = qs<HTMLElement>("[data-ho-picked]");
+  if (!host) return;
+  host.hidden = picked.length === 0;
+  host.innerHTML = picked
+    .map((item) => `<span>${esc(item.name)}<button type="button" data-ho-drop="${esc(item.key)}" aria-label="去掉">×</button></span>`)
+    .join("");
+}
+
+function fileData(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const comma = raw.indexOf(",");
+      resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadPicked(): Promise<Array<{ id: string; name: string }>> {
+  const saved: Array<{ id: string; name: string }> = [];
+  for (const item of picked) {
+    if (item.file.size > 1_500_000) {
+      throw new Error(`${item.name} 超过 1.5 MB`);
+    }
+    const data = await fileData(item.file);
+    const body = await kernelApi<{ id: string; name: string }>("/handoff/files", {
+      method: "POST",
+      body: JSON.stringify({ name: item.name, data }),
+    });
+    saved.push({ id: body.id, name: body.name });
+  }
+  return saved;
 }
 
 function finalCard(event: EventRow): string {
@@ -160,6 +245,11 @@ function finalCard(event: EventRow): string {
   </article>`;
 }
 
+qs("[data-ho-from]")?.addEventListener("change", () => {
+  syncDept();
+  render();
+});
+
 qs("[data-ho-form]")?.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!dept) return;
@@ -169,8 +259,8 @@ qs("[data-ho-form]")?.addEventListener("submit", async (event) => {
     .getAll("file")
     .map(String)
     .filter(Boolean);
-  if (!names.length) {
-    toast("至少选一个订单文件或沙箱提案", "warn");
+  if (!names.length && !picked.length) {
+    toast("至少选一个订单文件，或添加附件", "warn");
     return;
   }
   const note = String(data.get("note") || "").trim();
@@ -193,6 +283,16 @@ qs("[data-ho-form]")?.addEventListener("submit", async (event) => {
     }
     delivery = mine.fields.map((field) => `${field.label}=${String(data.get(`field-${field.key}`) || "").trim()}`).join("；");
   }
+  let uploaded: Array<{ id: string; name: string }> = [];
+  try {
+    uploaded = await uploadPicked();
+  } catch (error) {
+    toast((error as Error).message, "bad");
+    return;
+  }
+  const attachPart = uploaded.map((file) => `附件:${file.id}:${file.name}`).join("；");
+  const summaryOf = (deliveryText: string) =>
+    [deliveryText, names.length ? `文件 ${names.join("、")}` : "", attachPart, `说明 ${note || "无"}`].filter(Boolean).join("；").slice(0, 1200);
   try {
     if (dept === "delivery" && to === "all") {
       const batch = crypto.randomUUID();
@@ -206,19 +306,21 @@ qs("[data-ho-form]")?.addEventListener("submit", async (event) => {
         const failed = (await round.json().catch(() => null)) as { message?: string } | null;
         throw new Error(failed?.message || "评判没有发起");
       }
-      for (const id of DEPTS) {
+      for (const id of JUDGES) {
         await kernelApi(`/agents/${encodeURIComponent(dept)}/handoff`, {
           method: "POST",
           body: JSON.stringify({
             to: id,
             topic: "task.final",
             order_id: String(data.get("order") || ""),
-            summary: `全部门评判 ${batch}；${delivery}；文件 ${names.join("、")}；说明 ${note || "无"}`.slice(0, 500),
+            summary: `全部门评判 ${batch}；${summaryOf(delivery)}`.slice(0, 1200),
           }),
         });
       }
       toast("已交给五个部门评判。都通过才交付。");
       form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((box) => (box.checked = false));
+      picked.length = 0;
+      paintPicked();
       await load();
       return;
     }
@@ -228,11 +330,13 @@ qs("[data-ho-form]")?.addEventListener("submit", async (event) => {
         to,
         topic: "task.handoff",
         order_id: String(data.get("order") || ""),
-        summary: `${delivery}；文件 ${names.join("、")}；说明 ${note || "无"}`.slice(0, 500),
+        summary: summaryOf(delivery),
       }),
     });
     toast("已提交。源文件没有写回。");
     form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((box) => (box.checked = false));
+    picked.length = 0;
+    paintPicked();
     await load();
   } catch (error) {
     toast((error as Error).message, "bad");
@@ -311,6 +415,31 @@ qs("[data-ho-inbox]")?.addEventListener("submit", async (event) => {
   }
 });
 
+qs("[data-ho-pick]")?.addEventListener("click", () => qs<HTMLInputElement>("[data-ho-attach]")?.click());
+qs("[data-ho-attach]")?.addEventListener("change", () => {
+  const input = qs<HTMLInputElement>("[data-ho-attach]");
+  const files = [...(input?.files ?? [])];
+  if (input) input.value = "";
+  for (const file of files) {
+    if (picked.length >= 5) {
+      toast("一次最多 5 个附件", "warn");
+      break;
+    }
+    if (file.size > 1_500_000) {
+      toast(`${file.name} 超过 1.5 MB`, "warn");
+      continue;
+    }
+    picked.push({ key: crypto.randomUUID(), name: file.name, file });
+  }
+  paintPicked();
+});
+qs("[data-ho-picked]")?.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-ho-drop]");
+  if (!button) return;
+  const index = picked.findIndex((item) => item.key === button.dataset.hoDrop);
+  if (index >= 0) picked.splice(index, 1);
+  paintPicked();
+});
 qs("[data-ho-order]")?.addEventListener("change", render);
 qs("[data-ho-to]")?.addEventListener("change", render);
 

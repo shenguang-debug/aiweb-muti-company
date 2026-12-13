@@ -50,11 +50,11 @@ pub fn route(req: &Request, ctx: &Ctx) -> Response {
             redirect("/welcome")
         };
     }
+    if let Some(loc) = retired_page(&req.path) {
+        return redirect(loc);
+    }
     if req.path == "/workspace" {
         return redirect("/workspace/");
-    }
-    if req.path == "/workspace/ide" {
-        return redirect("/workspace/ide/");
     }
     if req.path == "/workspace/" || req.path.starts_with("/workspace/") {
         if !web_ready {
@@ -84,9 +84,6 @@ pub fn route(req: &Request, ctx: &Ctx) -> Response {
             Some(info) => redirect(home_for(info.role)),
             None => redirect("/login?next=/customer/"),
         };
-    }
-    if req.path == "/ide" || req.path == "/ide/" || req.path.starts_with("/ide/") {
-        return redirect("/workspace/agent/?pane=files");
     }
     // Astro 迁移预览：/preview/... 直接读 web/dist，不影响现有 portal 入口。
     if req.path.starts_with("/preview/") {
@@ -219,6 +216,7 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("DELETE", ["studio", "agents", id]) => {
             Some(studio_api("agent.delete", id, Some(req), ctx))
         }
+        ("GET", ["studio", "agents", id, "notes"]) => Some(studio_api("dept.notes", id, None, ctx)),
         ("POST", ["studio", "workflows"]) => Some(studio_api("workflow.save", "", Some(req), ctx)),
         ("DELETE", ["studio", "workflows", id]) => {
             Some(studio_api("workflow.delete", id, Some(req), ctx))
@@ -327,6 +325,11 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("GET", ["orders", id]) => Some(get_order(id, req, ctx)),
         ("POST", ["orders", id, "advance"]) => Some(advance_order(req, id, ctx)),
         ("POST", ["orders", id, "status"]) => Some(set_order_status(req, id, ctx)),
+        ("GET", ["affairs"]) => Some(affairs_list(req, ctx)),
+        ("POST", ["affairs"]) => Some(affairs_create(req, ctx)),
+        ("POST", ["affairs", id, "decide"]) => Some(affairs_decide(req, id, ctx)),
+        ("POST", ["handoff", "files"]) => Some(handoff_file_save(req, ctx)),
+        ("GET", ["handoff", "files", id]) => Some(handoff_file_open(req, ctx, id)),
         ("GET", ["approvals"]) => Some(list_approvals(req, ctx)),
         ("POST", ["approvals", id, "decide"]) => Some(decide(req, id, ctx)),
         ("GET", ["portal", customer_id]) => Some(portal_thread(customer_id, req, ctx)),
@@ -431,6 +434,10 @@ fn studio_api(action: &str, id: &str, req: Option<&Request>, ctx: &Ctx) -> Respo
     let mut st = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
     match action {
         "doc" => Response::json(200, &studio_doc_json(&st)),
+        "dept.notes" => {
+            let (memory, user) = crate::dept_notes::read_pair(&ctx.var_dir, id);
+            Response::json(200, &json!({"memory": memory, "user": user}))
+        }
 
         "agent.save" => {
             let mut agent: ma_studio::AgentSpec = match serde_json::from_value(body) {
@@ -445,8 +452,10 @@ fn studio_api(action: &str, id: &str, req: Option<&Request>, ctx: &Ctx) -> Respo
             }
             let new_dept = !agent.id.trim().is_empty() && !st.doc().agents.iter().any(|a| a.id == agent.id);
             let dept_id = agent.id.clone();
+            let notes = agent.rules.clone();
             match st.upsert_agent(agent) {
                 Ok(()) => {
+                    crate::dept_notes::save_editor(&ctx.var_dir, &dept_id, &notes);
                     if new_dept { crate::ide::mark_dept_welcome(ctx, &dept_id); }
                     Response::json(200, &studio_doc_json(&st))
                 }
@@ -872,6 +881,42 @@ fn stats_json(ctx: &Ctx) -> Value {
     })
 }
 
+fn handoff_file_save(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能给内部交接加附件"}));
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let data = body.get("data").and_then(|v| v.as_str()).unwrap_or("");
+    match crate::handoff_files::save(&ctx.var_dir.join("handoff-files"), name, data) {
+        Ok(saved) => Response::json(201, &json!({ "id": saved.id, "name": saved.name, "size": saved.size })),
+        Err(message) => Response::json(422, &json!({"error":"attachment","message": message})),
+    }
+}
+
+fn handoff_file_open(req: &Request, ctx: &Ctx, id: &str) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录");
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能打开内部交接的附件"}));
+    }
+    match crate::handoff_files::load(&ctx.var_dir.join("handoff-files"), id) {
+        Ok((name, bytes)) => {
+            let mut res = Response::text(200, crate::handoff_files::content_type(&name), bytes);
+            res.headers.push(("Content-Disposition".into(), crate::handoff_files::disposition(&name)));
+            res
+        }
+        Err(message) => Response::json(404, &json!({"error":"not_found","message": message})),
+    }
+}
+
 fn delivery_satisfied(agent_id: &str, summary: &str) -> bool {
     let custom = summary.split("自定义提交：").nth(1).map(|s| s.trim().chars().count() >= 4).unwrap_or(false);
     if custom {
@@ -883,6 +928,10 @@ fn delivery_satisfied(agent_id: &str, summary: &str) -> bool {
         "procurement" => &["缺料", "到货"],
         "manufacturing" => &["开工", "完工", "风险"],
         "delivery" => &["承运", "到达"],
+        "quality" => &["对象", "意见"],
+        "warehouse" => &["物料", "去向"],
+        "rd" => &["订单", "说明"],
+        "hr" => &["事项", "说明"],
         _ => &[],
     };
     !keys.is_empty() && keys.iter().all(|key| summary.contains(key))
@@ -1053,9 +1102,17 @@ fn list_orders(req: &Request, ctx: &Ctx) -> Response {
     let status = req.query_param("status");
     let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let state = store.state();
+    let mut seen_ids = Vec::new();
     let data: Vec<Value> = state
         .orders
         .iter()
+        .filter(|o| {
+            if seen_ids.iter().any(|id: &String| id == &o.id) {
+                return false;
+            }
+            seen_ids.push(o.id.clone());
+            true
+        })
         .filter(|o| order_visible_to(&info, state, o))
         .filter(|o| owner.as_deref().map(|w| o.owner == w).unwrap_or(true))
         .filter(|o| {
@@ -1502,7 +1559,7 @@ fn portal_chat(req: &Request, ctx: &Ctx) -> Response {
 
 /* --------------------------------------------------- AI 能力：工具与对话 */
 
-/// 数据边界：销售只能账单读写 / 聊天记录 / 部门记忆 / 价格表；管理员只读账单与聊天。
+/// 数据边界：每个部门只用自己场景里的工具。财务、采购、制造、交付不能改账单。
 pub fn agent_tool_allowed(agent_id: &str, tool_id: &str) -> bool {
     match agent_id {
         "cs" => matches!(
@@ -1510,8 +1567,18 @@ pub fn agent_tool_allowed(agent_id: &str, tool_id: &str) -> bool {
             "bills.lookup" | "bills.write" | "chats.read" | "memory.read" | "parts.lookup"
                 | "catalog.search"
         ),
+        "finance" => matches!(tool_id, "bills.lookup" | "chats.read" | "memory.read"),
+        "procurement" => {
+            matches!(tool_id, "bills.lookup" | "parts.lookup" | "catalog.search" | "memory.read")
+        }
+        "manufacturing" | "quality" => matches!(tool_id, "bills.lookup" | "faults.lookup" | "memory.read"),
+        "delivery" => matches!(tool_id, "bills.lookup" | "faults.lookup" | "chats.read" | "memory.read"),
+        "warehouse" => matches!(tool_id, "bills.lookup" | "parts.lookup" | "memory.read"),
+        "hr" => matches!(tool_id, "chats.read" | "memory.read" | "clock"),
+        "rd" => matches!(tool_id, "bills.lookup" | "catalog.search" | "memory.read"),
+        "it" => matches!(tool_id, "memory.read" | "clock"),
         "admin" => matches!(tool_id, "bills.lookup" | "chats.read" | "memory.read"),
-        _ => true,
+        _ => matches!(tool_id, "memory.read" | "bills.lookup" | "clock"),
     }
 }
 
@@ -1720,7 +1787,7 @@ fn run_builtin(
             let hint = if items.iter().all(|p| p.cost <= 0.0) {
                 "本表单价未录入：只能给料号与名称，禁止报任何金额，统一说「价格待财务确认」"
             } else {
-                ""
+                "有数字的行是产品目录里的演示参考价，不是已确认报价。成本为 0 的行禁止报金额，说「价格待财务确认」。"
             };
             (
                 true,
@@ -2071,11 +2138,11 @@ fn build_system(
 ) -> Result<String, String> {
     let mut s = String::new();
     s.push_str(agent.system_prompt.trim());
-    if !agent.rules.is_empty() {
-        s.push_str("\n\n【必须遵守的规则】\n");
-        for r in agent.rules.iter().filter(|r| r.enabled) {
-            s.push_str(&format!("- {}\n", r.content));
-        }
+    s.push_str(&crate::dept_notes::prompt_block(skills_dir, &agent.id, &agent.rules));
+    let learned = crate::dept_notes::recent_skills(skills_dir, &agent.id);
+    if !learned.is_empty() {
+        s.push_str("\n【最近任务留下的技能】\n这些是步骤。数字、价格、交期和验收标准以当时的工具结果为准。\n");
+        s.push_str(&learned);
     }
     if !agent.skills.is_empty() {
         s.push_str("\n【技能】\n每个技能先读本地 SKILL.md，再按里面的步骤执行。\n");
@@ -2173,46 +2240,81 @@ fn asks_about_orders(message: &str) -> bool {
 }
 
 fn customer_orders_block(ctx: &Ctx, customer: &str) -> String {
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    let mut seen = Vec::new();
+    let mine: Vec<&Order> = state
+        .orders
+        .iter()
+        .filter(|o| o.customer == customer)
+        .filter(|o| {
+            if seen.iter().any(|id: &String| id == &o.id) {
+                return false;
+            }
+            seen.push(o.id.clone());
+            true
+        })
+        .collect();
     let rows = ctx.appdb.bills(None).unwrap_or_default();
-    if !rows.is_empty() {
-        let mut out = String::new();
-        for b in rows.iter().filter(|b| b.company == customer).take(6) {
-            out.push_str(&format!(
+    let mut used = Vec::new();
+    let mut lines = Vec::new();
+    for b in rows.iter().filter(|b| b.company == customer) {
+        let status = if b.status.is_empty() { "unpaid" } else { b.status.as_str() };
+        let hits: Vec<&&Order> = mine
+            .iter()
+            .filter(|o| o.product_name == b.product && o.qty == b.amount && o.status.as_str() == status)
+            .collect();
+        if hits.len() == 1 {
+            let o = hits[0];
+            used.push(o.id.clone());
+            let stage = state
+                .flow
+                .iter()
+                .find(|s| s.id == o.stage_id)
+                .map(|s| s.name.as_str())
+                .unwrap_or(o.stage_id.as_str());
+            lines.push(format!(
+                "{} · {} · {} 套 · {} · 阶段 {} · 交期 {}\n",
+                o.id,
+                o.product_name,
+                o.qty,
+                status_label(o.status.as_str()),
+                stage,
+                fmt_day(o.due_at)
+            ));
+        } else {
+            lines.push(format!(
                 "{} · {} · {} 套 · {} · 阶段 {} · 交期 {}\n",
                 b.bill_id,
                 b.product,
                 b.amount,
-                status_label(if b.status.is_empty() { "unpaid" } else { b.status.as_str() }),
-                if b.stage.is_empty() { "—" } else { &b.stage },
+                status_label(status),
+                if b.stage.is_empty() { "—" } else { b.stage.as_str() },
                 fmt_day(b.estimated_delivery_time)
             ));
         }
-        if !out.is_empty() {
-            return out;
-        }
     }
-    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
-    let state = store.state();
-    let mut out = String::new();
-    for o in state.orders.iter().filter(|o| o.customer == customer).take(6) {
+    for o in &mine {
+        if used.iter().any(|id| id == &o.id) {
+            continue;
+        }
         let stage = state
             .flow
             .iter()
             .find(|s| s.id == o.stage_id)
             .map(|s| s.name.as_str())
             .unwrap_or("—");
-        out.push_str(&format!(
-            "{} · {} · {} 套 · {} · 阶段 {} · 进度 {}% · 交期 {}\n",
+        lines.push(format!(
+            "{} · {} · {} 套 · {} · 阶段 {} · 交期 {}\n",
             o.id,
             o.product_name,
             o.qty,
             status_label(o.status.as_str()),
             stage,
-            o.progress,
             fmt_day(o.due_at)
         ));
     }
-    out
+    lines.into_iter().take(8).collect()
 }
 
 fn agent_chat(id: &str, req: &Request, ctx: &Ctx) -> Response {
@@ -2238,6 +2340,32 @@ fn agent_chat_as(
     let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if message.is_empty() {
         return bad("message 不能为空");
+    }
+    if actor.as_ref().map(|a| a.role == "employee").unwrap_or(false) {
+        if let Some(reason) = crate::duty_gate::reject(&message) {
+            return Response::json(
+                200,
+                &json!({
+                    "object": "agent.chat",
+                    "agent": id,
+                    "answer": reason,
+                    "rejected": true,
+                    "provider": { "used": false, "vendor": "", "model": "", "error": "" },
+                    "sources": [],
+                    "tools": [],
+                    "routing": { "tools": [] },
+                    "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                    "cache": { "hit": false, "eligible": false },
+                    "knowledge": {
+                        "queried": false,
+                        "hits": 0,
+                        "unavailable": false,
+                        "note": "私事请求，没有检索知识库，也没有调用模型。"
+                    },
+                    "latencyMs": 0
+                }),
+            );
+        }
     }
     let (agent, kbs, vector_dir) = {
         let st = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
@@ -2431,6 +2559,10 @@ fn agent_chat_as(
         if tool.kind == "builtin" {
             // 改账单必须显式给 JSON，不在普通问答里自动跑
             if tool.id == "bills.write" && !message.trim_start().starts_with('{') {
+                continue;
+            }
+            // 客户对话已经带上和订单页同一份清单。再查一遍旧账单会得到空结果，把真实环节盖掉。
+            if tool.id == "bills.lookup" && extra.as_ref().is_some_and(|text| !text.is_empty()) {
                 continue;
             }
             if let Some(run) = run_builtin(tool, &message, &state, ctx, id) {
@@ -2659,6 +2791,7 @@ fn agent_chat_as(
             }
         }
     }
+    let noted_name = actor.as_ref().map(|a| a.name.clone()).unwrap_or_default();
     if let Some(who) = actor {
         let traces: Vec<monitor::ToolTrace> = tool_results
             .iter()
@@ -2704,6 +2837,10 @@ fn agent_chat_as(
         if let Some(fact) = memory::extract_memory(&message) {
             store.remember(id, owner, "agent", &fact, mem_vec.clone().unwrap_or_default());
         }
+    }
+    if used && provider_error.is_empty() && !from_cache {
+        let names: Vec<&str> = tool_results.iter().map(|t| t.name.as_str()).collect();
+        crate::dept_notes::note_task(&ctx.var_dir, id, &message, &names, &noted_name);
     }
     if cacheable && used && provider_error.is_empty() && !from_cache && crate::answer_cache::storable(&shown_answer) {
         ctx.answer_cache
@@ -2949,6 +3086,18 @@ fn attach_session(res: &mut Response, token: &str, remember: bool) {
         .push(("Cache-Control".into(), "no-store".into()));
 }
 
+fn retired_page(path: &str) -> Option<&'static str> {
+    if path == "/ide" || path.starts_with("/ide/")
+        || path == "/workspace/ide" || path.starts_with("/workspace/ide/")
+    {
+        return Some("/workspace/agent/?pane=files");
+    }
+    if path == "/workspace/access" || path.starts_with("/workspace/access/") {
+        return Some("/workspace/");
+    }
+    None
+}
+
 fn redirect(loc: &str) -> Response {
     let mut res = Response::text(302, "text/plain; charset=utf-8", "");
     res.headers.push(("Location".into(), loc.to_string()));
@@ -3181,6 +3330,209 @@ fn auth_logout(req: &Request, ctx: &Ctx) -> Response {
     res
 }
 
+fn affairs_path(ctx: &Ctx) -> std::path::PathBuf {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    studio.dir().join("affairs.json")
+}
+
+struct Seat {
+    agent_id: String,
+    agent_name: String,
+    staff_id: String,
+    name: String,
+    account: String,
+    title: String,
+}
+
+fn seat_of(doc: &ma_studio::Studio, staff_id: &str) -> Option<Seat> {
+    for agent in &doc.agents {
+        if let Some(staff) = agent.staff.iter().find(|s| s.id == staff_id) {
+            return Some(Seat {
+                agent_id: agent.id.clone(),
+                agent_name: agent.name.clone(),
+                staff_id: staff.id.clone(),
+                name: staff.name.clone(),
+                account: staff.account.clone(),
+                title: staff.title.clone(),
+            });
+        }
+    }
+    None
+}
+
+fn clip_chars(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
+}
+
+fn affairs_list(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户没有人事事务"}));
+    }
+    let mut items = crate::affairs::load(&affairs_path(ctx)).items;
+    if info.role != LoginRole::Owner && info.dept_id != "hr" {
+        if info.dept_id == "warehouse" {
+            items.retain(|item| item.kind == "draw" || item.staff_id == info.staff_id);
+        } else {
+            items.retain(|item| item.staff_id == info.staff_id);
+        }
+    }
+    Response::json(200, &json!({"ok": true, "items": items}))
+}
+
+fn affairs_create(req: &Request, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(rename_all = "camelCase", default)]
+    struct Body {
+        kind: String,
+        staff_id: String,
+        next_title: String,
+        next_agent_id: String,
+        start: String,
+        end: String,
+        place: String,
+        item: String,
+        amount: String,
+        cover: String,
+        note: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能提交人事事务"}));
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    let staff_id = if info.role == LoginRole::Employee {
+        info.staff_id.clone()
+    } else {
+        body.staff_id.trim().to_string()
+    };
+    if staff_id.is_empty() {
+        return bad("先选一个员工");
+    }
+    let (seat, next_name) = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = studio.doc();
+        let Some(seat) = seat_of(doc, &staff_id) else {
+            return bad("没有这个员工");
+        };
+        let next_id = body.next_agent_id.trim();
+        let next_name = if next_id.is_empty() {
+            String::new()
+        } else {
+            match doc.agents.iter().find(|agent| agent.id == next_id) {
+                Some(agent) => agent.name.clone(),
+                None => return bad(format!("没有部门 {next_id}")),
+            }
+        };
+        (seat, next_name)
+    };
+    let next_agent_id = body.next_agent_id.trim();
+    let draft = crate::affairs::Draft {
+        kind: body.kind.trim(),
+        next_title: body.next_title.trim(),
+        next_agent_id,
+        same_agent: !next_agent_id.is_empty() && next_agent_id == seat.agent_id,
+        start: body.start.trim(),
+        end: body.end.trim(),
+        place: body.place.trim(),
+        item: body.item.trim(),
+        amount: body.amount.trim(),
+        note: body.note.trim(),
+    };
+    if let Err(message) = crate::affairs::check(&draft) {
+        return bad(message);
+    }
+    let row = crate::affairs::Affair {
+        id: uid("af_"),
+        kind: draft.kind.to_string(),
+        status: "pending".into(),
+        staff_id: seat.staff_id,
+        agent_id: seat.agent_id,
+        agent_name: seat.agent_name,
+        staff_name: seat.name,
+        account: seat.account,
+        title: seat.title,
+        next_title: draft.next_title.to_string(),
+        next_agent_id: if next_name.is_empty() { String::new() } else { next_agent_id.to_string() },
+        next_agent_name: next_name,
+        start: draft.start.to_string(),
+        end: draft.end.to_string(),
+        place: draft.place.to_string(),
+        item: draft.item.to_string(),
+        amount: draft.amount.to_string(),
+        cover: clip_chars(&body.cover, 40),
+        note: draft.note.to_string(),
+        filed_by: info.name,
+        decided_by: String::new(),
+        decision_note: String::new(),
+        at: now_ms(),
+        decided_at: 0,
+    };
+    let path = affairs_path(ctx);
+    let mut book = crate::affairs::load(&path);
+    book.items.insert(0, row.clone());
+    if let Err(message) = crate::affairs::save(&path, &book) {
+        return bad(message);
+    }
+    Response::json(200, &json!({"ok": true, "item": row}))
+}
+
+fn affairs_decide(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Body {
+        decision: String,
+        decision_note: String,
+    }
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Owner {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有管理员能处理人事事务"}));
+    }
+    let body: Body = serde_json::from_slice(&req.body).unwrap_or_default();
+    let decision = body.decision.trim();
+    if decision != "approved" && decision != "rejected" {
+        return bad("decision 只能是 approved 或 rejected");
+    }
+    let path = affairs_path(ctx);
+    let mut book = crate::affairs::load(&path);
+    let Some(idx) = book.items.iter().position(|item| item.id == id) else {
+        return Response::json(404, &json!({"error":"affair_not_found","message":"没有这条事务"}));
+    };
+    if book.items[idx].status != "pending" {
+        return bad("这条已经处理过");
+    }
+    if decision == "approved" {
+        let row = book.items[idx].clone();
+        let mut studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let applied = match row.kind.as_str() {
+            "promote" | "transfer" => {
+                studio.post_staff(&row.staff_id, &row.next_title, &row.next_agent_id)
+            }
+            "resign" => studio.disable_staff_id(&row.staff_id),
+            _ => Ok(()),
+        };
+        if let Err(message) = applied {
+            return bad(message);
+        }
+    }
+    let row = &mut book.items[idx];
+    row.status = decision.to_string();
+    row.decided_by = info.name.clone();
+    row.decision_note = clip_chars(&body.decision_note, 400);
+    row.decided_at = now_ms();
+    let saved = row.clone();
+    if let Err(message) = crate::affairs::save(&path, &book) {
+        return bad(message);
+    }
+    Response::json(200, &json!({"ok": true, "item": saved}))
+}
+
 fn auth_me(req: &Request, ctx: &Ctx) -> Response {
     match current_login(req, ctx) {
         Some(info) => {
@@ -3299,7 +3651,7 @@ fn stage_owner(stage: &str) -> &'static str {
         "接单与选型" => "cs",
         "核价与信用" => "finance",
         "采购与齐套" => "procurement",
-        "量产与质检" => "manufacturing",
+        "实验批与台架" | "量产与质检" => "manufacturing",
         "发运与签收" => "delivery",
         _ => "cs",
     }
@@ -3872,9 +4224,52 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
             })
             .collect();
         // 新建订单先写 state，SQL 账单同步前也要能在客户进度里看到。
+        // 账单号和员工订单号不是同一套时，客户仍看到员工正在处理的那张：同一客户、同一产品、同一数量和状态只能对上唯一一张。
         if info.role == LoginRole::Customer {
             let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
             let state = store.state();
+            let mut seen_state = Vec::new();
+            let mine: Vec<&Order> = state
+                .orders
+                .iter()
+                .filter(|o| o.customer_id == info.customer_id || o.customer == info.customer_name)
+                .filter(|o| {
+                    if seen_state.iter().any(|id: &String| id == &o.id) {
+                        return false;
+                    }
+                    seen_state.push(o.id.clone());
+                    true
+                })
+                .collect();
+            for row in data.iter_mut() {
+                let Some(obj) = row.as_object_mut() else { continue };
+                let product = obj.get("productName").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let qty = obj.get("qty").and_then(|x| x.as_i64()).unwrap_or(-1);
+                let status = obj.get("status").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let hits: Vec<&&Order> = mine
+                    .iter()
+                    .filter(|o| o.product_name == product && o.qty == qty && o.status.as_str() == status)
+                    .collect();
+                if hits.len() != 1 {
+                    continue;
+                }
+                let o = hits[0];
+                let stage = state
+                    .flow
+                    .iter()
+                    .find(|s| s.id == o.stage_id)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| o.stage_id.clone());
+                obj.insert("id".into(), json!(o.id));
+                obj.insert("billId".into(), json!(o.id));
+                obj.insert("stageId".into(), json!(o.stage_id));
+                obj.insert("stageName".into(), json!(stage));
+                obj.insert("status".into(), json!(o.status.as_str()));
+                obj.insert("statusLabel".into(), json!(status_label(o.status.as_str())));
+                obj.insert("qty".into(), json!(o.qty));
+                obj.insert("amount".into(), json!(o.amount));
+                obj.insert("unitPrice".into(), json!(o.unit_price));
+            }
             for o in state.orders.iter().filter(|o| {
                 o.customer_id == info.customer_id || o.customer == info.customer_name
             }) {
@@ -4268,7 +4663,18 @@ fn me_history(req: &Request, ctx: &Ctx) -> Response {
         .query_param("agent")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| if info.role == LoginRole::Customer { "cs".into() } else { info.dept_id.clone() });
-    let db_turns = ctx.appdb.history(&owner, &agent, 8);
+    let mut db_turns = ctx.appdb.history(&owner, &agent, 8);
+    // 登录编号是资料库主键，聊天库记的是账号库主键。第一次对不上就再用公司名或姓名找一次。
+    if db_turns.is_empty() {
+        let sql_owner = match info.role {
+            LoginRole::Customer => ctx.appdb.client_id_by_contact(&info.customer_name).map(|id| format!("cust:{id}")),
+            LoginRole::Employee => ctx.appdb.staff_id_by_name(&info.name).map(|id| format!("staff:{id}")),
+            LoginRole::Owner => ctx.appdb.first_admin_id().map(|id| format!("owner:{id}")),
+        };
+        if let Some(key) = sql_owner.filter(|key| key != &owner) {
+            db_turns = ctx.appdb.history(&key, &agent, 8);
+        }
+    }
     let (turns, source) = if !db_turns.is_empty() {
         (db_turns, "chat")
     } else {
@@ -4701,6 +5107,9 @@ mod tests {
         assert!(!agent_tool_allowed("cs", "faults.lookup"));
         assert!(!agent_tool_allowed("cs", "orders.lookup"));
         assert!(agent_tool_allowed("manufacturing", "faults.lookup"));
+        assert!(!agent_tool_allowed("manufacturing", "bills.write"));
+        assert!(!agent_tool_allowed("finance", "bills.write"));
+        assert!(agent_tool_allowed("finance", "bills.lookup"));
         assert!(!agent_tool_allowed("admin", "bills.write"));
     }
 
@@ -4792,7 +5201,8 @@ mod tests {
         let agents = v["doc"]["agents"].as_array().unwrap();
         assert!(agents.iter().any(|a| a["id"] == "admin"));
         let cs = agents.iter().find(|a| a["id"] == "cs").unwrap();
-        assert!(cs["skills"].as_array().unwrap().iter().any(|s| s["id"] == "s_docx"));
+        assert!(!cs["skills"].as_array().unwrap().iter().any(|s| s["id"] == "s_docx"));
+        assert!(cs["tools"].as_array().unwrap().iter().any(|t| t["id"] == "bills.lookup"));
         assert_eq!(v["doc"]["sqlProjects"].as_array().unwrap().len(), 1);
 
         let mut agent = v["doc"]["agents"][0].clone();

@@ -47,6 +47,16 @@ export function isApiPath(pathname: string): boolean {
   return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/");
 }
 
+/** 旧地址只负责跳走，页面本身已经不在。 */
+export function retiredTarget(pathname: string): string | null {
+  if (pathname === "/ide" || pathname.startsWith("/ide/")) return "/workspace/agent/?pane=files";
+  if (pathname === "/workspace/ide" || pathname.startsWith("/workspace/ide/")) {
+    return "/workspace/agent/?pane=files";
+  }
+  if (pathname === "/workspace/access" || pathname.startsWith("/workspace/access/")) return "/workspace/";
+  return null;
+}
+
 export function tryServeStatic(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -55,6 +65,12 @@ export function tryServeStatic(
 ): boolean {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (isApiPath(url.pathname)) return false;
+  const retired = retiredTarget(url.pathname);
+  if (retired) {
+    res.writeHead(302, { location: retired, "cache-control": "no-store" });
+    res.end();
+    return true;
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
     res.end("方法不被允许");

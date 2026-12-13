@@ -57,7 +57,15 @@ import { renderMarkdown } from "../../lib/markdown";
         <div class="person"><b>电话</b><span>${esc(c.phone || "")}</span></div>
         <div class="person"><b>邮箱</b><span>${esc(c.email || "—")}</span></div>
         <div class="person"><b>账号</b><span>${esc(c.account || "")}</span></div>`;
-      $("folders").innerHTML = (c.folders || []).map((f) => `<span class="tag">${esc(f)}</span>`).join("") || '<span class="small muted">暂无文件夹</span>';
+      const folders = c.folders || [];
+      $("folders").innerHTML = folders.length
+        ? folders.map((f, i) => `<button class="folder-btn" type="button" data-folder="${i}">${esc(f)}</button>`).join("")
+        : '<span class="small muted">还没有文件夹</span>';
+      $("folders").onclick = (event) => {
+        const button = event.target.closest("[data-folder]");
+        if (!button) return;
+        openFolder(folders[Number(button.dataset.folder)], button);
+      };
 
       await loadOrders();
       await loadTurns();
@@ -76,9 +84,44 @@ import { renderMarkdown } from "../../lib/markdown";
       .forEach((b) => b.addEventListener("click", () => send(b.dataset.q)));
   }
 
+  let folderOrders = [];
+  let folderChats = [];
+
+  function openFolder(name, button) {
+    document.querySelectorAll(".folder-btn").forEach((el) => el.classList.toggle("on", el === button));
+    const view = $("folder-view");
+    view.hidden = false;
+    const cards = folderCards(name);
+    view.innerHTML = cards.length
+      ? `<p class="small muted" style="margin:0 0 6px">${esc(name)}</p>` + cards.join("")
+      : `<p class="small muted" style="margin:0">${esc(name)}里还没有文件。</p>`;
+  }
+
+  function folderCards(name) {
+    if (name.includes("订单")) {
+      return folderOrders.map(
+        (o) => `<article><b>${esc(o.id || "")}</b><span>${esc(o.productName || "")} · ${esc(o.stageName || "")} · ${esc(o.statusLabel || o.status || "")}</span></article>`
+      );
+    }
+    if (name.includes("售后")) {
+      return folderOrders.flatMap((o) =>
+        (o.workOrders || []).map(
+          (w) => `<article><b>${esc(o.id || "")}</b><span>${esc(w.status || "")}${w.remark ? " · " + esc(w.remark) : ""}</span></article>`
+        )
+      );
+    }
+    if (name.includes("沟通")) {
+      return folderChats.map(
+        (c) => `<article><b>${esc(c.question || "")}</b><span>${esc(String(c.answer || "").split("（未调用模型：")[0]).slice(0, 160)}</span></article>`
+      );
+    }
+    return [];
+  }
+
   async function loadOrders() {
     const data = await get("/api/v1/me/orders");
     const list = data.data || [];
+    folderOrders = list;
     if (!list.length) {
       $("bills").innerHTML = '<p class="small muted" style="margin:0">还没有账单。</p>';
       $("orders").innerHTML = '<p class="small muted" style="margin:0">名下暂时没有在办订单。有询价或新单，销售会在这里帮你建。</p>';
@@ -141,6 +184,7 @@ import { renderMarkdown } from "../../lib/markdown";
     try {
       const data = await get("/api/v1/me/chats");
       const list = data.data || [];
+      folderChats = list;
       if (!list.length) {
         $("history").innerHTML = '<p class="small muted" style="margin:0">还没有记录。你在下面问一句就会留在这里。</p>';
         return;

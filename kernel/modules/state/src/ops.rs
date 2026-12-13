@@ -367,6 +367,21 @@ pub struct NewOrder {
     pub by: String,
 }
 
+fn fresh_order_id(s: &AppState) -> String {
+    let mut id = id_now("P");
+    if !s.orders.iter().any(|o| o.id == id) {
+        return id;
+    }
+    let tail = now_ms().rem_euclid(1000);
+    id = format!("{id}{tail:03}");
+    let mut n = 2u32;
+    while s.orders.iter().any(|o| o.id == id) && n < 50 {
+        id = format!("{}{:03}{n}", id_now("P"), now_ms().rem_euclid(1000));
+        n += 1;
+    }
+    id
+}
+
 pub fn create(s: &mut AppState, input: NewOrder) -> Order {
     let NewOrder {
         customer,
@@ -395,7 +410,7 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
     let first = s.flow.first().cloned();
     let amount = unit_price * qty;
     let order = Order {
-        id: id_now("P"),
+        id: fresh_order_id(s),
         customer,
         customer_id,
         contact,

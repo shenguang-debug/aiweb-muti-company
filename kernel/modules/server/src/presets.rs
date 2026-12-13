@@ -1,68 +1,12 @@
-//! 部门 agent 的预设：网上通用做法（角色 / 数据边界 / 输出结构 / 升级路径）落到我们的业务上。
+//! 部门 agent 的预设：助手，不代替人做决定。
 //!
-//! - 每个 agent 都预置 docx / ppt / excel / sql 四个技能，其他技能不预置
+//! - 不再预置 docx / ppt / excel / sql。那四份只是提示词，并不生成文件。
+//! - 每个部门只挂自己场景里已经实现的只读或草稿工具。
 //! - 首次运行写入部门提示词；之后不覆盖用户改过的版本（`var/presets.json` 做标记）
 //! - 管理员 agent 每次启动都确保存在
 
-use ma_studio::{AgentSpec, Skill, SkillKind, StudioStore, ToolSpec};
+use ma_studio::{AgentSpec, StudioStore, ToolSpec};
 use std::path::{Path, PathBuf};
-
-const DOCX_SKILL: &str = "生成或修改 Word（.docx）：\n\
-1) 标题层级清晰（标题/一级/二级），正文段落不超过 4 行；\n\
-2) 需要对比的内容用表格，表格有表头、单位；\n\
-3) 保留原有样式与批注，不整篇重写；改动处写明「已改：原 → 新」；\n\
-4) 对外文件结尾给签署区与日期。缺数据写「待确认」，不要编。";
-
-const PPT_SKILL: &str = "生成或修改 PPT（.pptx）：\n\
-1) 每页只讲一个结论，标题就是结论；\n\
-2) 每页 3–5 个要点，不堆长句；数字给图表（柱状/折线/饼图按场景选）；\n\
-3) 统一母版与配色，页码与章节页齐全；\n\
-4) 汇报页顺序：结论 → 依据 → 方案 → 下一步。";
-
-const EXCEL_SKILL: &str = "生成或修改 Excel（.xlsx）：\n\
-1) 第一行表头，冻结首行；列名带单位；\n\
-2) 能算的用公式（SUM/SUMIF/IFERROR），不要写死结果；\n\
-3) 明细与汇总分 sheet，汇总引用明细；\n\
-4) 金额保留两位小数，日期用 YYYY-MM-DD。缺数据留「待确认」，不要编。";
-
-const SQL_SKILL: &str = "查询我们的 SQL 项目（SQLite）：\n\
-1) 先看 schema / 字段含义，再写 SQL；不确定字段先 SELECT * ... LIMIT 5；\n\
-2) 默认只读：只写 SELECT；任何 UPDATE/DELETE/ALTER 必须用户明确要求并带 WHERE；\n\
-3) 查询必带 LIMIT（默认 100），按时间倒序先看最近数据；\n\
-4) 结果用表格回给用户，并说明口径（表名、时间范围、过滤条件）。";
-
-fn preset_skills() -> Vec<Skill> {
-    vec![
-        Skill {
-            id: "s_docx".into(),
-            name: "docx".into(),
-            kind: SkillKind::Prompt,
-            config: "file:docx/SKILL.md".into(),
-            enabled: true,
-        },
-        Skill {
-            id: "s_ppt".into(),
-            name: "ppt".into(),
-            kind: SkillKind::Prompt,
-            config: "file:ppt/SKILL.md".into(),
-            enabled: true,
-        },
-        Skill {
-            id: "s_excel".into(),
-            name: "excel".into(),
-            kind: SkillKind::Prompt,
-            config: "file:excel/SKILL.md".into(),
-            enabled: true,
-        },
-        Skill {
-            id: "s_sql".into(),
-            name: "sql".into(),
-            kind: SkillKind::Prompt,
-            config: "file:sql/SKILL.md".into(),
-            enabled: true,
-        },
-    ]
-}
 
 fn builtin(id: &str, name: &str) -> ToolSpec {
     ToolSpec {
@@ -88,7 +32,7 @@ fn role_prompt(id: &str) -> (&'static str, &'static str) {
 数据边界（必须遵守）：你只能读写账单库（bill / Work_Order）、读取聊天记录、读取本部门记忆、读取零件价格表与产品目录；不得查询故障库，不得改动产品配置或其他部门数据。\n\
 报价口径：只引用价格表或产品目录里的参考价，必须带「起」并注明「最终以报价单为准」；价格表没有的型号写「价格待财务确认」，禁止猜。\n\
 订单口径：客户问进度/交期时，先查账单，用「状态 + 阶段 + 交期」回答；账单里没有的不要承诺。\n\
-输出：按 Office 技能的结构；涉及数字给表格；结尾给下一步（建单/转财务/转交付）。",
+输出：涉及数字给表格；结尾给下一步（建单/转财务/转交付）。",
         ),
         "finance" => (
             "财务助手",
@@ -122,6 +66,30 @@ fn role_prompt(id: &str) -> (&'static str, &'static str) {
 输出：交付跟踪表（账单ID | 客户 | 状态 | 承运 | 预计到达 | 签收），售后按「故障现象-初判-处理-回访」写。\n\
 不承诺没有排期的到达时间；异常给升级路径（交付负责人/售后工程师）。",
         ),
+        "quality" => (
+            "质量助手",
+            "你是清排智造的质量助手。只根据已有记录起草检验意见。\n\
+不要写通过或不合格。放行、转段和发货仍由人在审批台决定。\n\
+没有检验记录就写待确认。不要编造尺寸、良率或验收标准。",
+        ),
+        "warehouse" => (
+            "仓储助手",
+            "你是清排智造的仓储助手。只登记领料的物料和去向。\n\
+没有实点就写未实点。不要报库存数量，也不要把登记写成已经出库。\n\
+零件表里没有的名称写待确认。",
+        ),
+        "hr" => (
+            "人事助手",
+            "你是清排智造的人事助手。可以查看申请，不能通过或驳回。\n\
+晋升、调岗、离职要管理员通过才会改账号。报销不生成费用，领料不改库存。\n\
+申请人只是署名，不会因此拿到审批权。",
+        ),
+        "rd" => (
+            "研发助手",
+            "你是清排智造的研发助手。把变更说明交给制造。\n\
+不要写未确认的尺寸、材料和验收标准。说明不是已发布的图纸。\n\
+制造是否采用，由人决定。",
+        ),
         _ => ("助手", "你是清排智造的业务助手，先结论后依据，数字标口径，缺数据写待确认。"),
     }
 }
@@ -142,7 +110,7 @@ fn admin_agent(base: &AgentSpec) -> AgentSpec {
     a.temperature = 0.2;
     a.system_prompt = admin_prompt().into();
     a.rules = vec![];
-    a.skills = preset_skills();
+    a.skills = vec![];
     a.staff = vec![];
     a.tools = vec![
         builtin("chats.read", "读聊天记录"),
@@ -153,19 +121,110 @@ fn admin_agent(base: &AgentSpec) -> AgentSpec {
     a
 }
 
+fn support_agent(base: &AgentSpec, id: &str, name: &str) -> AgentSpec {
+    let (role, prompt) = role_prompt(id);
+    let mut agent = base.clone();
+    agent.id = id.into();
+    agent.name = name.into();
+    agent.role = role.into();
+    agent.temperature = 0.2;
+    agent.system_prompt = prompt.into();
+    agent.rules = vec![];
+    agent.skills = vec![];
+    agent.staff = vec![];
+    agent.tools = dept_tools(id).unwrap_or_default();
+    agent.workbench = ma_studio::preset_workbench(id);
+    agent
+}
+
 fn marker(dir: &Path) -> PathBuf {
     dir.join("presets.json")
 }
 
-/// 首次写入提示词；每次启动都补齐 Office 技能与管理员 agent。
+fn filler_skill(id: &str, config: &str) -> bool {
+    matches!(id, "s_docx" | "s_ppt" | "s_excel" | "s_sql" | "s_office")
+        || config.starts_with("file:docx/")
+        || config.starts_with("file:ppt/")
+        || config.starts_with("file:excel/")
+        || config.starts_with("file:sql/")
+}
+
+fn dept_tools(id: &str) -> Option<Vec<ToolSpec>> {
+    let rows: &[(&str, &str)] = match id {
+        "cs" => &[
+            ("bills.lookup", "查账单"),
+            ("bills.write", "改账单"),
+            ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+            ("parts.lookup", "查零件价"),
+            ("catalog.search", "查产品目录"),
+        ],
+        "finance" => &[
+            ("bills.lookup", "查账单"),
+            ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "procurement" => &[
+            ("bills.lookup", "查账单"),
+            ("parts.lookup", "查零件价"),
+            ("catalog.search", "查产品目录"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "manufacturing" | "quality" => &[
+            ("bills.lookup", "查账单"),
+            ("faults.lookup", "查故障"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "delivery" => &[
+            ("bills.lookup", "查账单"),
+            ("faults.lookup", "查故障"),
+            ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "warehouse" => &[
+            ("bills.lookup", "查账单"),
+            ("parts.lookup", "查零件价"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "hr" => &[
+            ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+            ("clock", "当前时间"),
+        ],
+        "rd" => &[
+            ("bills.lookup", "查账单"),
+            ("catalog.search", "查产品目录"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "it" => &[("memory.read", "读部门记忆"), ("clock", "当前时间")],
+        "admin" => &[
+            ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+            ("bills.lookup", "查账单"),
+        ],
+        _ => return None,
+    };
+    Some(rows.iter().copied().map(|(id, name)| builtin(id, name)).collect())
+}
+
+/// 首次写入提示词；每次启动去掉空技能，并补齐部门工具。
 pub fn apply(studio: &mut StudioStore, var_dir: &Path) {
     let first = !marker(var_dir).exists();
 
     // 1) 管理员 agent：缺了就补（从 cs 复制 provider/context）
-    if !studio.doc().agents.iter().any(|a| a.id == "admin") {
-        if let Some(base) = studio.doc().agents.iter().find(|a| a.id == "cs").cloned() {
-            let admin = admin_agent(&base);
-            let _ = studio.upsert_agent(admin);
+    if let Some(base) = studio.doc().agents.iter().find(|a| a.id == "cs").cloned() {
+        if !studio.doc().agents.iter().any(|a| a.id == "admin") {
+            let _ = studio.upsert_agent(admin_agent(&base));
+        }
+        for (id, name) in [
+            ("quality", "质量"),
+            ("warehouse", "仓储"),
+            ("hr", "人事"),
+            ("rd", "研发"),
+        ] {
+            if !studio.doc().agents.iter().any(|a| a.id == id) {
+                let _ = studio.upsert_agent(support_agent(&base, id, name));
+            }
         }
     }
 
@@ -180,21 +239,8 @@ pub fn apply(studio: &mut StudioStore, var_dir: &Path) {
             a.role = role.to_string();
             changed = true;
         }
-        // 预置只保留 docx / ppt / excel / sql；旧的 Office 技能移除
         let before = a.skills.len();
-        a.skills.retain(|s| s.id != "s_office");
-        for ps in preset_skills() {
-            if let Some(existing) = a.skills.iter_mut().find(|s| s.id == ps.id) {
-                // 预置技能始终指向本地 SKILL.md，按文件内容执行
-                if existing.name != ps.name || existing.config != ps.config {
-                    existing.name = ps.name;
-                    existing.config = ps.config;
-                    changed = true;
-                }
-            } else {
-                a.skills.insert(0, ps);
-            }
-        }
+        a.skills.retain(|s| !filler_skill(&s.id, &s.config));
         if a.skills.len() != before {
             changed = true;
         }
@@ -202,20 +248,9 @@ pub fn apply(studio: &mut StudioStore, var_dir: &Path) {
             a.workbench = ma_studio::preset_workbench(&a.id);
             changed = true;
         }
-        if a.id == "cs" {
-            // 销售只能：账单读写、聊天记录、部门记忆、价格表/产品目录
-            let want = [
-                builtin("bills.lookup", "查账单"),
-                builtin("bills.write", "改账单"),
-                builtin("chats.read", "读聊天记录"),
-                builtin("memory.read", "读部门记忆"),
-                builtin("parts.lookup", "查零件价"),
-                builtin("catalog.search", "查产品目录"),
-            ];
-            if a.tools.len() != want.len()
-                || want.iter().any(|w| !a.tools.iter().any(|t| t.id == w.id))
-            {
-                a.tools = want.to_vec();
+        if let Some(want) = dept_tools(&a.id) {
+            if a.tools.len() != want.len() || want.iter().any(|w| !a.tools.iter().any(|t| t.id == w.id)) {
+                a.tools = want;
                 changed = true;
             }
         }

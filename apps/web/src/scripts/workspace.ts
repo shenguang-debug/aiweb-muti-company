@@ -13,15 +13,23 @@ if (session && session.role === 'employee') {
 }
 
 const palette: Record<string, { soft: string; color: string }> = {
+  admin: { soft: '#e7f1ec', color: '#1c6b52' },
   cs: { soft: '#f6ecdd', color: '#9a6a2a' },
   finance: { soft: '#e9f1eb', color: '#2a5b46' },
   procurement: { soft: '#eceaf5', color: '#5b4b9a' },
   manufacturing: { soft: '#e7eef8', color: '#335e91' },
   delivery: { soft: '#f8e9e6', color: '#9a4438' },
+  quality: { soft: '#e7f1ec', color: '#1c6b52' },
+  warehouse: { soft: '#f4efe4', color: '#6a5a32' },
+  hr: { soft: '#e7eef2', color: '#3d5c6e' },
+  rd: { soft: '#eceef8', color: '#3f4f86' },
 };
 
 const sideWrap = qs<HTMLElement>('[data-side-agents]');
-const activeAgent = document.body.dataset.agent;
+const queryAgent = new URLSearchParams(location.search).get('id');
+const activeAgent =
+  queryAgent ||
+  (session?.role === 'employee' && !session.deptId && location.pathname.includes('/workspace/agent') ? 'admin' : document.body.dataset.agent);
 const local = state.load();
 const deptScope = session?.role === 'employee' ? session.deptId : undefined;
 
@@ -41,6 +49,13 @@ function setCount(n: number) {
 
 async function loadSideAgents() {
   if (!sideWrap) return;
+  // 管理员没有部门。侧栏只留管理工作台，不把各部门助手再堆一份。
+  if (session?.role === 'employee' && !session.deptId) {
+    sideWrap.hidden = false;
+    sideWrap.innerHTML = agentHtml({ id: 'admin', name: '管理员', role: '管理工作台', short: '管' });
+    setCount(1);
+    return;
+  }
   try {
     const res = await fetch('/api/v1/agents', { credentials: 'same-origin' });
     if (res.status === 401) {
@@ -115,12 +130,24 @@ void loadSideAgents();
 void loadBadges();
 
 const settingsBtn = qs<HTMLButtonElement>('[data-settings]');
-const settingsPanel = qs<HTMLElement>('[data-settings-panel]');
+const settingsModal = qs<HTMLElement>('[data-settings-modal]');
+const opsModal = qs<HTMLElement>('[data-ops-modal]');
+
+function setDialog(modal: HTMLElement | null, open: boolean) {
+  if (!modal) return;
+  modal.hidden = !open;
+  modal.classList.toggle('is-on', open);
+  modal.querySelector('.modal-card')?.classList.toggle('is-on', open);
+}
 
 function setSettingsOpen(open: boolean) {
-  if (!settingsPanel || !settingsBtn) return;
-  settingsPanel.hidden = !open;
-  settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  setDialog(settingsModal, open);
+  settingsBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) opsModal && setDialog(opsModal, false);
+}
+
+function setOpsOpen(open: boolean) {
+  setDialog(opsModal, open);
 }
 
 const homeSelect = qs<HTMLSelectElement>('[data-set-home]');
@@ -162,6 +189,20 @@ async function paintAccount() {
   }
 }
 
+type OpsLog = { at: string; message: string; dept?: string };
+type OpsFeedback = { at: string; title: string; detail?: string; dept?: string };
+
+function ownRows<T extends { dept?: string }>(rows: T[]): T[] {
+  const dept = auth.get()?.deptId;
+  if (!dept) return rows;
+  return rows.filter((row) => row.dept === dept);
+}
+
+function opsLine(at: string, text: string): string {
+  const when = at.length >= 16 ? at.slice(5, 16).replace('T', ' ') : at;
+  return `<div class="ops-row"><span>${esc(when)}</span>${esc(text)}</div>`;
+}
+
 async function paintOps() {
   const logs = qs('[data-set-logs]');
   const sent = qs('[data-set-feedback-list]');
@@ -171,37 +212,51 @@ async function paintOps() {
       if (logs) logs.textContent = '日志还读不到';
       return;
     }
-    const body = (await response.json()) as {
-      logs?: Array<{ at: string; message: string }>;
-      feedback?: Array<{ at: string; title: string }>;
-    };
+    const body = (await response.json()) as { logs?: OpsLog[]; feedback?: OpsFeedback[] };
+    const dept = auth.get()?.deptId;
+    const scope = qs('[data-ops-scope]');
+    if (scope) scope.textContent = dept ? '本部门日志' : '全部日志';
+    const logRows = ownRows(body.logs ?? []);
+    const feedbackRows = ownRows(body.feedback ?? []);
     if (logs) {
-      const rows = body.logs ?? [];
-      logs.textContent = rows.length ? rows.slice(0, 8).map((row) => `${row.at.slice(5, 16)} ${row.message}`).join('\n') : '还没有日志';
+      logs.innerHTML = logRows.length ? logRows.map((row) => opsLine(row.at, row.message)).join('') : '<p class="ops-empty">这个部门还没有日志。</p>';
     }
     if (sent) {
-      const rows = body.feedback ?? [];
-      sent.textContent = rows.length ? rows.slice(0, 4).map((row) => row.title).join(' · ') : '';
+      sent.innerHTML = feedbackRows.length
+        ? feedbackRows.map((row) => opsLine(row.at, row.detail ? `${row.title}：${row.detail}` : row.title)).join('')
+        : '<p class="ops-empty">还没有发给 IT 的反馈。</p>';
     }
   } catch {
     if (logs) logs.textContent = '日志还读不到';
   }
 }
 
-settingsBtn?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  const open = settingsPanel?.hidden !== false;
-  if (open) {
-    void paintAccount();
-    void paintOps();
-  }
-  setSettingsOpen(open);
+settingsBtn?.addEventListener('click', () => {
+  void paintAccount();
+  setSettingsOpen(true);
 });
+
+qsa('[data-settings-close]').forEach((btn) => btn.addEventListener('click', () => setSettingsOpen(false)));
+
+qs('[data-open-ops]')?.addEventListener('click', () => {
+  setSettingsOpen(false);
+  setOpsOpen(true);
+  void paintOps();
+});
+
+qsa('[data-ops-close]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    setOpsOpen(false);
+    setSettingsOpen(true);
+  }),
+);
 
 qs<HTMLFormElement>('[data-set-feedback]')?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget as HTMLFormElement;
+  const note = qs('[data-ops-note]');
   const data = new FormData(form);
+  if (note) note.textContent = '';
   try {
     const response = await fetch('/api/ops/feedback', {
       method: 'POST',
@@ -210,12 +265,12 @@ qs<HTMLFormElement>('[data-set-feedback]')?.addEventListener('submit', async (ev
       body: JSON.stringify({ title: String(data.get('title') || ''), detail: String(data.get('detail') || '') }),
     });
     const body = (await response.json().catch(() => null)) as { message?: string } | null;
-    if (!response.ok) throw new Error(body?.message || '反馈没有记下');
+    if (!response.ok) throw new Error(body?.message || '反馈没有发给 IT');
     form.reset();
+    if (note) note.textContent = '已发给 IT。';
     void paintOps();
   } catch (error) {
-    const logs = qs('[data-set-logs]');
-    if (logs) logs.textContent = (error as Error).message;
+    if (note) note.textContent = (error as Error).message;
   }
 });
 
@@ -245,16 +300,23 @@ rememberInput?.addEventListener('change', () => {
   }).catch(() => {});
 });
 
-document.addEventListener('click', (event) => {
-  if (!settingsPanel || settingsPanel.hidden) return;
-  const target = event.target as Node;
-  if (settingsPanel.contains(target) || settingsBtn?.contains(target)) return;
-  setSettingsOpen(false);
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (opsModal && !opsModal.hidden) {
+    setOpsOpen(false);
+    setSettingsOpen(true);
+    return;
+  }
+  if (settingsModal && !settingsModal.hidden) setSettingsOpen(false);
 });
 
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') setSettingsOpen(false);
-});
+function stampDates() {
+  document.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="time"], input[type="datetime-local"]').forEach((el) => {
+    el.lang = 'en-CA';
+  });
+}
+stampDates();
+new MutationObserver(stampDates).observe(document.body, { childList: true, subtree: true });
 
 qsa('[data-logout]').forEach((btn) =>
   btn.addEventListener('click', async () => {

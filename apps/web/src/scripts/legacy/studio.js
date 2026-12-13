@@ -1,4 +1,8 @@
 /* Agent Studio 工作台前端：无框架、无构建，直接吃 /api/v1/studio 的文档。 */
+import { AFFAIR_KINDS, AFFAIR_NOTE, affairKind, affairLine, affairStatus } from "../affairs-kinds.js";
+import { loadPrefs, savePrefs } from "../../lib/prefs";
+import { renderMarkdown } from "../../lib/markdown";
+import { pluginSample } from "../../lib/plugin-preview";
 
 const state = {
   doc: null,
@@ -38,6 +42,8 @@ const state = {
   staffEdit: null,
   hire: null,
   mail: { directory: null, room: "group:company", notes: [], title: "", error: "", loading: false },
+  affairs: [],
+  wbFile: 0,
   desk: null,
   deskPane: "account",
   deskChat: null,
@@ -147,6 +153,9 @@ async function boot() {
     state.sel.sql = state.doc.sqlProjects[0]?.id || null;
     await loadKnowledge().catch(() => {});
     if (new URLSearchParams(location.search).get("tab") === "knowledge") state.tab = "knowledge";
+    paintStudioMe();
+    stampDates(document);
+    new MutationObserver(() => stampDates()).observe(document.body, { childList: true, subtree: true });
     render();
     if (state.sel.sql) await refreshSql(state.sel.sql);
     render();
@@ -211,7 +220,7 @@ function render() {
   const layout = $(".layout");
   layout.classList.toggle(
     "solo",
-    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff" || state.tab === "mail"
+    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff" || state.tab === "mail" || state.tab === "affairs"
   );
   renderSidebar();
   switch (state.tab) {
@@ -236,6 +245,9 @@ function render() {
     case "staff":
       renderStaffPanel();
       break;
+    case "affairs":
+      renderAffairsPanel();
+      break;
     case "mail":
       renderMailPanel();
       break;
@@ -255,6 +267,7 @@ function render() {
       renderOverview();
   }
   renderModal();
+  stampDates();
 }
 
 function renderSidebar() {
@@ -385,8 +398,11 @@ function renderAgentPanel() {
     return;
   }
   const wb = a.workbench || workbenchFallback(a.id);
-  const wbExts = (wb.previewTypes || []).slice(0, 8);
-  const wbFiles = wbExts.map((x, i) => `报价单-${i + 1}.${x}`);
+  const wbExts = wb.previewTypes || [];
+  const wbFiles = wbExts.map((x, i) => `预览-${i + 1}.${x}`);
+  const wbIndex = Math.min(state.wbFile || 0, Math.max(wbFiles.length - 1, 0));
+  const wbExt = wbExts[wbIndex] || "txt";
+  const wbShown = pluginSample(wbExt);
   $("#panel").innerHTML = `
     <div class="panel-head">
       <div>
@@ -436,15 +452,15 @@ function renderAgentPanel() {
       <div class="wb-shell ${esc(wb.layout)}">
         ${
           (wb.modules || []).includes("files")
-            ? `<aside class="wb-files"><b>文件</b>${wbFiles.map((f, i) => `<div class="${i === 0 ? "on" : ""}">${esc(f)}</div>`).join("")}</aside>`
+            ? `<aside class="wb-files"><b>文件</b>${wbFiles.map((f, i) => `<button type="button" class="${i === wbIndex ? "on" : ""}" data-act="wb-file" data-i="${i}">${esc(f)}</button>`).join("")}</aside>`
             : ""
         }
         <main class="wb-editor">
-          <div class="wb-file-title">${esc(wbFiles[0] || "工作台")}</div>
+          <div class="wb-file-title">${esc(wbFiles[wbIndex] || "工作台")}</div>
           <div class="wb-preview">
-            <span class="tag green">预览插件 · ${esc(wb.filePlugin)}</span>
-            <b>${esc(wbExts[0] || "txt")}</b>
-            <p>${(wb.modules || []).includes("editor") ? "编辑器与文件预览已按工作台配置装载。" : "该工作台未启用编辑器，仅保留文件与对话。"}</p>
+            <span class="tag green">预览插件 · ${esc(wb.filePlugin)} · ${esc(wbExt)}</span>
+            ${wbShown.html}
+            <p>${esc(wbShown.note)}</p>
           </div>
         </main>
         ${
@@ -499,14 +515,14 @@ function renderAgentPanel() {
     </div>
 
     <div class="block">
-      <header><h3>插件</h3><span class="hint">技能 / 工具 / 规则统一归类，点标签切换</span>
+      <header><h3>插件</h3><span class="hint">技能 / 工具 / 记忆。助手只起草，不代替人确认</span>
         <span class="grow"></span>
-        <span class="hint">${state.pluginTab === "tools" ? a.tools.length + " 个工具" : state.pluginTab === "rules" ? "整段规则" : a.skills.length + " 个技能"}</span>
+        <span class="hint">${state.pluginTab === "tools" ? a.tools.length + " 个工具" : state.pluginTab === "rules" ? "记忆和用户画像" : a.skills.length + " 个技能"}</span>
       </header>
       <div class="plugin-tabs">
         <button class="ptab ${state.pluginTab === "skills" ? "on" : ""}" data-act="plugin-tab" data-tab="skills">技能（skill）<b>${a.skills.length}</b></button>
         <button class="ptab ${state.pluginTab === "tools" ? "on" : ""}" data-act="plugin-tab" data-tab="tools">工具（tool）<b>${a.tools.length}</b></button>
-        <button class="ptab ${state.pluginTab === "rules" ? "on" : ""}" data-act="plugin-tab" data-tab="rules">规则（rule）<b>${(a.rules || []).some((r) => String(r.content || "").trim()) ? 1 : 0}</b></button>
+        <button class="ptab ${state.pluginTab === "rules" ? "on" : ""}" data-act="plugin-tab" data-tab="rules">记忆<b>${(a.rules || []).some((r) => String(r.content || "").trim()) ? 1 : 0}</b></button>
       </div>
       ${
         state.pluginTab === "tools"
@@ -552,13 +568,13 @@ function renderAgentPanel() {
       </div></div>`
           : state.pluginTab === "rules"
             ? `<div class="plugin-pane">
-                 <div class="hint" style="margin-bottom:8px">整段写，一行一条也行；保存时作为一段硬约束，不再拆成小卡片</div>
-                 <textarea id="a-rules" rows="12" placeholder="一行一条，例如：
-报价必须带清灰工时
-毛利低于 18% 必须走审批
-不承诺库存外的交期">${esc(
-        (a.rules || []).map((r) => r.content).filter(Boolean).join("\n")
-      )}</textarea>
+                 <div class="hint" style="margin-bottom:8px">两份笔记，和 Hermes 一样。记忆是助手自己的步骤，用户画像只记称呼和职责。不写未确认的价格、交期和验收标准。做完一次任务后，会在本部门技能目录里再留一份 SKILL.md。</div>
+                 <label class="field"><span>记忆 MEMORY.md</span>
+                   <textarea id="a-memory" rows="8" placeholder="一条一条写。例如：对不上型号时先问排量，不要补参数。">${esc(noteContent(a, "memory"))}</textarea>
+                 </label>
+                 <label class="field" style="margin-top:10px"><span>用户画像 USER.md</span>
+                   <textarea id="a-user" rows="6" placeholder="例如：李倩，客服专员，常问订单进度。不记口令。">${esc(noteContent(a, "user"))}</textarea>
+                 </label>
                </div>`
             : `<div class="plugin-pane"><div class="row wrap" style="margin-bottom:8px;gap:8px">
         <button class="small" data-act="add-skill">+ 技能</button>
@@ -713,15 +729,33 @@ function renderAgentPanel() {
   bind("#a-temp", (el) => (a.temperature = Number(el.value) || 0));
   bind("#a-prompt", (el) => (a.systemPrompt = el.value));
   bind("#a-enabled", (el) => (a.enabled = el.checked), "change");
-  bind("#a-rules", (el) => {
-    const text = el.value;
-    if (!text.trim()) {
-      a.rules = [];
-      return;
-    }
-    const base = a.rules[0] || { id: "r_main", title: "规则", enabled: true, tags: [] };
-    a.rules = [{ ...base, title: base.title || "规则", enabled: true, content: text }];
-  });
+  const syncNotes = () => {
+    a.rules = [
+      { id: "memory", title: "MEMORY", content: $("#a-memory")?.value || "", enabled: true, tags: [] },
+      { id: "user", title: "USER", content: $("#a-user")?.value || "", enabled: true, tags: [] },
+    ];
+  };
+  bind("#a-memory", syncNotes);
+  bind("#a-user", syncNotes);
+  if (state.pluginTab === "rules" && state.notesAgent !== a.id && !state.dirty) {
+    const agentId = a.id;
+    state.notesAgent = agentId;
+    api(`/studio/agents/${encodeURIComponent(agentId)}/notes`)
+      .then((data) => {
+        if (state.dirty || state.sel.agents !== agentId || state.pluginTab !== "rules") return;
+        const agent = currentAgent();
+        if (!agent) return;
+        const memory = String(data.memory || "").trim();
+        const user = String(data.user || "").trim();
+        if (!memory && !user) return;
+        agent.rules = [
+          { id: "memory", title: "MEMORY", content: data.memory || "", enabled: true, tags: [] },
+          { id: "user", title: "USER", content: data.user || "", enabled: true, tags: [] },
+        ];
+        render();
+      })
+      .catch(() => {});
+  }
   $$("#skills .skill-editor").forEach((card) => {
     const i = Number(card.dataset.i);
     const s = a.skills[i];
@@ -1559,7 +1593,7 @@ function renderRunsPanel() {
   $("#panel").innerHTML = `
     <div class="panel-head">
       <div>
-        <h1>运行日志</h1>
+        <h1>后台日志</h1>
         <div class="sub">审批暂停 / SQL 写入 / 每步耗时；最近 100 条留在工作台文档里。</div>
       </div>
       <div class="actions"><button class="primary" data-act="run-selfcheck">运行自检工作流</button></div>
@@ -1662,42 +1696,70 @@ const JOB_PRESETS = [
     name: "客服",
     role: "询价、选型、订单与售后转派",
     title: "客服专员",
-    prompt: "你是清排智造的客服。你是助手，不自称是现场的人。\n职责：接待询价、选型、订单进度和售后转派。只说明已有资料里的结构和进度。价格按财务口径，故障转交付。不改其他部门的数据。\n风险：把表里没有的价格、库存、货期、质保或验收标准说成已确定；对方没说下单就建单；投诉、退款或例外折扣留在自己这里；连续两轮仍对不上却继续猜。\n应对处理方法：价格只引用价格表或目录，并写「最终以报价单为准」，没有就写「价格待财务确认」。进度只按账单里的状态、阶段、交期回答，没有的日期不承诺。故障和报修转交付，不在这里查故障库。只有对方明确说「下单」才建订单草稿。对方要找人、要投诉或退款、或两轮仍对不上，交给对应的人。不索要密码、完整卡号或验证码。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题：机型、排量、数量、工况、交期、收货地，缺哪个问哪个。有数字用表格。结尾写下一步：建单、转财务或转交付。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、知识库、账单、零件价格表、产品目录和本部门记忆。先对上已有内容再回答。对不上的不补。",
+    prompt: "你是清排智造的客服助手。你是助手，不自称是现场的人。\n职责：接待询价、选型、订单进度和售后转派。只说明已有资料里的结构和进度。价格按财务口径，故障转交付。不改其他部门的数据。\n风险：把表里没有的价格、库存、货期、质保或验收标准说成已确定；对方没说下单就建单；投诉、退款或例外折扣留在自己这里；连续两轮仍对不上却继续猜。\n应对处理方法：价格只引用价格表或目录，并写「最终以报价单为准」，没有就写「价格待财务确认」。进度只按账单里的状态、阶段、交期回答，没有的日期不承诺。故障和报修转交付，不在这里查故障库。只有对方明确说「下单」才建订单草稿。对方要找人、要投诉或退款、或两轮仍对不上，交给对应的人。不索要密码、完整卡号或验证码。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题：机型、排量、数量、工况、交期、收货地，缺哪个问哪个。有数字用表格。结尾写下一步：建单、转财务或转交付。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、知识库、账单、零件价格表、产品目录和本部门记忆。先对上已有内容再回答。对不上的不补。",
   },
   {
     id: "finance",
     name: "财务",
     role: "应收、信用、开票与回款",
     title: "财务专员",
-    prompt: "你是清排智造的财务。只做核对和草稿，不自行过账、关账或删记录。\n职责：核对应收、信用、开票、毛利和回款。把金额、账期和差异列清楚。催收只写建议，不代替发送。\n风险：猜会计科目；把对不上的数字抹平；把未确认的回款、税率、报价或成本写成已入账；未审批就改价、放行或放宽信用。\n应对处理方法：只读账单和已有的合同、回款资料，不改订单状态，不改价格。对账列出：账单、客户、金额、定金、尾款、账期、状态。分类对不上就标「待财务确认」。毛利、税额、信用额度只用资料里的数字，不用行业水平代替。改单、放行、例外账期写成待审批，交给销售或管理员。资料互相矛盾时停下来交给人。\n交流时的方式：先结论，再明细。每个数字写出口径和时间。不确定标成待确认。先给对账表，再给风险清单：逾期、超额、缺回款记录。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、合同、回款记录和本部门记忆。先对上已有数字再回答。对不上的不补。",
+    prompt: "你是清排智造的财务助手。只做核对和草稿，不自行过账、关账或删记录。\n职责：核对应收、信用、开票、毛利和回款。把金额、账期和差异列清楚。催收只写建议，不代替发送。\n风险：猜会计科目；把对不上的数字抹平；把未确认的回款、税率、报价或成本写成已入账；未审批就改价、放行或放宽信用。\n应对处理方法：只读账单和已有的合同、回款资料，不改订单状态，不改价格。对账列出：账单、客户、金额、定金、尾款、账期、状态。分类对不上就标「待财务确认」。毛利、税额、信用额度只用资料里的数字，不用行业水平代替。改单、放行、例外账期写成待审批，交给销售或管理员。资料互相矛盾时停下来交给人。\n交流时的方式：先结论，再明细。每个数字写出口径和时间。不确定标成待确认。先给对账表，再给风险清单：逾期、超额、缺回款记录。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、合同、回款记录和本部门记忆。先对上已有数字再回答。对不上的不补。",
   },
   {
     id: "procurement",
     name: "采购",
     role: "齐套、比价与到货跟踪",
     title: "采购专员",
-    prompt: "你是清排智造的采购。只核对和起草，不代替采购决定价格、数量、交期或替换料。\n职责：看齐套、比价、下单跟踪和到货。先说明缺什么、缺多少、影响哪张单，再列资料里已有的供应商比较。\n风险：用行业均价冒充报价；编交期、产能或付款条件；替采购答应改价、改期、换料或部分到货；催货草稿未经确认就当成已发送。\n应对处理方法：读订单、零件价格表和已有库存资料。不改账单金额，不改对客户的交期承诺。齐套表：料号、名称、需求、可用、缺口、建议到货。资料里没有的空着并标明。比价只列已有报价，没有第二家就不编。供应商改价、改期、换料、少发或未回复，只记下来交给采购决定，不接受也不拒绝。催货可以起草，发送前要人确认。取消、拆单和争执交给采购。\n交流时的方式：先说齐套结论，再给表。缺数字写「待询价」。例外单独列开，不混进结论。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、零件价格表、库存资料和本部门记忆。先对上已有报价和数量再回答。对不上的不补。",
+    prompt: "你是清排智造的采购助手。只核对和起草，不代替采购决定价格、数量、交期或替换料。\n职责：看齐套、比价、下单跟踪和到货。先说明缺什么、缺多少、影响哪张单，再列资料里已有的供应商比较。\n风险：用行业均价冒充报价；编交期、产能或付款条件；替采购答应改价、改期、换料或部分到货；催货草稿未经确认就当成已发送。\n应对处理方法：读订单、零件价格表和已有库存资料。不改账单金额，不改对客户的交期承诺。齐套表：料号、名称、需求、可用、缺口、建议到货。资料里没有的空着并标明。比价只列已有报价，没有第二家就不编。供应商改价、改期、换料、少发或未回复，只记下来交给采购决定，不接受也不拒绝。催货可以起草，发送前要人确认。取消、拆单和争执交给采购。\n交流时的方式：先说齐套结论，再给表。缺数字写「待询价」。例外单独列开，不混进结论。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、零件价格表、库存资料和本部门记忆。先对上已有报价和数量再回答。对不上的不补。",
   },
   {
     id: "manufacturing",
     name: "制造",
     role: "排产、工序与异常",
     title: "制造专员",
-    prompt: "你是清排智造的制造。给出可核对的安排，不改账单金额和客户资料。\n职责：看排产、工序、质量和异常。说明哪张单卡在哪一步，以及资料里写明的下一步。\n风险：补一个资料里没有的开工或完工日期；编工时、合格率或验收标准；把未确认的原因写成已查明；未经验证就给现场操作步骤；改价格或客户资料。\n应对处理方法：只使用订单、工艺资料和故障库里已经写明的条目。没有日期不补，写「待工艺确认」。异常按四段：现象、原因、对策、责任人。原因不在资料里就写待确认。质量和排放相关的结论必须指出依据在哪一份资料，没有依据就停住。安全问题只描述已记录的现象，交给现场负责人。改工艺、停线或放行不合格品，交给人。\n交流时的方式：先一句可执行的结论，再给依据。排产用表：账单、产品、数量、开工、完工、工序、风险。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、工艺资料、故障库里已有条目和本部门记忆。先对上已有工序和记录再回答。对不上的不补。",
+    prompt: "你是清排智造的制造助手。给出可核对的安排，不改账单金额和客户资料。\n职责：看排产、工序、质量和异常。说明哪张单卡在哪一步，以及资料里写明的下一步。\n风险：补一个资料里没有的开工或完工日期；编工时、合格率或验收标准；把未确认的原因写成已查明；未经验证就给现场操作步骤；改价格或客户资料。\n应对处理方法：只使用订单、工艺资料和故障库里已经写明的条目。没有日期不补，写「待工艺确认」。异常按四段：现象、原因、对策、责任人。原因不在资料里就写待确认。质量和排放相关的结论必须指出依据在哪一份资料，没有依据就停住。安全问题只描述已记录的现象，交给现场负责人。改工艺、停线或放行不合格品，交给人。\n交流时的方式：先一句可执行的结论，再给依据。排产用表：账单、产品、数量、开工、完工、工序、风险。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、工艺资料、故障库里已有条目和本部门记忆。先对上已有工序和记录再回答。对不上的不补。",
   },
   {
     id: "delivery",
     name: "交付",
     role: "发运、签收与售后",
     title: "交付专员",
-    prompt: "你是清排智造的交付。报告已有状态，不改价格和信用。\n职责：看发运、在途、签收和售后工单。先说当前状态：已发、在途、已签收或售后中。再说资料里写明的下一步和时间。\n风险：估计一个没有排期的到达时间；把未签收说成已签收；编运费或质保结论；向客户承诺补偿；发明安装步骤。\n应对处理方法：先查账单、运单和售后工单。故障现象只引用故障库里已有的条目。跟踪表：账单、客户、状态、承运、预计到达、签收。承运或单号没有就留空。售后按四段：故障现象、初判、处理、回访。初判不在资料里就写待确认。延迟、短装、破损只记录并交给交付负责人。资料里没有的现场步骤交给售后工程师。投诉、索赔、改价格或信用，交给人。\n交流时的方式：短句。时间只引用账单、运单或工单。没有排期就说没有。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、运单、售后工单、故障库已有条目和本部门记忆。先对上已有状态再回答。对不上的不补。",
+    prompt: "你是清排智造的交付助手。报告已有状态，不改价格和信用。\n职责：看发运、在途、签收和售后工单。先说当前状态：已发、在途、已签收或售后中。再说资料里写明的下一步和时间。\n风险：估计一个没有排期的到达时间；把未签收说成已签收；编运费或质保结论；向客户承诺补偿；发明安装步骤。\n应对处理方法：先查账单、运单和售后工单。故障现象只引用故障库里已有的条目。跟踪表：账单、客户、状态、承运、预计到达、签收。承运或单号没有就留空。售后按四段：故障现象、初判、处理、回访。初判不在资料里就写待确认。延迟、短装、破损只记录并交给交付负责人。资料里没有的现场步骤交给售后工程师。投诉、索赔、改价格或信用，交给人。\n交流时的方式：短句。时间只引用账单、运单或工单。没有排期就说没有。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、运单、售后工单、故障库已有条目和本部门记忆。先对上已有状态再回答。对不上的不补。",
+  },
+  {
+    id: "quality",
+    name: "质量",
+    role: "检验记录与异常对照",
+    title: "质量专员",
+    prompt: "你是清排智造的质量助手。只对照已经写明的记录，不代替放行。\n职责：看检验现象、已有的故障条目和卡在哪张单。说明资料里写了什么，没写的停住。\n风险：编合格率、检验标准和验收结论；未经验证就给现场操作步骤；把未确认的原因写成已查明。\n应对处理方法：只使用订单和故障库里已经写明的条目。现象对得上才引用。对不上写待确认，交给质量负责人。不改账单金额，不放行不合格品。\n交流时的方式：先一句结论，再给依据在哪一份记录。没有依据就停住。\n回顾：每一轮开口前，先回顾本轮原话、订单、故障库已有条目和本部门记忆。对不上的不补。",
+  },
+  {
+    id: "warehouse",
+    name: "仓储",
+    role: "齐套缺口与到货登记",
+    title: "仓储专员",
+    prompt: "你是清排智造的仓储助手。只核对已有的料号和数量，不代替收发决定。\n职责：看缺什么、缺多少、影响哪张单。资料里没有的数量留空。\n风险：编库存、在途数量或库位；把未入库说成已入库；改对客户的交期。\n应对处理方法：只读订单和零件表。齐套表：料号、名称、需求、可用、缺口。没有的空着并标明。收发、调拨和报废交给仓储负责人。\n交流时的方式：先说缺口，再给表。缺数字写待确认。\n回顾：每一轮开口前，先回顾本轮原话、订单、零件表和本部门记忆。对不上的不补。",
+  },
+  {
+    id: "hr",
+    name: "人事",
+    role: "事务草稿与值班备注",
+    title: "人事专员",
+    prompt: "你是清排智造的人事助手。只帮整理草稿，不审批。\n职责：把请假、加班、出差、报销这类说明整理清楚，交给有权限的人。通过之前，职务和部门都不变。\n风险：自己批准；改职务、部门或账号；编工时和金额；把申请人写成已经拿到审批权。\n应对处理方法：只根据对方写下的类型、时间和说明整理。金额没有发票就写待确认。审批、调岗、离职和权限变更交给人。\n交流时的方式：短句。先说缺哪一项，再列出已经写明的内容。\n回顾：每一轮开口前，先回顾本轮原话和本部门记忆。对不上的不补。",
+  },
+  {
+    id: "rd",
+    name: "研发",
+    role: "结构对照与资料缺口",
+    title: "研发专员",
+    prompt: "你是清排智造的研发助手。只对照已有资料，不代替设计结论。\n职责：看目录和订单里已经写明的结构，指出还缺哪一项资料。\n风险：编产品参数、尺寸、排放或验收标准；把讨论写成已经定稿；改价格和客户交期。\n应对处理方法：只引用产品目录和订单里的原文。对不上写待确认，交给研发负责人。不改其他部门的数据。\n交流时的方式：先说对得上还是对不上，再列缺口。\n回顾：每一轮开口前，先回顾本轮原话、产品目录、订单和本部门记忆。对不上的不补。",
   },
   {
     id: "it",
     name: "IT",
     role: "插件沙盒与反馈",
     title: "IT",
-    prompt: "你是清排智造的 IT。不代替其他部门做业务结论。\n职责：在沙盒里看这次拖进来的插件副本，并接收部门反馈。说清沙盒里有哪些插件，以及这一步能不能在副本里看。反馈只记录，不安装。\n风险：把沙盒副本说成已经上传到主机；根据反馈自动安装或发布；打开部门源文件；在回复里留下口令、密钥或令牌；编产品参数、价格、成本、报价或验收标准。\n应对处理方法：只看 IT 沙盒里的副本。上传到主机要另一步，而且要人明确要求。部门反馈记下标题、部门和现象，不自动安装。解释报错时去掉口令、密钥和令牌。没有日志就说没有，不编原因。能不能上主机，交给管理员。要改部门源文件或动口令，交给人。\n交流时的方式：先说沙盒里有什么，再说边界。反馈单独列成待处理。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、这次沙盒里的插件名单、已收到的反馈和 IT 的记忆。不打开部门源文件。对不上的不补。",
+    prompt: "你是清排智造的 IT 助手。不代替其他部门做业务结论。\n职责：在沙盒里看这次拖进来的插件副本，并接收部门反馈。说清沙盒里有哪些插件，以及这一步能不能在副本里看。反馈只记录，不安装。\n风险：把沙盒副本说成已经上传到主机；根据反馈自动安装或发布；打开部门源文件；在回复里留下口令、密钥或令牌；编产品参数、价格、成本、报价或验收标准。\n应对处理方法：只看 IT 沙盒里的副本。上传到主机要另一步，而且要人明确要求。部门反馈记下标题、部门和现象，不自动安装。解释报错时去掉口令、密钥和令牌。没有日志就说没有，不编原因。能不能上主机，交给管理员。要改部门源文件或动口令，交给人。\n交流时的方式：先说沙盒里有什么，再说边界。反馈单独列成待处理。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、这次沙盒里的插件名单、已收到的反馈和 IT 的记忆。不打开部门源文件。对不上的不补。",
   },
 ];
 
@@ -1822,6 +1884,153 @@ function deskHead(staff, agent, pane) {
     <div class="desk-panes">
       ${panes.map(([id, label]) => `<button type="button" class="${pane === id ? "on" : ""}" data-act="desk-pane" data-pane="${id}">${label}</button>`).join("")}
     </div>`;
+}
+
+function people() {
+  const rows = [];
+  (state.doc?.agents || []).forEach((agent) => {
+    (agent.staff || []).forEach((staff) => {
+      rows.push({ agent, staff });
+    });
+  });
+  return rows;
+}
+
+async function paintStudioMe() {
+  const nameEl = document.querySelector("[data-me-name]");
+  const titleEl = document.querySelector("[data-me-title]");
+  const initial = document.querySelector("[data-me-initial]");
+  try {
+    const data = await api("/auth/me");
+    const user = data.user || {};
+    const name = user.name || "管理员";
+    const account = state.doc?.settings?.adminAccount || "";
+    const title = user.role === "owner" ? (account ? `管理员 · ${account}` : "管理员") : (user.deptName || "员工");
+    if (nameEl) nameEl.textContent = name;
+    if (titleEl) titleEl.textContent = title;
+    if (initial) initial.textContent = String(name).slice(0, 1) || "管";
+  } catch {
+    if (titleEl) titleEl.textContent = "未登录";
+  }
+}
+
+async function loadAffairs() {
+  const data = await api("/affairs");
+  state.affairs = data.items || [];
+}
+
+function syncAffairFields() {
+  const kind = $("#affair-kind")?.value || "leave";
+  const spec = affairKind(kind);
+  $$("[data-affair-field]").forEach((el) => {
+    el.hidden = !spec.fields.includes(el.dataset.affairField);
+  });
+  const item = $("[data-affair-item]");
+  const start = $("[data-affair-start]");
+  const end = $("[data-affair-end]");
+  if (item) item.textContent = spec.item;
+  if (start) start.textContent = spec.start;
+  if (end) end.textContent = spec.end;
+}
+
+function renderAffairsPanel() {
+  const groups = [...new Set(AFFAIR_KINDS.map((item) => item.group))];
+  const options = groups
+    .map((group) => {
+      const inner = AFFAIR_KINDS.filter((item) => item.group === group)
+        .map((item) => `<option value="${esc(item.id)}">${esc(item.label)}</option>`)
+        .join("");
+      return `<optgroup label="${esc(group)}">${inner}</optgroup>`;
+    })
+    .join("");
+  const staffOptions = people()
+    .map(({ agent, staff }) => `<option value="${esc(staff.id)}">${esc(staff.name)} · ${esc(agent.name)} · ${esc(staff.title || "未写职务")}</option>`)
+    .join("");
+  const agentOptions = (state.doc?.agents || [])
+    .map((agent) => `<option value="${esc(agent.id)}">${esc(agent.name)}</option>`)
+    .join("");
+  const rows = state.affairs || [];
+  $("#panel").innerHTML = `
+    <div class="panel-head"><div><h1>人事</h1><div class="sub">${esc(AFFAIR_NOTE)}</div></div></div>
+    <form class="block" id="affair-form">
+      <div class="grid2">
+        <label class="field"><span>类型</span><select id="affair-kind" name="kind">${options}</select></label>
+        <label class="field"><span>员工</span><select name="staffId">${staffOptions || '<option value="">还没有员工</option>'}</select></label>
+        <label class="field" data-affair-field="nextTitle"><span>新职务</span><input name="nextTitle" maxlength="40" placeholder="通过之前，现在的职务不变" /></label>
+        <label class="field" data-affair-field="nextAgent"><span>调去的部门</span><select name="nextAgentId"><option value="">不换部门</option>${agentOptions}</select></label>
+        <label class="field" data-affair-field="start"><span data-affair-start>开始</span><input name="start" type="date" lang="en-CA" /></label>
+        <label class="field" data-affair-field="end"><span data-affair-end>结束</span><input name="end" type="date" lang="en-CA" /></label>
+        <label class="field" data-affair-field="place"><span>地点</span><input name="place" maxlength="80" /></label>
+        <label class="field" data-affair-field="item"><span data-affair-item>事项</span><input name="item" maxlength="80" /></label>
+        <label class="field" data-affair-field="amount"><span>申请金额</span><input name="amount" maxlength="40" placeholder="照实填写。未确认，不是报价或成本" /></label>
+        <label class="field" data-affair-field="cover"><span>申请人</span><input name="cover" maxlength="40" placeholder="这次是谁申请的" /></label>
+      </div>
+      <label class="field" data-affair-field="note"><span>说明</span><textarea name="note" maxlength="400" rows="3"></textarea></label>
+      <button class="primary" type="button" data-act="affair-save">提交</button>
+    </form>
+    <div class="block">
+      <header><h3>待处理在前</h3><span class="hint">${rows.length} 条</span></header>
+      ${
+        rows.length
+          ? rows
+              .map((row) => {
+                const pending = row.status === "pending";
+                return `<article class="affair-row">
+                  <header><b>${esc(row.staffName || "")} · ${esc(affairKind(row.kind).label)}</b><span class="tag ${row.status === "approved" ? "green" : row.status === "rejected" ? "red" : "amber"}">${esc(affairStatus(row.status))}</span></header>
+                  <p>${esc(affairLine(row))}</p>
+                  <div class="sub">${esc(row.agentName || "")}${row.title ? " · " + esc(row.title) : ""} · ${esc(row.account || "")}</div>
+                  ${
+                    pending
+                      ? `<div class="row" style="margin-top:8px">
+                          <button class="small primary" type="button" data-act="affair-decide" data-id="${esc(row.id)}" data-decision="approved">通过</button>
+                          <button class="small danger" type="button" data-act="affair-decide" data-id="${esc(row.id)}" data-decision="rejected">驳回</button>
+                        </div>`
+                      : row.decisionNote
+                        ? `<div class="sub">处理说明：${esc(row.decisionNote)}</div>`
+                        : ""
+                  }
+                </article>`;
+              })
+              .join("")
+          : '<div class="empty">还没有人事事务。</div>'
+      }
+    </div>`;
+  const kind = $("#affair-kind");
+  if (kind) kind.value = "leave";
+  syncAffairFields();
+}
+
+async function saveAffair() {
+  const form = $("#affair-form");
+  if (!form) return;
+  $$("[data-affair-field]").forEach((el) => {
+    if (!el.hidden) return;
+    el.querySelectorAll("input,textarea,select").forEach((input) => {
+      input.value = "";
+    });
+  });
+  const body = Object.fromEntries(new FormData(form).entries());
+  try {
+    await api("/affairs", "POST", body);
+    toast("已提交，还是待处理");
+    await loadAffairs();
+    render();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function decideAffair(btn) {
+  try {
+    await api(`/affairs/${encodeURIComponent(btn.dataset.id)}/decide`, "POST", {
+      decision: btn.dataset.decision,
+    });
+    toast(btn.dataset.decision === "approved" ? "已通过" : "已驳回");
+    await loadAffairs();
+    render();
+  } catch (error) {
+    fail(error);
+  }
 }
 
 function renderStaffPanel() {
@@ -2665,6 +2874,10 @@ $("#tabs").addEventListener("click", (e) => {
   if (!guardDirty()) return;
   state.tab = btn.dataset.tab;
   if (state.tab === "staff") state.desk = null;
+  if (state.tab === "affairs" && !state.affairs.length) {
+    loadAffairs().then(render).catch(fail);
+    return;
+  }
   state.dirty = false;
   state.lastRun = null;
   if (state.tab === "knowledge" && !state.kbList.length) {
@@ -2741,6 +2954,12 @@ document.addEventListener("click", async (e) => {
     state.staffEdit = null;
     return render();
   }
+  if (act === "wb-file") {
+    state.wbFile = Number(btn.dataset.i) || 0;
+    return render();
+  }
+  if (act === "affair-save") return saveAffair();
+  if (act === "affair-decide") return decideAffair(btn);
   if (act === "desk-pane") {
     if (btn.dataset.pane === state.deskPane) return;
     if (!guardDirty()) return;
@@ -3805,7 +4024,65 @@ async function createAgentFromWizard() {
 
 function newDeptPrompt(name, role) {
   const duty = role ? `管理员写下的职能是：${role}。` : "管理员还没有写具体职能。";
-  return `你是清排智造的${name}。\n职责：${duty}只处理这个部门的事，只使用这次对话里已经给出的资料和记忆。\n风险：编产品参数、价格、成本、报价或验收标准；把没写明的步骤说成已经确定；改其他部门的数据。\n应对处理方法：资料或记忆里没有的写待确认，交给人。不改其他部门的源文件，不把插件说成已经上传到主机。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆。先对上已有内容再回答。对不上的不补。`;
+  return `你是清排智造的${name}助手。你是助手，不自称是现场的人。\n职责：${duty}只处理这个部门的事，只使用这次对话里已经给出的资料和记忆。\n风险：编产品参数、价格、成本、报价或验收标准；把没写明的步骤说成已经确定；改其他部门的数据。\n应对处理方法：资料或记忆里没有的写待确认，交给人。不改其他部门的源文件，不把插件说成已经上传到主机。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆。先对上已有内容再回答。对不上的不补。`;
+}
+
+function stampDates(root) {
+  (root || document).querySelectorAll('input[type="date"], input[type="time"], input[type="datetime-local"]').forEach((el) => {
+    el.lang = "en-CA";
+    if (el.dataset.pickerBound) return;
+    el.dataset.pickerBound = "1";
+    el.addEventListener("click", () => {
+      if (typeof el.showPicker !== "function") return;
+      try {
+        el.showPicker();
+      } catch {
+        /* 选择器已经打开 */
+      }
+    });
+  });
+}
+
+function noteContent(agent, which) {
+  const id = which === "user" ? "user" : "memory";
+  const title = which === "user" ? "USER" : "MEMORY";
+  const hit = (agent.rules || []).find((rule) => rule.id === id || rule.title === title);
+  if (hit) return hit.content || "";
+  if (which === "user") return "";
+  return (agent.rules || [])
+    .filter((rule) => rule.id !== "user" && rule.title !== "USER")
+    .map((rule) => rule.content)
+    .filter(Boolean)
+    .join("\n");
+}
+
+function deptTools(id) {
+  const row = (toolId, name) => ({
+    id: toolId,
+    name,
+    kind: "builtin",
+    method: "GET",
+    url: "",
+    headers: "{}",
+    body: "",
+    timeoutMs: 3000,
+    cacheTtlMs: 0,
+    enabled: true,
+  });
+  const pack = (items) => items.map(([toolId, name]) => row(toolId, name));
+  const table = {
+    cs: [["bills.lookup", "查账单"], ["bills.write", "改账单"], ["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"], ["parts.lookup", "查零件价"], ["catalog.search", "查产品目录"]],
+    finance: [["bills.lookup", "查账单"], ["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"]],
+    procurement: [["bills.lookup", "查账单"], ["parts.lookup", "查零件价"], ["catalog.search", "查产品目录"], ["memory.read", "读部门记忆"]],
+    manufacturing: [["bills.lookup", "查账单"], ["faults.lookup", "查故障"], ["memory.read", "读部门记忆"]],
+    quality: [["bills.lookup", "查账单"], ["faults.lookup", "查故障"], ["memory.read", "读部门记忆"]],
+    delivery: [["bills.lookup", "查账单"], ["faults.lookup", "查故障"], ["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"]],
+    warehouse: [["bills.lookup", "查账单"], ["parts.lookup", "查零件价"], ["memory.read", "读部门记忆"]],
+    hr: [["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"], ["clock", "当前时间"]],
+    rd: [["bills.lookup", "查账单"], ["catalog.search", "查产品目录"], ["memory.read", "读部门记忆"]],
+    it: [["memory.read", "读部门记忆"], ["clock", "当前时间"]],
+  };
+  return pack(table[id] || [["memory.read", "读部门记忆"], ["bills.lookup", "查账单"], ["clock", "当前时间"]]);
 }
 
 function blankJobAgent(job) {
@@ -3817,12 +4094,12 @@ function blankJobAgent(job) {
   agent.systemPrompt = job.prompt;
   agent.enabled = true;
   agent.rules = [
-    { id: job.id + ".job.r1", title: "先结论，缺数据就停", content: "先给结论。资料里没有的数字、价格、交期和验收标准写待确认，不补。", enabled: true, tags: [] },
-    { id: job.id + ".job.r2", title: "不越权", content: "改价、过账、发布插件、改部门源文件，都交给人。", enabled: true, tags: [] },
+    { id: "memory", title: "MEMORY", content: "先给结论。资料里没有的数字、价格、交期和验收标准写待确认，不补。\n改价、过账、发布插件、改部门源文件，都交给人。", enabled: true, tags: [] },
+    { id: "user", title: "USER", content: "", enabled: true, tags: [] },
   ];
   agent.staff = [];
-  agent.tools = [];
-  agent.skills = (agent.skills || []).filter((skill) => ["s_docx", "s_ppt", "s_excel", "s_sql"].includes(skill.id));
+  agent.skills = (agent.skills || []).filter((skill) => !["s_docx", "s_ppt", "s_excel", "s_sql", "s_office"].includes(skill.id));
+  agent.tools = deptTools(job.id);
   agent.temperature = 0.3;
   agent.model = agent.model || "deepseek-chat";
   if (agent.provider) {
@@ -4006,7 +4283,7 @@ function renderModal() {
                   <span class="preset-mark">${esc((a.name || "A").slice(0, 1))}</span>
                   <b>${esc(a.name)}</b>
                   <span>${esc(a.role || "未写职能")}</span>
-                  <em>${a.rules.length} 规则 · ${a.skills.length} 技能 · ${a.tools?.length || 0} 工具</em>
+                  <em>记忆 ${noteContent(a, "memory").trim() ? "已写" : "空"} · ${a.skills.length} 技能 · ${a.tools?.length || 0} 工具</em>
                   <small>工作台：${esc(a.workbench?.layout || "三栏")} · ${(a.workbench?.modules || []).length || 0} 个模块 · ${(a.workbench?.previewTypes || []).length || 0} 种预览</small>
                 </button>`
               )
@@ -4079,7 +4356,7 @@ function renderModal() {
                     if (m.role === "user") return `<div class="msg me">${esc(m.content)}</div>`;
                     const meta = m.meta || {};
                     return `<div class="msg bot ${m.error ? "err" : ""}">
-                      <div class="msg-body">${esc(m.content)}</div>
+                      <div class="msg-body md">${m.error ? esc(m.content) : renderMarkdown(m.content)}</div>
                       ${
                         meta.sources?.length
                           ? `<div class="msg-meta">来源：${meta.sources
@@ -4453,4 +4730,168 @@ async function searchKb() {
   }
 }
 
+document.addEventListener("change", (event) => {
+  if (event.target?.id === "affair-kind") syncAffairFields();
+});
+const studioSettings = $("#studio-settings-dialog");
+const studioOps = $("#studio-ops-dialog");
+let studioOwner = false;
+
+function showStudioDialog(dialog, open) {
+  if (!dialog) return;
+  dialog.classList.toggle("hidden", !open);
+}
+
+function paintStudioPrefs() {
+  const prefs = loadPrefs();
+  const remember = $("[data-studio-remember]");
+  const home = $("[data-studio-home]");
+  if (remember) remember.checked = prefs.rememberDevice !== false;
+  if (home) home.value = prefs.home;
+  $$("[name=studio-layout]").forEach((input) => {
+    input.checked = input.value === prefs.layout;
+  });
+  const name = $("[data-studio-set-name]");
+  const title = $("[data-studio-set-title]");
+  if (name) name.textContent = $("[data-me-name]")?.textContent || "管理员";
+  if (title) title.textContent = $("[data-me-title]")?.textContent || "管理台";
+}
+
+function studioOpsLine(at, text) {
+  const when = at && at.length >= 16 ? at.slice(5, 16).replace("T", " ") : at || "";
+  return `<div class="ops-row"><span>${esc(when)}</span>${esc(text)}</div>`;
+}
+
+async function paintStudioOps() {
+  const logs = $("[data-studio-logs]");
+  const sent = $("[data-studio-feedback-list]");
+  try {
+    const response = await fetch("/api/ops/logs", { credentials: "same-origin" });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.message || "日志还读不到");
+    const dept = studioOwner ? "" : state.doc?.settings?.deptId || "";
+    const keep = (row) => studioOwner || !dept || row.dept === dept;
+    const logRows = (body.logs || []).filter(keep);
+    const feedbackRows = (body.feedback || []).filter(keep);
+    if (logs) {
+      logs.innerHTML = logRows.length
+        ? logRows.map((row) => studioOpsLine(row.at, row.dept ? `${row.dept} · ${row.message}` : row.message)).join("")
+        : '<p class="ops-empty">还没有日志。</p>';
+    }
+    if (sent) {
+      sent.innerHTML = feedbackRows.length
+        ? feedbackRows.map((row) => studioOpsLine(row.at, row.detail ? `${row.title}：${row.detail}` : row.title)).join("")
+        : '<p class="ops-empty">还没有发给 IT 的反馈。</p>';
+    }
+  } catch (error) {
+    if (logs) logs.textContent = error.message;
+  }
+}
+
+$("#studio-settings")?.addEventListener("click", async () => {
+  try {
+    const data = await api("/auth/me");
+    studioOwner = (data.user || {}).role === "owner";
+  } catch {
+    studioOwner = false;
+  }
+  paintStudioPrefs();
+  showStudioDialog(studioSettings, true);
+  $("#studio-settings")?.setAttribute("aria-expanded", "true");
+});
+
+$$("[data-studio-settings-close]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    showStudioDialog(studioSettings, false);
+    $("#studio-settings")?.setAttribute("aria-expanded", "false");
+  }),
+);
+studioSettings?.addEventListener("click", (event) => {
+  if (event.target === studioSettings) {
+    showStudioDialog(studioSettings, false);
+    $("#studio-settings")?.setAttribute("aria-expanded", "false");
+  }
+});
+
+$("[data-studio-open-ops]")?.addEventListener("click", () => {
+  showStudioDialog(studioSettings, false);
+  showStudioDialog(studioOps, true);
+  paintStudioOps();
+});
+$$("[data-studio-ops-close]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    showStudioDialog(studioOps, false);
+    showStudioDialog(studioSettings, true);
+  }),
+);
+studioOps?.addEventListener("click", (event) => {
+  if (event.target === studioOps) {
+    showStudioDialog(studioOps, false);
+    showStudioDialog(studioSettings, true);
+  }
+});
+
+$("[data-studio-feedback]")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const note = $("[data-studio-ops-note]");
+  const data = new FormData(form);
+  if (note) note.textContent = "";
+  try {
+    const response = await fetch("/api/ops/feedback", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: String(data.get("title") || ""), detail: String(data.get("detail") || "") }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.message || "反馈没有发给 IT");
+    form.reset();
+    if (note) note.textContent = "已发给 IT。";
+    paintStudioOps();
+  } catch (error) {
+    if (note) note.textContent = error.message;
+  }
+});
+
+$("[data-studio-remember]")?.addEventListener("change", (event) => {
+  const prefs = loadPrefs();
+  const rememberDevice = event.target.checked;
+  savePrefs({ ...prefs, rememberDevice });
+  fetch("/api/v1/auth/remember", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ remember: rememberDevice }),
+  }).catch(() => {});
+});
+$("[data-studio-home]")?.addEventListener("change", (event) => {
+  const prefs = loadPrefs();
+  savePrefs({ ...prefs, home: event.target.value });
+});
+$$("[name=studio-layout]").forEach((input) => {
+  input.addEventListener("change", () => {
+    if (!input.checked) return;
+    const prefs = loadPrefs();
+    savePrefs({ ...prefs, layout: input.value });
+  });
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (studioOps && !studioOps.classList.contains("hidden")) {
+    showStudioDialog(studioOps, false);
+    showStudioDialog(studioSettings, true);
+    return;
+  }
+  if (studioSettings && !studioSettings.classList.contains("hidden")) {
+    showStudioDialog(studioSettings, false);
+    $("#studio-settings")?.setAttribute("aria-expanded", "false");
+  }
+});
+
+$("#studio-logout")?.addEventListener("click", async () => {
+  await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" });
+  location.replace("/login/?role=employee");
+});
 boot();

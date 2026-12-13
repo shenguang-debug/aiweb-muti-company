@@ -14,7 +14,7 @@ use ma_studio::Studio;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::monitor::ChatEntry;
@@ -1141,75 +1141,148 @@ impl AppDb {
         rows.into_iter().map(|(_, f)| f).take(limit).collect()
     }
 
-    /// 首次启动导入零件（来源：DEMO 易损件清单；价格留空待补）。
+    /// 补上还没有的零件。已有编号不改，避免盖掉手改过的单价。
+    /// 三款总成的数字来自产品目录里已有的演示参考价，不是报价。
+    /// 易损件清单没有单价，成本保持 0。
     pub fn seed_parts(&self) -> Result<usize, String> {
-        if !self.parts().is_empty() {
-            return Ok(0);
-        }
+        let have: HashSet<String> = self.parts().into_iter().map(|p| p.serial_number).collect();
         let seed = [
-            ("DEMO-DPF-CORE", "DPF 滤芯总成（示意）"),
-            ("DEMO-DPS-TUBE", "压差管"),
-            ("DEMO-DPS-SENSOR", "压差传感器"),
-            ("DEMO-TEMP-SENSOR", "排温传感器"),
-            ("DEMO-NOX-SENSOR", "氮氧传感器"),
-            ("DEMO-CLAMP-KIT", "卡箍+螺栓套件"),
-            ("DEMO-GASKET", "法兰垫片"),
-            ("DEMO-UREA-NOZ", "尿素喷嘴示意"),
-            ("DEMO-MIXER", "混合器示意件"),
-            ("DEMO-DOC-CORE", "DOC 载体示意"),
+            ("DEMO-DPF-CORE", "DPF 滤芯总成（示意）", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-DPS-TUBE", "压差管", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-DPS-SENSOR", "压差传感器", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-TEMP-SENSOR", "排温传感器", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-NOX-SENSOR", "氮氧传感器", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-CLAMP-KIT", "卡箍+螺栓套件", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-GASKET", "法兰垫片", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-UREA-NOZ", "尿素喷嘴示意", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-MIXER", "混合器示意件", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-DOC-CORE", "DOC 载体示意", 0.0, "DEMO易损件清单，单价未录入"),
+            ("DEMO-SCR-CORE", "SCR 载体示意", 0.0, "故障词库已列名称，单价未录入"),
+            ("DEMO-ASC-CORE", "ASC 载体示意", 0.0, "故障词库已列名称，单价未录入"),
+            ("DEMO-UREA-PUMP", "尿素泵示意", 0.0, "故障词库已列名称，单价未录入"),
+            ("DEMO-UREA-HEAT", "尿素加热器示意", 0.0, "故障词库已列名称，单价未录入"),
+            ("DEMO-HARNESS", "线束接插件示意", 0.0, "故障词库已列名称，单价未录入"),
+            ("EGP-INLINE", "筒式集成", 21500.0, "产品目录演示参考价，不是已确认报价"),
+            ("EGP-U", "U 型集成", 24300.0, "产品目录演示参考价，不是已确认报价"),
+            ("EGP-BOX", "箱式 / 侧抽", 22400.0, "产品目录演示参考价，不是已确认报价"),
         ];
-        for (no, name) in seed {
+        let mut n = 0;
+        for (no, name, cost, source) in seed {
+            if have.contains(no) {
+                continue;
+            }
             self.add_part(&Part {
                 serial_number: no.into(),
                 part_no: no.into(),
                 name: name.into(),
                 amount: 0,
-                cost: 0.0,
-                source: "DEMO易损件清单".into(),
+                cost,
+                source: source.into(),
                 time: now_iso(),
-            })?;
-        }
-        Ok(seed.len())
-    }
-
-    /// 首次启动导入故障词库里的表格（名称 / 现象原因 / 初判追问）。
-    pub fn seed_faults(&self, markdown: &str) -> Result<usize, String> {
-        if !self.faults().is_empty() {
-            return Ok(0);
-        }
-        let mut n = 0;
-        for line in markdown.lines() {
-            let t = line.trim();
-            if !t.starts_with("| **") {
-                continue;
-            }
-            let cells: Vec<String> = t
-                .trim_matches('|')
-                .split('|')
-                .map(|c| c.trim().replace("**", ""))
-                .collect();
-            if cells.len() < 5 {
-                continue;
-            }
-            let name = cells[0].trim().to_string();
-            if name.is_empty() {
-                continue;
-            }
-            let content = format!(
-                "现象：{}；原因：{}；常见故障码：{}",
-                cells[1], cells[2], cells[3]
-            );
-            let method = format!("初判追问：{}", cells[4]);
-            self.add_fault(&Fault {
-                name,
-                content,
-                processing_method: method,
-                ..Default::default()
             })?;
             n += 1;
         }
         Ok(n)
     }
+
+    /// 补上故障词库里还没有的行：常见故障、四列表、征兆、故障码和口语对照。
+    /// 已有名称不重复写入。
+    pub fn seed_faults(&self, markdown: &str) -> Result<usize, String> {
+        let mut have: HashSet<String> = self.faults().into_iter().map(|f| f.name).collect();
+        let mut n = 0;
+        for line in markdown.lines() {
+            let t = line.trim();
+            if !t.starts_with('|') || t.contains("---") {
+                continue;
+            }
+            let cells: Vec<String> = t
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().replace("**", "").trim_matches('"').trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            let Some((name, content, method)) = fault_from_cells(&cells) else {
+                continue;
+            };
+            if have.contains(&name) {
+                continue;
+            }
+            self.add_fault(&Fault {
+                name: name.clone(),
+                content,
+                processing_method: method,
+                ..Default::default()
+            })?;
+            have.insert(name);
+            n += 1;
+        }
+        Ok(n)
+    }
+}
+
+fn fault_from_cells(cells: &[String]) -> Option<(String, String, String)> {
+    if cells.is_empty() {
+        return None;
+    }
+    let head = cells[0].as_str();
+    const SKIP: &[&str] = &[
+        "故障",
+        "用户典型描述",
+        "用户典型描述（口语/现象）",
+        "用户描述",
+        "可能专业原因",
+        "可能原因",
+        "常见故障码",
+        "初判追问",
+        "初判方向",
+        "征兆",
+        "用户可能怎么说",
+        "烟色",
+        "用户说的",
+        "优先匹配",
+        "次要考虑",
+        "用户口语",
+        "专业术语",
+        "部位",
+        "故障码",
+        "含义",
+        "关联部件",
+        "#",
+    ];
+    if SKIP.contains(&head) {
+        return None;
+    }
+    if head.chars().all(|c| c.is_ascii_digit()) && cells.len() >= 3 {
+        return Some((
+            cells[1].clone(),
+            format!("征兆：{}；用户可能怎么说：{}", cells[1], cells[2]),
+            "先对上词库里的说法，再交给人复核。不把这一条写成已查明。".into(),
+        ));
+    }
+    if head.starts_with('P') && head.len() >= 5 && cells.len() >= 3 {
+        return Some((
+            format!("{} {}", head, cells[1]),
+            format!("含义：{}；关联部件：{}", cells[1], cells[2]),
+            "故障码只作对照，以实车读码为准。".into(),
+        ));
+    }
+    if cells.len() >= 4 {
+        let content = if cells.len() >= 5 {
+            format!("现象：{}；原因：{}；常见故障码：{}", cells[1], cells[2], cells[3])
+        } else {
+            format!("现象：{}；原因：{}", cells[1], cells[2])
+        };
+        let method = format!("初判：{}", cells.last().unwrap_or(&String::new()));
+        return Some((head.to_string(), content, method));
+    }
+    if cells.len() == 3 {
+        return Some((
+            head.to_string(),
+            format!("{} → {}", cells[1], cells[2]),
+            "只作口语对照，不是诊断结论。".into(),
+        ));
+    }
+    None
 }
 
 fn load_ids(var: &Path) -> Ids {

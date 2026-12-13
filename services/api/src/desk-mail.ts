@@ -22,7 +22,10 @@ export type DeskWho = {
 
 type Person = { id: string; name: string; account: string; title: string; deptId: string; deptName: string; enabled: boolean };
 type AgentCard = { id: string; name: string; role: string };
-type Note = { id: string; at: number; fromId: string; fromName: string; text: string };
+type ImageRef = { id: string; name: string; type: string };
+type Note = { id: string; at: number; fromId: string; fromName: string; text: string; image?: ImageRef };
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 type Book = { rooms: Record<string, Note[]> };
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -168,22 +171,85 @@ export function listDeskMessages(dataRoot: string, who: DeskWho, room: string): 
   };
 }
 
-export async function postDeskMessage(dataRoot: string, who: DeskWho, cookie: string | undefined, room: string, text: string): Promise<{ ok: true }> {
+export function readDeskImage(dataRoot: string, who: DeskWho, id: string): { type: string; bytes: Buffer } {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new AppError(404, "image_missing", "没有这张图片");
+  const book = readBook(dataRoot);
+  let found: ImageRef | undefined;
+  for (const [key, notes] of Object.entries(book.rooms)) {
+    if (!canReadRoom(who, key)) continue;
+    const note = notes.find((item) => item.image?.id === id);
+    if (note?.image) {
+      found = note.image;
+      break;
+    }
+  }
+  if (!found) throw new AppError(404, "image_missing", "没有这张图片");
+  const file = path.join(imageDir(dataRoot), id);
+  if (!fs.existsSync(file)) throw new AppError(404, "image_missing", "没有这张图片");
+  return { type: found.type, bytes: fs.readFileSync(file) };
+}
+
+function imageDir(dataRoot: string): string {
+  return path.join(dataRoot, "runtime", "desk-images");
+}
+
+function canReadRoom(who: DeskWho, key: string): boolean {
+  if (key === "group:company") return true;
+  if (key.startsWith("pair:")) return key.split(":").includes(who.staffId);
+  if (key.startsWith("agent:")) return key.endsWith(`:staff:${who.staffId}`);
+  return false;
+}
+
+function saveDeskImage(dataRoot: string, input: { name?: unknown; type?: unknown; data?: unknown }): ImageRef {
+  const type = String(input.type ?? "").toLowerCase();
+  if (!IMAGE_TYPES.has(type)) throw new AppError(400, "image_type", "只接收 png、jpg、webp、gif。");
+  const raw = String(input.data ?? "").replace(/^data:[^,]+,/, "");
+  const bytes = Buffer.from(raw, "base64");
+  if (!bytes.length || bytes.length > 512_000 || !imageMagic(type, bytes)) {
+    throw new AppError(400, "image_type", "图片要在 512KB 以内，并且内容和格式一致。");
+  }
+  const id = randomUUID();
+  const dir = imageDir(dataRoot);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, id), bytes);
+  const name = path.basename(String(input.name ?? "图片")).replace(/[^\w.\-\u4e00-\u9fff]+/g, "").slice(0, 80) || "图片";
+  return { id, name, type };
+}
+
+function imageMagic(type: string, bytes: Buffer): boolean {
+  if (bytes.length < 12) return false;
+  if (type === "image/png") return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (type === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (type === "image/gif") return bytes.subarray(0, 3).toString("ascii") === "GIF";
+  return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+}
+
+export async function postDeskMessage(
+  dataRoot: string,
+  who: DeskWho,
+  cookie: string | undefined,
+  room: string,
+  text: string,
+  imageInput?: { name?: unknown; type?: unknown; data?: unknown } | null,
+): Promise<{ ok: true }> {
   const clean = text.trim();
-  if (!clean || clean.length > 500) throw new AppError(400, "message_invalid", "消息要在 1 到 500 字之间");
+  if (clean.length > 500) throw new AppError(400, "message_invalid", "文字不超过 500 字。");
+  if (!clean && !(imageInput && imageInput.data)) throw new AppError(400, "message_invalid", "写一句，或加一张图片。");
   const studio = readStudio();
   const key = roomKey(who, room, studio);
+  const image = imageInput && imageInput.data ? saveDeskImage(dataRoot, imageInput) : undefined;
   await locked(async () => {
     const book = readBook(dataRoot);
     const notes = book.rooms[key] ?? [];
-    notes.push({ id: randomUUID(), at: Date.now(), fromId: who.staffId, fromName: who.name, text: clean });
+    notes.push({ id: randomUUID(), at: Date.now(), fromId: who.staffId, fromName: who.name, text: clean, image });
     const agentId = room.startsWith("agent:") ? room.slice(6) : "";
-    if (agentId && (who.role === "owner" || agentId === who.deptId) && cookie) {
+    const agentText = [clean, image ? `附了一张图片：${image.name}` : ""].filter(Boolean).join("\n");
+    if (agentId && agentText && (who.role === "owner" || agentId === who.deptId) && cookie) {
       try {
         const response = await fetch(`http://[::1]:4310/api/v1/agents/${encodeURIComponent(agentId)}/chat`, {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
-          body: JSON.stringify({ message: clean }),
+          body: JSON.stringify({ message: agentText }),
           signal: AbortSignal.timeout(20000),
         });
         if (response.ok) {

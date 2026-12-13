@@ -143,6 +143,62 @@ pub struct Skill {
     pub enabled: bool,
 }
 
+impl Studio {
+    pub fn post_staff(
+        &mut self,
+        staff_id: &str,
+        next_title: &str,
+        next_agent_id: &str,
+    ) -> Result<(), String> {
+        let from = self
+            .agents
+            .iter()
+            .position(|a| a.staff.iter().any(|s| s.id == staff_id))
+            .ok_or_else(|| "没有这个员工".to_string())?;
+        let title = next_title.trim();
+        let to_id = next_agent_id.trim();
+        if to_id.is_empty() || self.agents[from].id == to_id {
+            if title.is_empty() {
+                return Ok(());
+            }
+            let staff = self.agents[from]
+                .staff
+                .iter_mut()
+                .find(|s| s.id == staff_id)
+                .ok_or_else(|| "没有这个员工".to_string())?;
+            staff.title = title.to_string();
+            return Ok(());
+        }
+        let to = self
+            .agents
+            .iter()
+            .position(|a| a.id == to_id)
+            .ok_or_else(|| format!("没有部门 {to_id}"))?;
+        let pos = self.agents[from]
+            .staff
+            .iter()
+            .position(|s| s.id == staff_id)
+            .ok_or_else(|| "没有这个员工".to_string())?;
+        let mut person = self.agents[from].staff.remove(pos);
+        if !title.is_empty() {
+            person.title = title.to_string();
+        }
+        self.agents[to].staff.push(person);
+        Ok(())
+    }
+
+    pub fn disable_staff(&mut self, staff_id: &str) -> Result<(), String> {
+        let staff = self
+            .agents
+            .iter_mut()
+            .flat_map(|a| a.staff.iter_mut())
+            .find(|s| s.id == staff_id)
+            .ok_or_else(|| "没有这个员工".to_string())?;
+        staff.enabled = false;
+        Ok(())
+    }
+}
+
 impl Skill {
     pub fn kind_label(&self) -> &'static str {
         match self.kind {
@@ -1222,6 +1278,25 @@ impl StudioStore {
         self.save()
     }
 
+    /// 晋升或调岗通过之后才改职务、换部门。账号和口令跟着人走。
+    pub fn post_staff(
+        &mut self,
+        staff_id: &str,
+        next_title: &str,
+        next_agent_id: &str,
+    ) -> Result<(), String> {
+        self.doc.post_staff(staff_id, next_title, next_agent_id)?;
+        self.touch();
+        self.save()
+    }
+
+    /// 离职通过之后停用账号，不删除这个人，也不改部门里的订单。
+    pub fn disable_staff_id(&mut self, staff_id: &str) -> Result<(), String> {
+        self.doc.disable_staff(staff_id)?;
+        self.touch();
+        self.save()
+    }
+
     /// 欢迎向导最后一步：按选择收敛 Agent / 工作流，设置 SQL 项目与客户文件夹，改密码。
     pub fn apply_setup(&mut self, req: SetupRequest) -> Result<(), String> {
         if !req.company.trim().is_empty() {
@@ -2102,6 +2177,36 @@ mod tests {
         s.delete_sql_project("sp_extra").unwrap();
         assert!(s.project("sp_extra").is_none());
         assert!(!s.sql_engine().db_path("sp_extra").exists());
+    }
+
+    #[test]
+    fn posting_moves_the_person_and_keeps_the_account() {
+        let mut doc = Studio::default();
+        doc.agents.push(AgentSpec {
+            id: "cs".into(),
+            name: "客服".into(),
+            staff: vec![Staff {
+                id: "stf_1".into(),
+                name: "李倩".into(),
+                account: "cs01".into(),
+                title: "客服".into(),
+                enabled: true,
+                ..Staff::default()
+            }],
+            ..AgentSpec::default()
+        });
+        doc.agents.push(AgentSpec {
+            id: "finance".into(),
+            name: "财务".into(),
+            ..AgentSpec::default()
+        });
+        doc.post_staff("stf_1", "财务主管", "finance").unwrap();
+        assert!(doc.agents[0].staff.is_empty());
+        assert_eq!(doc.agents[1].staff[0].account, "cs01");
+        assert_eq!(doc.agents[1].staff[0].title, "财务主管");
+        doc.disable_staff("stf_1").unwrap();
+        assert!(!doc.agents[1].staff[0].enabled);
+        assert_eq!(doc.agents[1].staff[0].name, "李倩");
     }
 }
 

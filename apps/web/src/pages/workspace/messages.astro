@@ -17,8 +17,11 @@ import Workspace from '../../layouts/Workspace.astro';
     <section class="panel mail-thread">
       <div class="mail-top" data-mail-title>选择左侧一个会话</div>
       <div class="msgs" data-mail-msgs></div>
+      <div class="mail-preview" data-mail-preview hidden></div>
       <form class="mail-form" data-mail-form>
-        <input name="text" maxlength="500" placeholder="写一条消息" autocomplete="off" />
+        <button class="mail-file" type="button" data-mail-image aria-label="添加图片">图</button>
+        <input data-mail-file type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+        <input name="text" maxlength="500" placeholder="写一条消息，或加一张图片" autocomplete="off" />
         <button class="btn primary" type="submit">发送</button>
       </form>
     </section>
