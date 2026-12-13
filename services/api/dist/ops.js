@@ -134,6 +134,214 @@ export function mergeDepartmentMemory(db, caller, deptCode, repoRoot = findRepoR
     });
     return { count: rows.length, file: fileName };
 }
+const DEPT_LABEL = {
+    cs: "客服",
+    finance: "财务",
+    procurement: "采购",
+    manufacturing: "制造",
+    delivery: "交付",
+};
+const KERNEL_ORIGIN = "http://[::1]:4310";
+export function parseMemoryJudgment(reply, ids, libraries) {
+    const known = new Set(ids);
+    const byName = new Map(libraries.filter((item) => item.name.trim()).map((item) => [item.name.trim(), item.id]));
+    const byId = new Set(libraries.map((item) => item.id));
+    const found = new Map();
+    for (const rawLine of reply.split(/\r?\n/)) {
+        const parts = rawLine.trim().split(/\t|\|/).map((part) => part.trim()).filter(Boolean);
+        if (parts.length < 2)
+            continue;
+        const id = parts[0] ?? "";
+        if (!known.has(id) || found.has(id))
+            continue;
+        const importance = parts[1] === "重要" || parts[1] === "不重要" ? parts[1] : null;
+        if (!importance)
+            continue;
+        const label = (parts[2] ?? "").replace(/\s+/g, " ").slice(0, 16);
+        const knowledgeId = byName.get(label) || (byId.has(label) ? label : "");
+        const named = libraries.find((item) => item.id === knowledgeId)?.name ?? "";
+        const category = knowledgeId ? named : label === "未分类" ? "" : label;
+        found.set(id, { importance, category, knowledgeId });
+    }
+    return found;
+}
+function readLibraries(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    const libraries = [];
+    for (const item of raw.slice(0, 40)) {
+        if (!item || typeof item !== "object")
+            continue;
+        const id = String(item.id ?? "").trim();
+        const name = String(item.name ?? "").trim().slice(0, 40);
+        if (!/^[A-Za-z0-9_-]{2,64}$/.test(id) || !name)
+            continue;
+        libraries.push({ id, name });
+    }
+    return libraries;
+}
+function activeMemories(db, departmentId) {
+    return all(db, `SELECT id, memory_key, content_text FROM agent_memory_entries
+     WHERE status = 'active' AND owner_department_id = ?
+       AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+     ORDER BY created_at DESC LIMIT 30`, departmentId);
+}
+export async function reviewDepartmentMemory(db, caller, deptCode, librariesRaw, cookie) {
+    assertOwner(caller);
+    const code = assertDept(deptCode);
+    const departmentId = kernelDepartmentId(code);
+    if (!departmentId)
+        throw new AppError(400, "invalid_field", "这个部门没有记忆范围。");
+    const libraries = readLibraries(librariesRaw);
+    const rows = activeMemories(db, departmentId).reverse();
+    if (!rows.length) {
+        return { dept: code, modelUsed: false, note: "这个部门没有可筛选的记忆。", items: [] };
+    }
+    const names = libraries.map((item) => item.name).join("、");
+    const prompt = [
+        "你在帮管理员筛选部门记忆，准备写入知识库。只根据下面原文判断。",
+        "不要补充产品参数、价格、成本、报价或验收标准。",
+        "每一条只输出一行，用制表符分开：记忆ID、重要或不重要、分类。",
+        names ? `分类尽量用这些知识库的名称：${names}。对不上就写未分类。` : "分类写未分类。",
+        "不要输出别的说明。",
+        "",
+        ...rows.map((row) => `${row.id}\t${row.memory_key}\t${row.content_text.replace(/\s+/g, " ").slice(0, 160)}`),
+    ].join("\n");
+    let modelUsed = false;
+    let answer = "";
+    let note = "部门 Agent 没有返回，条目保持未判断。";
+    if (cookie.includes("ma_sid=")) {
+        try {
+            const response = await fetch(`${KERNEL_ORIGIN}/api/v1/studio/agents/${code}/chat`, {
+                method: "POST",
+                headers: { "content-type": "application/json", cookie },
+                body: JSON.stringify({ message: prompt }),
+                signal: AbortSignal.timeout(25000),
+            });
+            const payload = (await response.json().catch(() => null));
+            if (response.ok && payload?.provider?.used) {
+                modelUsed = true;
+                answer = String(payload.answer ?? "");
+                note = "模型已按条目给出初判。未出现在回复里的条目保持未判断。";
+            }
+            else if (response.ok) {
+                note = "部门 Agent 这次没有调用模型。条目保持未判断，请管理员自己筛。";
+            }
+        }
+        catch {
+            note = "部门 Agent 没有返回，条目保持未判断。";
+        }
+    }
+    const judged = modelUsed ? parseMemoryJudgment(answer, rows.map((row) => row.id), libraries) : new Map();
+    if (modelUsed && judged.size === 0)
+        note = "模型有回复，但没有按条目给出可解析的判断。条目保持未判断。";
+    const items = rows.map((row) => {
+        const hit = judged.get(row.id);
+        return {
+            id: row.id,
+            key: row.memory_key,
+            content: row.content_text,
+            importance: hit?.importance ?? "未判断",
+            category: hit?.category ?? "",
+            knowledgeId: hit?.knowledgeId ?? "",
+        };
+    });
+    return { dept: code, modelUsed, note, items };
+}
+function readScreen(raw) {
+    if (!Array.isArray(raw) || !raw.length)
+        throw new AppError(400, "invalid_field", "先勾选要留下的记忆。");
+    const groups = [];
+    let count = 0;
+    for (const item of raw.slice(0, 8)) {
+        if (!item || typeof item !== "object")
+            continue;
+        const knowledgeId = String(item.knowledgeId ?? "").trim();
+        if (!/^[A-Za-z0-9_-]{2,64}$/.test(knowledgeId))
+            throw new AppError(400, "invalid_field", "要指定已有的知识库。");
+        const picked = item.items;
+        if (!Array.isArray(picked))
+            continue;
+        const rows = [];
+        for (const row of picked) {
+            if (!row || typeof row !== "object")
+                continue;
+            const id = String(row.id ?? "");
+            if (!/^[0-9a-f-]{36}$/i.test(id))
+                continue;
+            const category = String(row.category ?? "").trim().replace(/\s+/g, " ").slice(0, 16);
+            rows.push({ id, category: /^[\p{L}\p{N}· ]{1,16}$/u.test(category) ? category : "" });
+            count += 1;
+            if (count > 30)
+                break;
+        }
+        if (rows.length)
+            groups.push({ knowledgeId, rows });
+    }
+    if (!groups.length)
+        throw new AppError(400, "invalid_field", "先勾选要留下的记忆。");
+    return groups;
+}
+export async function applyMemoryScreen(db, caller, deptCode, groupsRaw, cookie, maxCharsRaw, overlapRaw) {
+    assertOwner(caller);
+    if (!cookie.includes("ma_sid="))
+        throw new AppError(401, "unauthenticated", "需要管理员登录。");
+    const code = assertDept(deptCode);
+    const departmentId = kernelDepartmentId(code);
+    if (!departmentId)
+        throw new AppError(400, "invalid_field", "这个部门没有记忆范围。");
+    const maxChars = Math.min(4000, Math.max(120, Number(maxCharsRaw) || 600));
+    const overlap = Math.min(400, Math.max(0, Number(overlapRaw) || 80));
+    const written = [];
+    for (const group of readScreen(groupsRaw)) {
+        const ids = group.rows.map((row) => row.id);
+        const marks = ids.map(() => "?").join(", ");
+        const stored = all(db, `SELECT id, memory_key, content_text FROM agent_memory_entries
+       WHERE status = 'active' AND owner_department_id = ? AND id IN (${marks})`, departmentId, ...ids);
+        if (!stored.length)
+            continue;
+        const categoryOf = new Map(group.rows.map((row) => [row.id, row.category]));
+        const body = stored
+            .map((row) => {
+            const category = categoryOf.get(row.id);
+            return `【${row.memory_key}】${category ? `\n分类：${category}` : ""}\n${row.content_text}`;
+        })
+            .join("\n\n");
+        const text = `${MEMORY_BANNER}\n\n${body}`;
+        if (text.length > 12000)
+            throw new AppError(400, "invalid_field", "一次写入太长，请少勾几条。");
+        const title = `部门记忆·${DEPT_LABEL[code]}`;
+        const response = await fetch(`${KERNEL_ORIGIN}/api/v1/studio/knowledge/${encodeURIComponent(group.knowledgeId)}/ingest`, {
+            method: "POST",
+            headers: { "content-type": "application/json", cookie },
+            body: JSON.stringify({ title, text, maxChars, overlap, allowFallback: true }),
+            signal: AbortSignal.timeout(60000),
+        });
+        const payload = (await response.json().catch(() => null));
+        if (!response.ok) {
+            throw new AppError(response.status === 404 ? 404 : 422, "ingest_failed", payload?.message || "知识库没有收下这些记忆。");
+        }
+        written.push({
+            knowledgeId: group.knowledgeId,
+            count: stored.length,
+            chunks: Number(payload?.result?.chunks ?? 0),
+            source: String(payload?.result?.source ?? ""),
+            title,
+        });
+    }
+    if (!written.length)
+        throw new AppError(400, "invalid_field", "勾选的记忆已经不在这个部门里。");
+    const count = written.reduce((sum, item) => sum + item.count, 0);
+    recordAudit(db, {
+        actorType: "user",
+        actorUserId: caller.userId,
+        action: "memory.merge",
+        resourceType: "knowledge_document",
+        decision: "completed",
+        metadata: { dept: code, count, message: `已把${DEPT_LABEL[code]}筛过的 ${count} 条记忆切片写入知识库`, model: "studio-ingest" },
+    });
+    return { written };
+}
 export async function testPluginSandbox(db, caller, dataRoot, deptCode, pluginKey) {
     assertOwner(caller);
     const code = assertDept(deptCode);

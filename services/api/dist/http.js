@@ -23,7 +23,7 @@ import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./c
 import { USER } from "./fixtures.js";
 import { queryForActor, queryForDepartment } from "./retrieval.js";
 import { libraryFor } from "./vector-library.js";
-import { dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, submitFeedback, testPluginSandbox } from "./ops.js";
+import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox } from "./ops.js";
 import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.js";
 import { searchKnowledge } from "./knowledge.js";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.js";
@@ -214,11 +214,11 @@ async function handle(req, res, options) {
         const kernel = isStaffSurface(req.method ?? "GET", url.pathname) ? await kernelEmployee(req.headers.cookie) : null;
         if (!kernel)
             throw new AppError(401, "unauthenticated", "需要登录");
-        const result = await dispatchKernel(options, kernel, req.method ?? "GET", url, body ?? {});
+        const result = await dispatchKernel(options, kernel, req.method ?? "GET", url, body ?? {}, typeof req.headers.cookie === "string" ? req.headers.cookie : "");
         send(res, result.status, result.body, req, options);
         return;
     }
-    const result = await dispatch(options, actor, req.method ?? "GET", url, body ?? {});
+    const result = await dispatch(options, actor, req.method ?? "GET", url, body ?? {}, typeof req.headers.cookie === "string" ? req.headers.cookie : "");
     if (result.raw) {
         applyCors(req, res, options.corsOrigins);
         res.writeHead(result.status, {
@@ -303,6 +303,10 @@ function isStaffSurface(method, pathname) {
         return true;
     if (pathname === "/api/admin/memory/merge" && method === "POST")
         return true;
+    if (pathname === "/api/admin/memory/review" && method === "POST")
+        return true;
+    if (pathname === "/api/admin/memory/apply" && method === "POST")
+        return true;
     if (pathname === "/api/it/mcp" && method === "POST")
         return true;
     if (pathname === "/api/it/mcp/dial" && method === "POST")
@@ -335,13 +339,13 @@ async function kernelEmployee(cookie) {
         return null;
     }
 }
-async function dispatchKernel(options, staff, method, url, body) {
+async function dispatchKernel(options, staff, method, url, body, cookie = "") {
     const db = options.db;
     if (method === "GET" && url.pathname === "/api/catalog")
         return { status: 200, body: listCatalog(db) };
     if (method === "GET" && url.pathname === "/api/baseline")
         return { status: 200, body: baseline() };
-    const governed = await governKernel(options, staff, method, url, body);
+    const governed = await governKernel(options, staff, method, url, body, cookie);
     if (governed)
         return governed;
     const departmentId = kernelDepartmentId(staff.deptId);
@@ -367,7 +371,7 @@ function actorFrom(req, options) {
         return null;
     return loadUserActor(options.db, userId);
 }
-async function dispatch(options, actor, method, url, body) {
+async function dispatch(options, actor, method, url, body, cookie = "") {
     const db = options.db;
     if (method === "GET" && url.pathname === "/api/catalog")
         return { status: 200, body: listCatalog(db) };
@@ -426,7 +430,7 @@ async function dispatch(options, actor, method, url, body) {
     if (method === "GET" && url.pathname === "/api/retrieval/library") {
         return { status: 200, body: libraryFor(db, actor.username, { deptCode: null, owner: actor.principalClass === "super_admin" && !actor.agentId }) };
     }
-    const ops = await handleOps(options, { owner: actor.principalClass === "super_admin" && !actor.agentId, dept: "", label: actor.username, userId: actor.userId }, method, url, body);
+    const ops = await handleOps(options, { owner: actor.principalClass === "super_admin" && !actor.agentId, dept: "", label: actor.username, userId: actor.userId }, method, url, body, cookie);
     if (ops)
         return ops;
     if (method === "GET" && url.pathname === "/api/retrieval/query") {
@@ -549,7 +553,7 @@ function profileOf(db, userId) {
 function recentAudit(db) {
     return all(db, `SELECT occurred_at, actor_type, action, resource_type, decision, metadata_redacted FROM audit_events ORDER BY occurred_at DESC LIMIT 100`);
 }
-async function governKernel(options, staff, method, url, body) {
+async function governKernel(options, staff, method, url, body, cookie = "") {
     const db = options.db;
     const owner = staff.role === "owner";
     const departmentId = kernelDepartmentId(staff.deptId);
@@ -562,7 +566,7 @@ async function governKernel(options, staff, method, url, body) {
     if (method === "POST" && url.pathname === "/api/retrieval/query") {
         return { status: 200, body: queryForDepartment(db, options.dataRoot, departmentId, String(body.question ?? ""), staff.origin, owner ? null : staff.deptId, owner) };
     }
-    const ops = await handleOps(options, kernelCaller(owner, staff.deptId, staff.origin), method, url, body);
+    const ops = await handleOps(options, kernelCaller(owner, staff.deptId, staff.origin), method, url, body, cookie);
     if (ops)
         return ops;
     if (method === "POST" && url.pathname === "/api/retrieval/promote") {
@@ -660,7 +664,7 @@ function fileLifecycle(db, dataRoot, actor, assetId, body) {
     }
     throw new AppError(400, "unknown_action", "没有这个文件动作");
 }
-async function handleOps(options, caller, method, url, body) {
+async function handleOps(options, caller, method, url, body, cookie = "") {
     const db = options.db;
     if (method === "GET" && url.pathname === "/api/ops/logs")
         return { status: 200, body: listOps(db, caller) };
@@ -677,6 +681,15 @@ async function handleOps(options, caller, method, url, body) {
     }
     if (method === "POST" && url.pathname === "/api/admin/memory/merge") {
         return { status: 200, body: mergeDepartmentMemory(db, caller, requiredText(body.dept, "部门", 40)) };
+    }
+    if (method === "POST" && url.pathname === "/api/admin/memory/review") {
+        return { status: 200, body: await reviewDepartmentMemory(db, caller, requiredText(body.dept, "部门", 40), body.libraries, cookie) };
+    }
+    if (method === "POST" && url.pathname === "/api/admin/memory/apply") {
+        return {
+            status: 200,
+            body: await applyMemoryScreen(db, caller, requiredText(body.dept, "部门", 40), body.groups, cookie, body.maxChars, body.overlap),
+        };
     }
     if (method === "POST" && url.pathname === "/api/it/mcp") {
         return { status: 200, body: registerMcp(db, caller, requiredText(body.code, "代号", 40), requiredText(body.name, "名称", 40), requiredText(body.url, "地址", 200)) };

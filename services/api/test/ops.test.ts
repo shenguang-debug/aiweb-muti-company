@@ -3,9 +3,19 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { USER } from "../src/fixtures.ts";
 import { createMemoryForKernel } from "../src/memory.ts";
-import { assertMcpUrl, DEPT_CODES, judgeFinal, kernelCaller, listOps, mergeDepartmentMemory, openFinalRound, submitFeedback } from "../src/ops.ts";
+import { assertMcpUrl, DEPT_CODES, judgeFinal, kernelCaller, listOps, mergeDepartmentMemory, openFinalRound, parseMemoryJudgment, submitFeedback } from "../src/ops.ts";
 import { listVectorLibrary } from "../src/vector-library.ts";
 import { startHarness } from "./harness.ts";
+
+test("memory review only keeps judgments the model named", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  const libraries = [{ id: "kb_manual", name: "产品与工况手册" }];
+  const parsed = parseMemoryJudgment(`${id}\t重要\t产品与工况手册\n不是记忆\t不重要\t报价\n${other}\t也许\t未分类`, [id, other], libraries);
+  assert.equal(parsed.get(id)?.importance, "重要");
+  assert.equal(parsed.get(id)?.knowledgeId, "kb_manual");
+  assert.equal(parsed.has(other), false);
+});
 
 test("mcp addresses stay on https or loopback", () => {
   assert.equal(assertMcpUrl("https://example.test/mcp").protocol, "https:");

@@ -29,6 +29,8 @@ const state = {
   monNav: { dept: null, subject: null, open: null },
   memory: null,
   memoryAgent: null,
+  memoryReview: null,
+  memoryDept: "cs",
   parts: [],
   faults: [],
   dataLoaded: false,
@@ -149,6 +151,7 @@ async function boot() {
     state.sel.workflows = state.doc.workflows[0]?.id || null;
     state.sel.sql = state.doc.sqlProjects[0]?.id || null;
     await loadKnowledge().catch(() => {});
+    if (new URLSearchParams(location.search).get("tab") === "knowledge") state.tab = "knowledge";
     render();
     if (state.sel.sql) await refreshSql(state.sel.sql);
     render();
@@ -2709,6 +2712,8 @@ document.addEventListener("click", async (e) => {
       })
       .catch(fail);
   }
+  if (act === "memory-review") return reviewMemory();
+  if (act === "memory-apply") return applyMemory();
   if (act === "kb-ingest") return ingestKb();
   if (act === "kb-search") return searchKb();
   if (act === "refresh-kb") {
@@ -3351,6 +3356,8 @@ function renderKnowledgePanel() {
       </div>
     </div>
 
+    ${memoryReviewBlock()}
+
     <div class="grid2">
       <div class="block">
         <header><h3>向量模型（只用于知识切片与检索）</h3><span class="hint">不参与对话；对话模型在「Agent 配置 → 对话模型接入」。不可用时退回本地哈希向量并标注来源</span></header>
@@ -3458,6 +3465,23 @@ function renderKnowledgePanel() {
   kbBind("#k-dim", (el) => (kb.dim = Number(el.value) || 768));
   kbBind("#k-key", (el) => (kb.apiKey = el.value));
   kbBind("#k-notes", (el) => (kb.notes = el.value));
+
+  $$("[data-mem-row]").forEach((row) => {
+    const item = (state.memoryReview?.items || []).find((entry) => entry.id === row.dataset.memRow);
+    if (!item) return;
+    row.querySelector("[data-mem-keep]")?.addEventListener("change", (event) => {
+      item.keep = event.target.checked;
+    });
+    row.querySelector("[data-mem-rank]")?.addEventListener("change", (event) => {
+      item.importance = event.target.value;
+    });
+    row.querySelector("[data-mem-cat]")?.addEventListener("input", (event) => {
+      item.category = event.target.value;
+    });
+    row.querySelector("[data-mem-kb]")?.addEventListener("change", (event) => {
+      item.knowledgeId = event.target.value;
+    });
+  });
 
   const search = $("#kb-search");
   if (search) {
@@ -3852,6 +3876,121 @@ async function saveKb() {
     await loadKnowledge();
     render();
     toast("知识库已保存");
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+const MEMORY_DEPTS = [
+  ["cs", "客服"],
+  ["finance", "财务"],
+  ["procurement", "采购"],
+  ["manufacturing", "制造"],
+  ["delivery", "交付"],
+];
+
+function memoryReviewBlock() {
+  const review = state.memoryReview;
+  const libraries = state.kbList.map((item) => item.kb);
+  const rows = review?.items || [];
+  return `<div class="block">
+    <header><h3>部门记忆筛选</h3><span class="hint">Agent 先标重要性和分类，管理员再勾选。只有勾中的才会切片写入指定知识库。</span></header>
+    <div class="row">
+      <label class="field"><span>部门</span>
+        <select id="mem-dept">
+          ${MEMORY_DEPTS.map(([id, name]) => `<option value="${id}" ${(state.memoryDept || "cs") === id ? "selected" : ""}>${name}</option>`).join("")}
+        </select>
+      </label>
+      <button class="primary small" data-act="memory-review" type="button">请该部门 Agent 初判</button>
+    </div>
+    <p class="hint">模型只做初判。没调用模型，或没有按条目给出判断时，全部保持未判断。未判断和不重要的默认不勾选。正文开头会带上参考摘录说明。</p>
+    ${review ? `<p class="hint">${esc(review.note || "")}</p>` : ""}
+    ${
+      rows.length
+        ? `<div style="overflow:auto"><table class="table"><thead><tr><th>留下</th><th>记忆</th><th>初判</th><th>分类</th><th>写入</th><th>原文</th></tr></thead><tbody>
+            ${rows
+              .map((item) => {
+                const target = libraries.some((kb) => kb.id === item.knowledgeId) ? item.knowledgeId : state.kbSel || libraries[0]?.id || "";
+                return `<tr data-mem-row="${esc(item.id)}">
+                  <td><input type="checkbox" data-mem-keep ${item.keep ? "checked" : ""} /></td>
+                  <td>${esc(item.key)}</td>
+                  <td><select data-mem-rank>
+                    ${["重要", "不重要", "未判断"].map((rank) => `<option ${item.importance === rank ? "selected" : ""}>${rank}</option>`).join("")}
+                  </select></td>
+                  <td><input data-mem-cat type="text" maxlength="16" value="${esc(item.category || "")}" placeholder="未分类" /></td>
+                  <td><select data-mem-kb>
+                    ${libraries.map((kb) => `<option value="${esc(kb.id)}" ${kb.id === target ? "selected" : ""}>${esc(kb.name)}</option>`).join("")}
+                  </select></td>
+                  <td><div style="max-height:140px;overflow:auto;white-space:pre-wrap">${esc(item.content)}</div></td>
+                </tr>`;
+              })
+              .join("")}
+          </tbody></table></div>
+          <div class="row" style="margin-top:10px"><button class="primary small" data-act="memory-apply" type="button">按勾选切片写入</button></div>`
+        : ""
+    }
+  </div>`;
+}
+
+async function reviewMemory() {
+  const dept = $("#mem-dept")?.value || state.memoryDept || "cs";
+  state.memoryDept = dept;
+  const libraries = state.kbList.map((item) => ({ id: item.kb.id, name: item.kb.name }));
+  try {
+    toast("正在请该部门 Agent 初判…");
+    const res = await fetch("/api/admin/memory/review", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dept, libraries }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "初判没有完成");
+    data.items = (data.items || []).map((item) => ({ ...item, keep: item.importance === "重要" }));
+    state.memoryReview = data;
+    render();
+    toast(data.note || "初判已列出");
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function applyMemory() {
+  if (!state.memoryReview) return toast("先请 Agent 初判", true);
+  const groups = new Map();
+  $$("[data-mem-row]").forEach((row) => {
+    const keep = row.querySelector("[data-mem-keep]");
+    if (!keep?.checked) return;
+    const knowledgeId = row.querySelector("[data-mem-kb]")?.value || "";
+    const category = (row.querySelector("[data-mem-cat]")?.value || "").trim();
+    const rank = row.querySelector("[data-mem-rank]")?.value || "";
+    if (!groups.has(knowledgeId)) groups.set(knowledgeId, []);
+    groups.get(knowledgeId).push({ id: row.dataset.memRow, category, rank });
+  });
+  const payload = [...groups.entries()].map(([knowledgeId, items]) => ({ knowledgeId, items }));
+  if (!payload.length) return toast("先勾选要留下的记忆", true);
+  try {
+    toast("正在切片写入所选知识库…");
+    const res = await fetch("/api/admin/memory/apply", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dept: state.memoryReview.dept || state.memoryDept,
+        groups: payload,
+        maxChars: Number($("#k-max")?.value) || 600,
+        overlap: Number($("#k-overlap")?.value) || 80,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || "没有写入");
+    const written = data.written || [];
+    state.kbSel = written[0]?.knowledgeId || state.kbSel;
+    state.memoryReview = null;
+    await loadKnowledge();
+    render();
+    const detail = written.map((item) => `${item.chunks} 片 · ${item.source || "已写入"}`).join("，");
+    toast(detail ? `已切片写入：${detail}` : "已写入");
   } catch (e) {
     toast(e.message, true);
   }

@@ -100,19 +100,9 @@ import '../styles/workspace.css';
           </section>
           <section data-it-view="memory" hidden>
             <div class="panel">
-              <div class="section-head"><h3>部门记忆合并</h3><span class="small faint">本机向量，不进公司索引</span></div>
-              <form class="stack" data-it-merge>
-                <label class="field"><span>部门</span>
-                  <select class="select" name="dept" data-it-merge-dept>
-                    <option value="cs">客服</option>
-                    <option value="finance">财务</option>
-                    <option value="procurement">采购</option>
-                    <option value="manufacturing">制造</option>
-                    <option value="delivery">交付</option>
-                  </select>
-                </label>
-                <button class="btn primary" type="submit">合并进该部门知识库</button>
-              </form>
+              <div class="section-head"><h3>部门记忆</h3><span class="small faint">筛选在管理台</span></div>
+              <p class="sandbox-note">哪些记忆重要、归到哪一类，在管理台知识库里由部门 Agent 先做初判，管理员勾选后再切片写入。这里不再整包合并。</p>
+              <a class="btn" href="/studio/?tab=knowledge">打开知识库筛选</a>
               <p class="small" data-it-note></p>
             </div>
           </section>
@@ -275,8 +265,6 @@ import '../styles/workspace.css';
     const sub = qs("[data-it-sub]");
     if (title) title.textContent = `${DEPT[dept] || dept} · IT 沙盒`;
     if (sub) sub.textContent = `已装进沙盒：${names}。你和这个部门的 Agent 一起看这些副本。调试结束前，插件不会上传到主机。`;
-    const mergeDept = qs<HTMLSelectElement>("[data-it-merge-dept]");
-    if (mergeDept) mergeDept.value = dept;
     const files = qs("[data-it-files]");
     if (files) {
       files.innerHTML = picked.filter((row) => row.status === "ok").map((row) => `<div class="plugin-row"><b>it-${esc(dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("");
@@ -379,14 +367,6 @@ import '../styles/workspace.css';
     if (input) input.disabled = true;
     lines.push({ who: "sys", text: "这次调试结束。插件仍只在 IT 沙盒里，没有上传到主机。" });
     renderLog();
-  });
-
-  qs<HTMLFormElement>("[data-it-merge]")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const target = String(new FormData(form).get("dept") || "");
-    const result = await post("/api/admin/memory/merge", { dept: target });
-    say(result.ok ? `已合并。${result.extra}` : result.message);
   });
 
   qs<HTMLFormElement>("[data-it-mcp]")?.addEventListener("submit", async (event) => {

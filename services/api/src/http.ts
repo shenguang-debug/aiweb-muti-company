@@ -41,7 +41,7 @@ import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./c
 import { USER } from "./fixtures.ts";
 import { queryForActor, queryForDepartment } from "./retrieval.ts";
 import { libraryFor } from "./vector-library.ts";
-import { dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
+import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
 import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.ts";
 import { searchKnowledge } from "./knowledge.ts";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.ts";
@@ -244,11 +244,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   if (!actor) {
     const kernel = isStaffSurface(req.method ?? "GET", url.pathname) ? await kernelEmployee(req.headers.cookie) : null;
     if (!kernel) throw new AppError(401, "unauthenticated", "需要登录");
-    const result = await dispatchKernel(options, kernel, req.method ?? "GET", url, body ?? {});
+    const result = await dispatchKernel(options, kernel, req.method ?? "GET", url, body ?? {}, typeof req.headers.cookie === "string" ? req.headers.cookie : "");
     send(res, result.status, result.body, req, options);
     return;
   }
-  const result = await dispatch(options, actor, req.method ?? "GET", url, body ?? {});
+  const result = await dispatch(options, actor, req.method ?? "GET", url, body ?? {}, typeof req.headers.cookie === "string" ? req.headers.cookie : "");
   if (result.raw) {
     applyCors(req, res, options.corsOrigins);
     res.writeHead(result.status, {
@@ -322,6 +322,8 @@ function isStaffSurface(method: string, pathname: string): boolean {
   if (pathname === "/api/workflow/final" && method === "POST") return true;
   if (pathname === "/api/workflow/judge" && method === "POST") return true;
   if (pathname === "/api/admin/memory/merge" && method === "POST") return true;
+  if (pathname === "/api/admin/memory/review" && method === "POST") return true;
+  if (pathname === "/api/admin/memory/apply" && method === "POST") return true;
   if (pathname === "/api/it/mcp" && method === "POST") return true;
   if (pathname === "/api/it/mcp/dial" && method === "POST") return true;
   if (pathname === "/api/it/publish" && method === "POST") return true;
@@ -354,11 +356,12 @@ async function dispatchKernel(
   method: string,
   url: URL,
   body: Record<string, unknown>,
+  cookie = "",
 ): Promise<{ status: number; body?: unknown }> {
   const db = options.db;
   if (method === "GET" && url.pathname === "/api/catalog") return { status: 200, body: listCatalog(db) };
   if (method === "GET" && url.pathname === "/api/baseline") return { status: 200, body: baseline() };
-  const governed = await governKernel(options, staff, method, url, body);
+  const governed = await governKernel(options, staff, method, url, body, cookie);
   if (governed) return governed;
   const departmentId = kernelDepartmentId(staff.deptId);
   if (staff.role !== "employee" || !departmentId) throw new AppError(403, "memory_scope", "记忆只开放给已映射的部门员工。");
@@ -381,7 +384,7 @@ function actorFrom(req: http.IncomingMessage, options: ServerOptions): Actor | n
   return loadUserActor(options.db, userId);
 }
 
-async function dispatch(options: ServerOptions, actor: Actor, method: string, url: URL, body: Record<string, unknown>): Promise<{ status: number; body?: unknown; raw?: Buffer; contentType?: string; disposition?: string }> {
+async function dispatch(options: ServerOptions, actor: Actor, method: string, url: URL, body: Record<string, unknown>, cookie = ""): Promise<{ status: number; body?: unknown; raw?: Buffer; contentType?: string; disposition?: string }> {
   const db = options.db;
   if (method === "GET" && url.pathname === "/api/catalog") return { status: 200, body: listCatalog(db) };
   if (method === "GET" && url.pathname === "/api/baseline") return { status: 200, body: baseline() };
@@ -429,7 +432,7 @@ async function dispatch(options: ServerOptions, actor: Actor, method: string, ur
   if (method === "GET" && url.pathname === "/api/retrieval/library") {
     return { status: 200, body: libraryFor(db, actor.username, { deptCode: null, owner: actor.principalClass === "super_admin" && !actor.agentId }) };
   }
-  const ops = await handleOps(options, { owner: actor.principalClass === "super_admin" && !actor.agentId, dept: "", label: actor.username, userId: actor.userId }, method, url, body);
+  const ops = await handleOps(options, { owner: actor.principalClass === "super_admin" && !actor.agentId, dept: "", label: actor.username, userId: actor.userId }, method, url, body, cookie);
   if (ops) return ops;
   if (method === "GET" && url.pathname === "/api/retrieval/query") {
     return { status: 200, body: queryForActor(db, options.dataRoot, actor, url.searchParams.get("q") ?? "") };
@@ -549,6 +552,7 @@ async function governKernel(
   method: string,
   url: URL,
   body: Record<string, unknown>,
+  cookie = "",
 ): Promise<{ status: number; body?: unknown } | null> {
   const db = options.db;
   const owner = staff.role === "owner";
@@ -562,7 +566,7 @@ async function governKernel(
   if (method === "POST" && url.pathname === "/api/retrieval/query") {
     return { status: 200, body: queryForDepartment(db, options.dataRoot, departmentId, String(body.question ?? ""), staff.origin, owner ? null : staff.deptId, owner) };
   }
-  const ops = await handleOps(options, kernelCaller(owner, staff.deptId, staff.origin), method, url, body);
+  const ops = await handleOps(options, kernelCaller(owner, staff.deptId, staff.origin), method, url, body, cookie);
   if (ops) return ops;
   if (method === "POST" && url.pathname === "/api/retrieval/promote") {
     if (owner || !departmentId) throw new AppError(403, "memory_scope", "公司索引申请由部门员工提交，管理员只负责批准。");
@@ -665,6 +669,7 @@ async function handleOps(
   method: string,
   url: URL,
   body: Record<string, unknown>,
+  cookie = "",
 ): Promise<{ status: number; body?: unknown } | null> {
   const db = options.db;
   if (method === "GET" && url.pathname === "/api/ops/logs") return { status: 200, body: listOps(db, caller) };
@@ -680,6 +685,15 @@ async function handleOps(
   }
   if (method === "POST" && url.pathname === "/api/admin/memory/merge") {
     return { status: 200, body: mergeDepartmentMemory(db, caller, requiredText(body.dept, "部门", 40)) };
+  }
+  if (method === "POST" && url.pathname === "/api/admin/memory/review") {
+    return { status: 200, body: await reviewDepartmentMemory(db, caller, requiredText(body.dept, "部门", 40), body.libraries, cookie) };
+  }
+  if (method === "POST" && url.pathname === "/api/admin/memory/apply") {
+    return {
+      status: 200,
+      body: await applyMemoryScreen(db, caller, requiredText(body.dept, "部门", 40), body.groups, cookie, body.maxChars, body.overlap),
+    };
   }
   if (method === "POST" && url.pathname === "/api/it/mcp") {
     return { status: 200, body: registerMcp(db, caller, requiredText(body.code, "代号", 40), requiredText(body.name, "名称", 40), requiredText(body.url, "地址", 200)) };
