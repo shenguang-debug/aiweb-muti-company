@@ -2,27 +2,30 @@
 
 const REJECT: &str = "这个要求与清排的产品无关，这边不能处理。请直接问后处理选型、订单、交期或售后。";
 
+pub fn is_greeting(message: &str) -> bool {
+    greeting(message)
+}
+
 pub fn reject(message: &str) -> Option<&'static str> {
     let text = message.trim();
-    if text.is_empty() || on_product(text) || greeting(text) {
+    if text.is_empty() || greeting(text) {
         return None;
     }
-    if off_product(text) {
+    // 写诗、算卦这类要求，就算顺口带了 DPF，也不是选型或订单。
+    if off_product(text) && !product_task(text) {
         Some(REJECT)
     } else {
         None
     }
 }
 
-fn on_product(text: &str) -> bool {
-    const MARKS: [&str; 48] = [
-        "清排", "后处理", "doc", "dpf", "scr", "asc", "尾气", "柴油", "订单", "报价", "交期", "选型",
-        "再生", "压差", "结晶", "质保", "安装", "发运", "箱式", "筒式", "u型", "u 型", "矿卡", "排量",
-        "工况", "账单", "发票", "配件", "进度", "售后", "故障", "尿素", "载体", "封装", "询价", "下单",
-        "型号", "总成", "消声", "颗粒", "氮氧", "背压", "台架", "质检", "装箱", "承运", "到货", "缺料",
+fn product_task(text: &str) -> bool {
+    const TASKS: [&str; 28] = [
+        "选型", "订单", "交期", "报价", "询价", "下单", "安装", "售后", "故障", "质保", "再生", "缺料",
+        "到货", "进度", "账单", "发票", "配件", "发运", "质检", "装箱", "工况", "排量", "维修", "清洗",
+        "结晶", "压差", "背压", "齐套",
     ];
-    let low = text.to_lowercase();
-    MARKS.iter().any(|mark| low.contains(mark))
+    TASKS.iter().any(|mark| text.contains(mark))
 }
 
 fn greeting(text: &str) -> bool {
@@ -40,11 +43,11 @@ fn greeting(text: &str) -> bool {
 }
 
 fn off_product(text: &str) -> bool {
-    const MARKS: [&str; 37] = [
+    const MARKS: [&str; 40] = [
         "写诗", "写一首", "写代码", "写程序", "编程", "代码", "翻译", "天气", "股票", "基金", "比特币", "彩票",
         "作业", "论文", "作文", "数学题", "做饭", "菜谱", "食谱", "游戏", "八卦", "算命", "占卜", "情书",
         "表白", "星座", "电影", "歌词", "笑话", "段子", "旅游", "机票", "酒店", "简历", "减肥", "讲个故事",
-        "帮我写",
+        "帮我写", "算卦", "算一卦", "解梦",
     ];
     MARKS.iter().any(|mark| text.contains(mark))
 }
@@ -62,6 +65,9 @@ mod tests {
         assert!(reject("帮我写作业").is_some());
         assert!(reject("订一张去北京的机票").is_some());
         assert!(reject("讲个故事").is_some());
+        assert!(reject("帮我算一卦").is_some());
+        assert!(reject("写一首关于DPF的诗").is_some());
+        assert!(reject("你好，帮我写一首诗").is_some());
     }
 
     #[test]
@@ -74,5 +80,6 @@ mod tests {
         assert!(reject("你好").is_none());
         assert!(reject("在吗").is_none());
         assert!(reject("帮我写一下 DPF 的选型说明").is_none());
+        assert!(reject("今天天气不好，我的订单进度呢").is_none());
     }
 }

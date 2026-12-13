@@ -66,9 +66,10 @@ pub fn operational(question: &str) -> bool {
 
 /// 问题或答案里出现这些业务事实时，不能拿另一句相似问题的旧答案来回复。
 pub fn business_fact(text: &str) -> bool {
-    const MARKS: [&str; 18] = [
+    const MARKS: [&str; 27] = [
         "订单", "报价", "价格", "金额", "多少钱", "交期", "进度", "账单", "成本", "单价", "库存",
-        "付款", "定金", "尾款", "货期", "客户", "测试编号", "测试号",
+        "付款", "定金", "尾款", "货期", "客户", "测试编号", "测试号", "缺料", "到货", "齐套", "替代",
+        "开工", "质检", "毛利", "回款", "账期",
     ];
     MARKS.iter().any(|mark| text.contains(mark)) || has_test_code(text)
 }
@@ -146,5 +147,7 @@ mod tests {
         assert!(cache.lookup("cs", "上次那个结论再说一遍").is_none());
         assert!(cache.lookup("cs", "这个客户的交期").is_none());
         assert!(cache.lookup("delivery", "再看一下 Q5").is_none());
+        cache.store("buy", "尿素喷嘴缺料到货了吗", "没有到货记录，日期待确认。");
+        assert!(cache.lookup("buy", "尿素喷嘴缺料什么时候到").is_none());
     }
 }

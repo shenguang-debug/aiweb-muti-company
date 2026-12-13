@@ -2156,6 +2156,17 @@ pub(crate) fn fmt_day(ms: i64) -> String {
 }
 
 /// 把这个客户名下的订单压成几行，作为客户对话的业务数据。
+fn greeting_leaks_order(answer: &str) -> bool {
+    answer.contains('套') || answer.contains("交期") || answer.contains("待付款") || answer.contains("202")
+}
+
+fn asks_about_orders(message: &str) -> bool {
+    const MARKS: [&str; 12] = [
+        "订单", "交期", "进度", "付款", "金额", "账单", "套数", "尾款", "定金", "到货", "缺料", "发运",
+    ];
+    MARKS.iter().any(|mark| message.contains(mark))
+}
+
 fn customer_orders_block(ctx: &Ctx, customer: &str) -> String {
     let rows = ctx.appdb.bills(None).unwrap_or_default();
     if !rows.is_empty() {
@@ -4042,13 +4053,21 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"forbidden","message":"账号已停用，请联系销售"}),
             );
         };
+        let body = req.json().unwrap_or(Value::Null);
+        let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+        if message.is_empty() {
+            return bad("message 不能为空");
+        }
         let raw_orders = customer_orders_block(ctx, &company);
         let orders_block = if raw_orders.is_empty() {
-            String::new()
-        } else {
+            "这个客户名下没有可查订单。不要编订单号、套数、交期或金额。".to_string()
+        } else if asks_about_orders(&message) {
             format!(
-                "客户「{company}」名下订单（真实数据）：\n{raw_orders}\n客户问进度或交期时，先按上面订单回答：状态、阶段、交期；不要反问订单号。只谈这一家客户的订单。"
+                "客户「{company}」名下订单（真实数据）：\n{raw_orders}\n只在回答进度、交期、付款或到货时使用上面这些行。不要加库里没有的一笔，也不要改交期。"
             )
+        } else {
+            String::new()
         };
         let agent_id = doc
             .agents
@@ -4063,12 +4082,6 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
             );
         };
-        let body = req.json().unwrap_or(Value::Null);
-        let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
-        if message.is_empty() {
-            return bad("message 不能为空");
-        }
         if crate::inbox::is_human(ctx, &customer_id, channel) {
             crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &message);
             return Response::json(200, &json!({
@@ -4113,9 +4126,19 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
             Some(orders_block),
         );
         if response.status == 200 {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&response.body) {
-                let answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("");
-                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, answer);
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&response.body) {
+                let mut answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if crate::customer_gate::is_greeting(&message) && greeting_leaks_order(&answer) {
+                    answer = if message.contains('谢') {
+                        "不客气。选型、询价或订单进度，直接说就行。".to_string()
+                    } else {
+                        "在的。选型、询价或订单进度，直接说就行。".to_string()
+                    };
+                    parsed["answer"] = json!(answer);
+                    crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
+                    return Response::json(200, &parsed);
+                }
+                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
             }
         }
         return response;
