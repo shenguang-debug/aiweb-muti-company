@@ -23,7 +23,7 @@ import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./c
 import { USER } from "./fixtures.js";
 import { queryForActor, queryForDepartment } from "./retrieval.js";
 import { libraryFor } from "./vector-library.js";
-import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox } from "./ops.js";
+import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listPluginSandbox, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox } from "./ops.js";
 import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.js";
 import { searchKnowledge } from "./knowledge.js";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.js";
@@ -313,7 +313,7 @@ function isStaffSurface(method, pathname) {
         return true;
     if (pathname === "/api/it/publish" && method === "POST")
         return true;
-    if (pathname === "/api/it/sandbox" && method === "POST")
+    if (pathname === "/api/it/sandbox" && (method === "GET" || method === "POST"))
         return true;
     return false;
 }
@@ -699,6 +699,9 @@ async function handleOps(options, caller, method, url, body, cookie = "") {
     }
     if (method === "POST" && url.pathname === "/api/it/publish") {
         return { status: 200, body: publishPlugin(db, caller, requiredText(body.key, "插件", 40)) };
+    }
+    if (method === "GET" && url.pathname === "/api/it/sandbox") {
+        return { status: 200, body: listPluginSandbox(db, caller, options.dataRoot) };
     }
     if (method === "POST" && url.pathname === "/api/it/sandbox") {
         return { status: 200, body: await testPluginSandbox(db, caller, options.dataRoot, requiredText(body.dept, "部门", 40), requiredText(body.plugin, "插件", 40)) };

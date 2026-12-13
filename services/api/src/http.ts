@@ -41,7 +41,7 @@ import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./c
 import { USER } from "./fixtures.ts";
 import { queryForActor, queryForDepartment } from "./retrieval.ts";
 import { libraryFor } from "./vector-library.ts";
-import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
+import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listPluginSandbox, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
 import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.ts";
 import { searchKnowledge } from "./knowledge.ts";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.ts";
@@ -327,7 +327,7 @@ function isStaffSurface(method: string, pathname: string): boolean {
   if (pathname === "/api/it/mcp" && method === "POST") return true;
   if (pathname === "/api/it/mcp/dial" && method === "POST") return true;
   if (pathname === "/api/it/publish" && method === "POST") return true;
-  if (pathname === "/api/it/sandbox" && method === "POST") return true;
+  if (pathname === "/api/it/sandbox" && (method === "GET" || method === "POST")) return true;
   return false;
 }
 
@@ -703,6 +703,9 @@ async function handleOps(
   }
   if (method === "POST" && url.pathname === "/api/it/publish") {
     return { status: 200, body: publishPlugin(db, caller, requiredText(body.key, "插件", 40)) };
+  }
+  if (method === "GET" && url.pathname === "/api/it/sandbox") {
+    return { status: 200, body: listPluginSandbox(db, caller, options.dataRoot) };
   }
   if (method === "POST" && url.pathname === "/api/it/sandbox") {
     return { status: 200, body: await testPluginSandbox(db, caller, options.dataRoot, requiredText(body.dept, "部门", 40), requiredText(body.plugin, "插件", 40)) };

@@ -32,7 +32,7 @@
 
 客户用自己的账号看本公司订单。员工新建订单时，公司名对不上就不会记到另一个账号上。
 
-订单里的 Word、Excel、PowerPoint 在沙箱副本里改，再下载成 docx、xlsx、pptx。PDF 只阅读和复制，图纸只登记文件名。知识检索优先用已经放进 `kernel/var/vector` 的向量。模型不可用时退回本地 n-gram，并标明能力下降。模型地址和密钥由使用方自己填，仓库里的 `apiKey` 是空的。
+订单里的 Word、Excel、PowerPoint 在沙箱副本里改，再下载成 docx、xlsx、pptx。PDF 只阅读和复制，图纸只登记文件名。管理员打开 IT 工作台，把固定插件拖进沙盒后，页面写明这次是容器写入还是本机脚本写入；插件进程不启动，也不上传到主机。知识检索优先用已经放进 `kernel/var/vector` 的向量。模型不可用时退回本地 n-gram，并标明能力下降。模型地址和密钥由使用方自己填，仓库里的 `apiKey` 是空的。
 
 ## 技术架构
 
@@ -44,6 +44,16 @@
 
 > [!WARNING]
 > 服务不听 `0.0.0.0`。文件先在任务沙箱里改：默认无网络、根目录只读、去掉全部 capability、限制进程数和内存。容器三秒内没有应答时，同一份脚本在本机写副本，隔离比容器弱。固定插件不在主机上另起进程，也没有插件市场。
+
+## 沙箱
+
+沙箱只做两件事：部门改文件时写副本，管理员在 IT 页把既有插件放进同一套写入里看边界。没有插件市场，也不能往清单外再加一种插件。
+
+容器参数沿用现在这组，没有改：`--network none`、`--read-only`、`--cap-drop ALL`、`no-new-privileges`、进程数 64、内存 128m、CPU 0.5。`infrastructure/sandbox/docker-compose.yml` 里是客服、财务、采购、制造、交付这五个部门；实际写入不靠这份编排，而是每次 `docker run`。三秒内容器没有应答，就用本机的 `mirror-file.mjs` 写同一份副本，页面会标成「本机脚本写入，容器没有应答」。
+
+IT 拖进去的不是新代码。六种固定插件（文本、图片、PDF、Office、表格、CAD / 3D）各写一份 `it-部门-插件.txt`，写完再读回来，确认文件还在 IT 这个沙盒编号下面。返回里 `executed` 和 `published` 都是 false。刷新 IT 页会把已经写下的副本列出来。对话只把这份名单交给 IT 的 Agent。
+
+看过两个公开仓库，没有把它们接进来。[Codex 的沙箱说明](https://github.com/openai/codex/blob/13c42a077c88a0d04ae7680a9891d2daf4558577/docs/sandbox.md) 把「能不能写、网络开没开」写进每次结果，所以这里把容器或本机、网络、有没有执行分开返回。[sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 默认不放行写入，允许的目录要单独列；这边对应的是副本路径必须落在沙盒目录内，越界就拒绝。gVisor 和 Firecracker 没换上，换了就会另起一套运行时。Agent 仍然不能执行用户文件或高风险命令，见 `docs/adr/0005-agent-sandbox.md`。
 
 ## 开始使用
 
@@ -130,6 +140,8 @@ SESSION_TTL_SECONDS=28800
 25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
 26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
 27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
+28. [Codex](https://github.com/openai/codex)（Apache-2.0）
+29. [sandbox-runtime](https://github.com/anthropics/sandbox-runtime)（Apache-2.0）
 
 ## 免责声明
 

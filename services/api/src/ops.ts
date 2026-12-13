@@ -7,7 +7,7 @@ import { KERNEL_BRIDGE, MEMORY_BANNER, kernelDepartmentId, setPluginEnabled } fr
 import { sha256 } from "./crypto.ts";
 import { all, get, run } from "./db.ts";
 import { AppError } from "./errors.ts";
-import { saveSandbox } from "./file-mirror.ts";
+import { listSandbox, saveSandbox } from "./file-mirror.ts";
 import { USER } from "./fixtures.ts";
 import { findRepoRoot } from "./root.ts";
 import { embed } from "./vectors.ts";
@@ -383,29 +383,103 @@ export async function applyMemoryScreen(
   return { written };
 }
 
-export async function testPluginSandbox(db: DatabaseSync, caller: OpsCaller, dataRoot: string, deptCode: string, pluginKey: string): Promise<{ engine: string; plugin: string; dept: string }> {
+const IT_COPY = /^it-(cs|finance|procurement|manufacturing|delivery)-(text|image|pdf|office|data|cad)\.txt$/;
+
+export type SandboxCopy = {
+  dept: string;
+  plugin: string;
+  engine: string;
+  network: "none" | "local";
+  scope: string;
+  copy: string;
+  executed: false;
+  published: false;
+};
+
+function pluginScope(db: DatabaseSync, pluginKey: string): string {
+  const row = get<{ capability_scope: string }>(db, "SELECT capability_scope FROM fixed_plugin_settings WHERE plugin_key = ?", pluginKey);
+  if (!row) throw new AppError(404, "plugin_list_absent", "不在既有固定插件清单里。不能补造。");
+  try {
+    const parsed = JSON.parse(row.capability_scope) as unknown;
+    if (Array.isArray(parsed) && parsed.length && parsed.every((item) => typeof item === "string" && item.trim())) {
+      return parsed.map((item) => String(item).trim()).join("、");
+    }
+  } catch {
+    /* 清单里的范围不是数组时，只回插件代号。 */
+  }
+  return pluginKey;
+}
+
+export function listPluginSandbox(db: DatabaseSync, caller: OpsCaller, dataRoot: string): { copies: SandboxCopy[] } {
+  assertOwner(caller);
+  const best = new Map<string, SandboxCopy & { at: number }>();
+  for (const file of listSandbox(dataRoot, IT_BOX)) {
+    const match = IT_COPY.exec(file.name);
+    const last = file.versions.at(-1);
+    if (!match || file.folder !== "user" || !last) continue;
+    const plugin = match[2] ?? "";
+    const prev = best.get(plugin);
+    if (prev && last.at <= prev.at) continue;
+    best.set(plugin, {
+      dept: match[1] ?? "",
+      plugin,
+      engine: last.engine,
+      network: last.engine === "docker" ? "none" : "local",
+      scope: pluginScope(db, plugin),
+      copy: file.name,
+      executed: false,
+      published: false,
+      at: last.at,
+    });
+  }
+  return { copies: [...best.values()].map(({ at: _at, ...copy }) => copy) };
+}
+
+export async function testPluginSandbox(db: DatabaseSync, caller: OpsCaller, dataRoot: string, deptCode: string, pluginKey: string): Promise<SandboxCopy> {
   assertOwner(caller);
   const code = assertDept(deptCode);
   if (!(PLUGIN_KEYS as readonly string[]).includes(pluginKey)) {
     throw new AppError(404, "plugin_list_absent", "不在既有固定插件清单里。不能补造。");
   }
+  const scope = pluginScope(db, pluginKey);
   const saved = await saveSandbox(dataRoot, {
     box: IT_BOX,
     folder: "user",
     name: `it-${code}-${pluginKey}.txt`,
     orderId: "",
     sourceName: "",
-    text: `IT 沙盒\n部门 ${code}\n插件 ${pluginKey}\n这份副本只在 IT 沙盒里，供 IT 和该部门 Agent 调试。不改部门源文件，也不上传到主机。\n`,
+    text: `IT 沙盒\n部门 ${code}\n插件 ${pluginKey}\n能力 ${scope}\n这份副本只写在 IT 沙盒里。插件没有执行，也没有上传到主机。\n`,
   });
+  const landed = listSandbox(dataRoot, IT_BOX).find((file) => file.id === saved.file.id);
+  const text = landed?.versions.at(-1)?.text ?? "";
+  if (!landed || landed.name !== `it-${code}-${pluginKey}.txt` || !text.includes(pluginKey) || !text.includes("没有执行")) {
+    throw new AppError(422, "sandbox_copy", "副本没有留在 IT 沙盒里。");
+  }
   recordAudit(db, {
     actorType: "user",
     actorUserId: caller.userId,
     action: "plugin.sandbox",
     resourceType: "fixed_plugin",
     decision: "completed",
-    metadata: { dept: code, plugin: pluginKey, engine: saved.engine, message: `${pluginKey} 已装进 ${code} 的 IT 沙盒（${saved.engine}）` },
+    metadata: {
+      dept: code,
+      plugin: pluginKey,
+      engine: saved.engine,
+      executed: false,
+      published: false,
+      message: `${pluginKey} 的副本写在 ${code} 的 IT 沙盒（${saved.engine}）。插件没有执行，也没有上传。`,
+    },
   });
-  return { engine: saved.engine, plugin: pluginKey, dept: code };
+  return {
+    engine: saved.engine,
+    network: saved.engine === "docker" ? "none" : "local",
+    plugin: pluginKey,
+    dept: code,
+    scope,
+    copy: landed.name,
+    executed: false,
+    published: false,
+  };
 }
 
 export function publishPlugin(db: DatabaseSync, caller: OpsCaller, pluginKey: string): { key: string; enabled: boolean } {

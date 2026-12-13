@@ -160,7 +160,7 @@ import '../styles/workspace.css';
     { key: "cad", name: "CAD / 3D" },
   ];
 
-  type Row = { key: string; name: string; status: "wait" | "run" | "ok" | "bad"; detail: string };
+  type Row = { key: string; name: string; dept: string; status: "wait" | "run" | "ok" | "bad"; detail: string; engine: string; scope: string };
   type Line = { who: "it" | "ai" | "sys"; text: string };
 
   const picked: Row[] = [];
@@ -186,16 +186,23 @@ import '../styles/workspace.css';
     if (note) note.textContent = text;
   }
 
-  async function post(path: string, body: Record<string, string>): Promise<{ ok: boolean; message: string; extra: string }> {
+  type PostBody = { message?: string; engine?: string; status?: number; url?: string; scope?: string; network?: string; executed?: boolean; published?: boolean; copy?: string };
+
+  async function post(path: string, body: Record<string, string>): Promise<{ ok: boolean; message: string; extra: string; body: PostBody | null }> {
     const response = await fetch(path, {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const json = (await response.json().catch(() => null)) as { message?: string; engine?: string; status?: number; url?: string } | null;
+    const json = (await response.json().catch(() => null)) as PostBody | null;
     const extra = json?.engine ? `沙盒 ${json.engine}` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : "";
-    return { ok: response.ok, message: json?.message || (response.ok ? "已完成" : "没有完成"), extra };
+    return { ok: response.ok, message: json?.message || (response.ok ? "已完成" : "没有完成"), extra, body: json };
+  }
+
+  function copyLine(engine: string, scope: string): string {
+    const where = engine === "docker" ? "容器写入，网络断开" : engine === "node" ? "本机脚本写入，容器没有应答" : "已写入副本";
+    return `${scope ? `${scope}。` : ""}${where}。插件没有执行，也没有上传到主机。`;
   }
 
   function renderTray() {
@@ -211,7 +218,7 @@ import '../styles/workspace.css';
 
   function renderPicked() {
     if (!pickedEl) return;
-    pickedEl.innerHTML = picked.map((row) => `<div class="it-step"><b>${esc(row.name)}</b><span>${row.status === "wait" ? "等待安装" : row.status === "run" ? "正在安装" : row.status === "ok" ? "已装进沙盒" : "没有完成"}</span></div>`).join("");
+    pickedEl.innerHTML = picked.map((row) => `<div class="it-step"><b>${esc(row.name)}</b><span>${row.status === "wait" ? "等待写入" : row.status === "run" ? "正在写入副本" : row.status === "ok" ? "副本已写入" : "没有完成"}</span></div>`).join("");
     const side = qs("[data-it-side]");
     if (side) {
       const ok = picked.filter((row) => row.status === "ok");
@@ -221,17 +228,16 @@ import '../styles/workspace.css';
     }
     const files = qs("[data-it-files]");
     const plugins = qs("[data-it-plugins]");
-    const dept = deptSel?.value || "cs";
     const ready = picked.filter((row) => row.status === "ok");
     if (files) {
       files.innerHTML = ready.length
-        ? ready.map((row) => `<div class="plugin-row"><b>it-${esc(dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("")
+        ? ready.map((row) => `<div class="plugin-row"><b>it-${esc(row.dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("")
         : `<p class="small faint">还没有副本。</p>`;
     }
     if (plugins) {
       plugins.innerHTML = ready.length
-        ? ready.map((row) => `<div class="plugin-row" role="listitem"><b>${esc(row.name)}</b><span>只在这次沙盒里</span><i class="pill pill-green">已装进沙盒</i></div>`).join("")
-        : `<p class="small faint">还没有装进沙盒的插件。</p>`;
+        ? ready.map((row) => `<div class="plugin-row" role="listitem"><b>${esc(row.name)}</b><span>${esc(row.dept)} · 只在沙盒副本里</span><i class="pill pill-green">未执行</i></div>`).join("")
+        : `<p class="small faint">还没有写进沙盒的插件。</p>`;
     }
   }
 
@@ -255,7 +261,7 @@ import '../styles/workspace.css';
   function addPlugin(key: string) {
     const plugin = PLUGINS.find((item) => item.key === key);
     if (!plugin || picked.some((row) => row.key === key) || installing) return;
-    picked.push({ key, name: plugin.name, status: "wait", detail: "" });
+    picked.push({ key, name: plugin.name, dept: deptSel?.value || "cs", status: "wait", detail: "", engine: "", scope: "" });
     renderTray();
     renderPicked();
     showPane("sandbox");
@@ -266,30 +272,32 @@ import '../styles/workspace.css';
     if (installing) return;
     installing = true;
     renderTray();
-    const dept = deptSel?.value || "cs";
     while (picked.some((row) => row.status === "wait")) {
       const row = picked.find((item) => item.status === "wait");
       if (!row) break;
+      row.dept = deptSel?.value || row.dept || "cs";
       row.status = "run";
       renderPicked();
       renderProgress();
-      const result = await post("/api/it/sandbox", { dept, plugin: row.key });
-      if (!result.ok) {
+      const result = await post("/api/it/sandbox", { dept: row.dept, plugin: row.key });
+      if (!result.ok || result.body?.executed !== false || result.body?.published !== false) {
         row.status = "bad";
-        row.detail = result.message;
+        row.detail = result.ok ? "返回里没有写明未执行。" : result.message;
         renderPicked();
         renderProgress();
         installing = false;
         renderTray();
-        lines.push({ who: "sys", text: `${row.name} 没有装进沙盒：${result.message}` });
+        lines.push({ who: "sys", text: `${row.name} 没有留在沙盒：${row.detail}` });
         renderLog();
         return;
       }
       row.status = "ok";
-      row.detail = result.extra ? `已装进沙盒 · ${result.extra}` : "已装进沙盒";
+      row.engine = result.body.engine || "";
+      row.scope = result.body.scope || "";
+      row.detail = copyLine(row.engine, row.scope);
       renderPicked();
       renderProgress();
-      lines.push({ who: "sys", text: `${row.name} 已装进沙盒。可以让 IT 一起看。主机清单没有改。` });
+      lines.push({ who: "sys", text: `${row.name}：${row.detail}` });
       renderLog();
     }
     installing = false;
@@ -340,14 +348,14 @@ import '../styles/workspace.css';
     input.value = "";
     lines.push({ who: "it", text });
     renderLog();
-    const names = picked.filter((row) => row.status === "ok").map((row) => row.name).join("、") || "还没有";
+    const names = picked.filter((row) => row.status === "ok").map((row) => `${row.name}（${row.detail || "副本"}）`).join("；") || "还没有副本";
     try {
       const response = await fetch("/api/v1/studio/agents/it/chat", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          message: `IT 沙盒里正在测这些插件：${names}。只讨论沙盒副本，不要当成已经上传到主机。\n${text}`,
+          message: `IT 沙盒里的副本：${names}。只讨论这些副本。插件进程没有启动，没有上传到主机。\n${text}`,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as { message?: string; answer?: string; provider?: { used?: boolean } };
@@ -386,10 +394,38 @@ import '../styles/workspace.css';
   });
   if (owner) setup();
 
+  async function loadCopies() {
+    try {
+      const response = await fetch("/api/it/sandbox", { credentials: "same-origin" });
+      const data = (await response.json().catch(() => ({}))) as { copies?: Array<{ plugin: string; dept: string; engine: string; scope: string; executed?: boolean; published?: boolean }> };
+      if (!response.ok || !Array.isArray(data.copies)) return;
+      for (const copy of data.copies) {
+        if (copy.executed !== false || copy.published !== false) continue;
+        if (picked.some((row) => row.key === copy.plugin)) continue;
+        const plugin = PLUGINS.find((item) => item.key === copy.plugin);
+        if (!plugin) continue;
+        picked.push({
+          key: copy.plugin,
+          name: plugin.name,
+          dept: copy.dept,
+          status: "ok",
+          engine: copy.engine,
+          scope: copy.scope,
+          detail: copyLine(copy.engine, copy.scope),
+        });
+      }
+      renderTray();
+      renderPicked();
+    } catch {
+      /* 刷新前没有副本也能继续拖。 */
+    }
+  }
+
   function setup() {
     renderTray();
     renderPicked();
     renderLog();
+    void loadCopies();
     tray?.addEventListener("dragstart", (event) => {
       const card = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
       if (!card || installing) return;

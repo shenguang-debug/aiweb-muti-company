@@ -20,12 +20,6 @@ services:
   dept-cs:
     <<: *dept
     container_name: platform-dept-cs
-  dept-sales:
-    <<: *dept
-    container_name: platform-dept-sales
-  dept-technology:
-    <<: *dept
-    container_name: platform-dept-technology
   dept-finance:
     <<: *dept
     container_name: platform-dept-finance
