@@ -252,6 +252,9 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("POST", ["studio", "agents", id, "provider", "test"]) => {
             Some(studio_api("provider.test", id, Some(req), ctx))
         }
+        ("POST", ["studio", "agents", id, "provider", "models"]) => {
+            Some(studio_api("provider.models", id, Some(req), ctx))
+        }
         ("POST", ["studio", "agents", id, "tools", "run"]) => {
             Some(studio_api("tools.run", id, Some(req), ctx))
         }
@@ -650,6 +653,17 @@ fn studio_api(action: &str, id: &str, req: Option<&Request>, ctx: &Ctx) -> Respo
             .unwrap_or_else(|_| agent.provider.clone());
             drop(st);
             Response::json(200, &json!({"ok": true, "result": prov::test(&cfg)}))
+        }
+        "provider.models" => {
+            let Some(agent) = st.doc().agents.iter().find(|a| a.id == id) else {
+                return Response::json(404, &json!({"error":"agent_not_found","message": id}));
+            };
+            let cfg: ProviderConfig = serde_json::from_value(
+                body.get("provider").cloned().unwrap_or(Value::Null),
+            )
+            .unwrap_or_else(|_| agent.provider.clone());
+            drop(st);
+            Response::json(200, &json!({"ok": true, "result": prov::list_models(&cfg)}))
         }
         "tools.run" => {
             let Some(agent) = st.doc().agents.iter().find(|a| a.id == id) else {

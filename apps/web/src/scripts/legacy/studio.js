@@ -20,6 +20,7 @@ const state = {
   kbStats: {},
   kbHits: null,
   optimize: null,
+  providerModels: null,
   chat: { open: false, messages: [], loading: false, draft: "", error: "" },
   kbIngest: null,
   monitor: null,
@@ -464,6 +465,7 @@ function renderAgentPanel() {
         <span class="hint">本地 Ollama 或 OpenAI 兼容 API；密钥留空时读 STUDIO_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY</span>
         <span class="grow"></span>
         <span id="prov-result" class="hint"></span>
+        <button class="small" data-act="detect-models">自动识别</button>
         <button class="small" data-act="test-provider">测试连接</button>
       </header>
       <div class="grid2">
@@ -491,8 +493,9 @@ function renderAgentPanel() {
         <label class="field"><span>超时（毫秒）</span><input id="p-timeout" type="number" min="2000" max="120000" value="${a.provider.timeoutMs}" /></label>
       </div>
       <div class="hint" style="margin-top:8px">
-        这里只配置「对话模型」。向量模型（切片/检索用）在「知识库 → 向量模型」里单独配置，两者互不影响。
+        填好地址和密钥后点「自动识别」，读取这个接口返回的模型。点一个名称就填进模型名。向量模型仍在「知识库 → 向量模型」里单独配置。
       </div>
+      <div id="prov-models" class="prov-models">${modelChoices(a)}</div>
     </div>
 
     <div class="block">
@@ -2761,6 +2764,8 @@ document.addEventListener("click", async (e) => {
     return render();
   }
   if (act === "opt-apply") return applyOptimize();
+  if (act === "detect-models") return detectModels();
+  if (act === "pick-model") return pickModel(btn.dataset.id || "");
   if (act === "test-provider") return testProvider();
   if (act === "test-tools") return testTools();
   if (act === "add-tool") {
@@ -4149,6 +4154,59 @@ function applyOptimize() {
   markDirty();
   render();
   toast("已应用，记得保存 Agent");
+}
+
+function modelChoices(agent) {
+  const found = state.providerModels;
+  if (!found || found.agentId !== agent.id || !found.models.length) return "";
+  return found.models
+    .map((item) => {
+      const on = item.id === agent.provider.model ? " on" : "";
+      const detail =
+        item.detail && item.detail !== "system" ? `<small>${esc(item.detail)}</small>` : "";
+      return `<button type="button" class="chip${on}" data-act="pick-model" data-id="${esc(item.id)}">${esc(item.id)}${detail}</button>`;
+    })
+    .join("");
+}
+
+async function detectModels() {
+  const agent = currentAgent();
+  const box = $("#prov-result");
+  if (!agent || !box) return;
+  box.textContent = "正在读取模型…";
+  box.className = "hint";
+  try {
+    const data = await api(`/studio/agents/${agent.id}/provider/models`, "POST", { provider: agent.provider });
+    const result = data.result || {};
+    if (!result.ok) throw new Error(result.error || "没有读到模型");
+    const models = Array.isArray(result.models) ? result.models : [];
+    state.providerModels = { agentId: agent.id, models };
+    const list = $("#model-suggest");
+    if (list) list.innerHTML = models.map((item) => `<option value="${esc(item.id)}"></option>`).join("");
+    const host = $("#prov-models");
+    if (host) host.innerHTML = modelChoices(agent);
+    box.textContent = `读到 ${result.count || models.length} 个模型`;
+    box.className = "hint ok";
+  } catch (error) {
+    box.textContent = `失败：${error.message}`;
+    box.className = "hint bad";
+  }
+}
+
+function pickModel(id) {
+  const agent = currentAgent();
+  if (!agent || !id) return;
+  agent.provider.model = id;
+  agent.model = id;
+  const input = $("#p-model");
+  if (input) input.value = id;
+  const named = $("#a-model");
+  if (named) named.value = id;
+  const sub = document.querySelector("#panel .panel-head .sub");
+  if (sub) sub.textContent = `${agent.role || "未写职能"} · ${id} · 温度 ${agent.temperature}`;
+  const host = $("#prov-models");
+  if (host) host.innerHTML = modelChoices(agent);
+  markDirty();
 }
 
 async function testProvider() {
