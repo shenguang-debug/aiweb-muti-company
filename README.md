@@ -7,16 +7,20 @@
 
 柴油机尾气后处理这条演示业务上的部门工作台。客服、财务、采购、制造、交付看同一份订单；部门 Agent 只起草，报价、下单、交付和验收由人确认。
 
-![首页](docs/screenshots/home.png)
+官网给客户看三种封装和进度入口。员工进协同总览，只数自己部门还能处理的单和待签字的事。
+
+![官网首页](docs/screenshots/home.png)
+
+![客服协同总览](docs/screenshots/overview.png)
 
 > [!IMPORTANT]
-> 知识库里的数字标着「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」
+> 知识库里的数字标着「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」页面上的金额一律写成「待财务确认」，不能当成报价。
+
+当前发布是 [v0.2.1](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.2.1)。仓库公开：<https://github.com/shenguang-debug/aiweb-muti-company>。推到 `master` 后会跑 GitHub Actions（编网页、跑内核自测）。
 
 ## 快速开始
 
 先装 [Node.js](https://nodejs.org/) 24 和 [Git](https://git-scm.com/)。不必先装 Rust；没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。
-
-从 GitHub 拉下来再启动。在 PowerShell 里执行：
 
 ```powershell
 git clone https://github.com/shenguang-debug/aiweb-muti-company.git
@@ -24,21 +28,9 @@ Set-Location aiweb-muti-company
 .\start.cmd
 ```
 
-仓库已经在本机时，双击根目录的 `start.cmd`。或者先 `Set-Location` 到仓库根目录，再执行同一条：
+仓库已经在本机时，双击根目录的 `start.cmd`。也可以先 `Set-Location` 到仓库根目录再执行同一条。浏览器打开 <http://127.0.0.1:4310>。
 
-```powershell
-.\start.cmd
-```
-
-浏览器打开 <http://127.0.0.1:4310>。
-
-同一 WiFi 的另一台电脑，双击 `start-lan.cmd`，或在仓库根目录执行：
-
-```powershell
-.\start-lan.cmd
-```
-
-脚本把这次的局域网地址复制到剪贴板。地址随联网变化，以窗口里打印的那一行为准。服务不绑 `0.0.0.0`。
+同一 WiFi 的另一台电脑用 `start-lan.cmd`。脚本把这次的局域网地址复制到剪贴板，以窗口里打印的那一行为准。服务不绑 `0.0.0.0`。
 
 登录页可以直接点示范账号，密码都是 `123456`。
 
@@ -49,11 +41,11 @@ Set-Location aiweb-muti-company
 | 财务 / 采购 / 制造 / 交付 | `fin01` / `buy01` / `mfg01` / `dlv01` | 本部门手上的单 |
 | 客户 | `cust01`、`cust02`、`cust03` | 订单进度，再进在线客服 |
 
-没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。密钥由使用方自己填，仓库里的 `apiKey` 是空的。
+没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。密钥由使用方自己填。仓库里的 `studio.json` 不进 git；第一次启动若本机还没有这份文件，启动脚本会从 `kernel/var/studio.example.json` 复制一份空密钥。
 
 ## 谁看什么
 
-客户只看本公司的订单、资料夹和对话。五个部门各自看本部门正在处理的单。管理员看全部，侧栏只有一个管理工作台。
+客户只看本公司的订单、资料夹和对话。五个部门各自看本部门正在处理的单。管理员看全部，侧栏只有一个管理工作台，不列出所有部门 Agent。
 
 质量、仓储、人事、研发可以起草，不代替上面五个部门做最终评判。
 
@@ -61,9 +53,10 @@ Set-Location aiweb-muti-company
 | --- | --- |
 | 首页 | 三种封装，以及目录里的部门数、订单状态、流程段数 |
 | 客户中心 | 本公司订单、售后、沟通。没有文件的资料夹会写明 |
-| 协同总览 | 只数当前账号能处理的订单和待办 |
-| 订单 / 审批 | 本部门的单和待签字项。客户打不开这两页 |
-| 部门对话 | 右侧可以把一张订单发给助手。助手不改环节，也不通过审批 |
+| 在线客服 | 转人工；可带订单、图片、文件。媒体消息不调模型 |
+| 协同总览 | 只数当前账号能处理的订单和待办。动态里带单价、毛利的旧记录会改成「口径待确认」 |
+| 订单 / 审批 | 本部门的单和待签字项。客户打不开这两页。金额显示待财务确认 |
+| 部门对话 | 右侧可以把一张订单发给助手，气泡只留单号、客户与产品、状态与环节 |
 | 任务交接 | 可以带附件。对方收下之后，环节仍由当前部门再推进 |
 | 消息 | 文字，或一张图片。别的部门取不到这张图 |
 | 人事 | 员工提交。只有管理员能通过或驳回。通过请假不改职务 |
@@ -73,6 +66,20 @@ Set-Location aiweb-muti-company
 一张单从接单与选型开始，经过核价、采购、实验批、量产，到发运与签收停下。再往下推会被拒绝。
 
 客户页和员工页在产品、数量、状态对得上时，用同一张单号。公司名对不上的新单，不会记到另一个客户账号上。
+
+目录价只是演示参考，不进模型上下文，也不当作已确认报价。客服问价格、交期、质保时，助手写「待财务确认」。
+
+## 助手
+
+Agent 只起草。它不能改订单环节，不能通过审批，不能确认发运，也不能把检索到的数字说成已经核过的价格、交期或验收标准。
+
+员工在对话里点「发给助手」时，给模型的约束还在，屏幕上不再整段贴那张单。账单库没有这个单号时，内核会附上员工订单列表里的同一张单，助手不再说系统里没有。
+
+客户侧支持转人工。选好订单或上传文件后，员工在「客户」收件箱里能看到同一份内容；接管后才能回复，并可回传图片或文件。门户附件走 `var/portal-files`，不和内部交接文件混在一起。
+
+## 文件插件
+
+全站共用六种阅读器，不能按部门再造，也不能在主机上运行：文本 / Markdown、图片、PDF、Office、CSV / JSON、CAD / 3D。副本在沙箱里改，源文件不打开。制造预设带图纸，财务和采购预设带表格。质量、仓储、人事、研发走通用文本和 PDF。
 
 ## 运行边界
 
@@ -89,7 +96,7 @@ Set-Location aiweb-muti-company
 
 Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制。更细的取舍写在 [docs/adr/0005-agent-sandbox.md](docs/adr/0005-agent-sandbox.md)。沙箱结果把「容器还是本机、有没有执行」分开返回，这是从 [Codex 的沙箱说明](https://github.com/openai/codex/blob/13c42a077c88a0d04ae7680a9891d2daf4558577/docs/sandbox.md) 和 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 里取的边界，没有把那两个运行时接进来。
 
-没有 Rust 时，`start.cmd` 用仓库里的 `kernel/bin/ma-server.exe`。这一份需要和 0.2.1 的网页一起用：客服附件、转人工、发给助手读员工订单列表，都在这个程序里。自己编译过 `kernel/target/debug/ma-server.exe` 时，启动脚本优先用编译结果。
+没有 Rust 时，`start.cmd` 用仓库里的 `kernel/bin/ma-server.exe`。这一份需要和 0.2.1 之后的网页一起用：客服附件、转人工、发给助手读员工订单列表，都在这个程序里。自己编译过 `kernel/target/debug/ma-server.exe` 时，启动脚本优先用编译结果。
 
 ## 记录
 
@@ -105,7 +112,7 @@ Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制�
 - [员工之间、沙箱内外](docs/quant-test-2026-12-13-cross.md)
 - [各模块](docs/quant-test-2026-12-13-modules.md)
 
-[0.3.0.1（money）](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.3.0.1-money) 是预告，GitHub Release 只有说明，没有安装包。本地草稿说明在 [docs/release-0.3.0.1-money-preview.md](docs/release-0.3.0.1-money-preview.md)。
+[0.3.0.1（money）](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.3.0.1-money) 是预告，GitHub Release 只有说明，没有安装包。本地草稿说明在 [docs/release-0.3.0.1-money-preview.md](docs/release-0.3.0.1-money-preview.md)。财务简介源码在 `kernel/modules/money/`，不随预告 Release 打包。
 
 ## 从源码编译
 
@@ -123,8 +130,6 @@ Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制�
 
 也可以先设 `QINGPAI_LIVE`。推到 `master` 后，GitHub Actions 会编网页并跑内核自测。
 
-密钥在本机 `kernel/var/studio.json`，不进仓库。第一次启动若还没有这份文件，启动脚本会从 `studio.example.json` 复制一份空密钥。
-
 日常启动不用这一节。自行编译时用 Rust 稳定版（本机是 1.100.0）：
 
 ```powershell
@@ -136,7 +141,7 @@ cargo build -p ma-server --manifest-path kernel/Cargo.toml
 
 内核程序优先用编译结果。工作目录要在 `kernel`，才能找到 `kernel/lib/pdfium.dll`。
 
-监听地址在 `config/dev-ports.json`。`.env.example` 里的 `API_PORT=4315` 只在不走启动脚本时有用；按上面的脚本跑，网页和内核都用 4310。订单和知识库在 `kernel/var`，重启后还在。
+监听地址在 `config/dev-ports.json`。`.env.example` 里的 `API_PORT=4315` 只在不走启动脚本时有用；按上面的脚本跑，网页和内核都用 4310。订单和知识库在 `kernel/var`，重启后还是那一份。
 
 | 用途 | 本机版本 |
 | --- | --- |
@@ -185,9 +190,9 @@ cargo build -p ma-server --manifest-path kernel/Cargo.toml
 
 账号名称是虚构的。东岭工程机械、鲁南农机合作社、江城物流，以及客服、财务、采购、制造、交付和管理员，都是演示身份。密码 `123456` 只给本机登录页用，不要拿到别的系统上。仓库里没有会话密钥、登录令牌和模型密钥；第一次启动才会在本机生成 `infrastructure/local/session.key`。
 
-知识库正文标着：「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」目录里的封装说明、首页上的个数、测试记录里的毫秒和条数，都按这句话读。协同总览的旧动态里如果还写着单价、成本或毛利，那些数没有人确认过，不能当成这张单的报价。订单金额没有写进发布说明。
+知识库正文标着：「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」目录里的封装说明、首页上的个数、测试记录里的毫秒和条数，都按这句话读。协同总览的旧动态里如果还写着单价、成本或毛利，页面会改成「口径待确认」。订单金额没有写进发布说明。
 
-部门助手只起草。它不能改订单环节，不能通过审批，不能把检索到的数字说成已经核过的价格、交期或验收标准。质量、仓储、人事、研发可以写草稿，不代替客服、财务、采购、制造、交付做最终评判。客户说出写诗、天气、股票、吃饭这类和后处理无关的要求时，直接驳回。订单、金额、交期、缺料、开工不进答案缓存；其余同类问题可能命中上一句，命中只说明复用了刚答过的内容。
+部门助手只起草。质量、仓储、人事、研发可以写草稿，不代替客服、财务、采购、制造、交付做最终评判。客户说出写诗、天气、股票、吃饭这类和后处理无关的要求时，直接驳回。订单、金额、交期、缺料、开工不进答案缓存；其余同类问题可能命中上一句，命中只说明复用了刚答过的内容。
 
 后处理相关内容来自已公开的资料，由 AI 从网页上收集。资料若有错误，请见谅。收集的段落如果和某份手册、图纸或企业页面重合，或者触犯某家企业的权利，请联系 2038117934@qq.com，按来信做删除处理。删的是仓库里的摘录和页面上的对应句子，不表示已经审查过全部公开来源。
 
