@@ -2,6 +2,7 @@
 import '../styles/base.css';
 import '../styles/workspace.css';
 import Icon from '../components/Icon.astro';
+import Disclaimer from '../components/Disclaimer.astro';
 import DeptWelcome from '../components/DeptWelcome.astro';
 
 type Props = { title: string; active: string; agent?: string; description?: string };
@@ -192,6 +193,7 @@ const nav = [
             <span><i class="ok"></i>A2A 总线 · 本地内核</span>
             <span>订单 / 审批 / 对话由本地内核持久化</span>
             <span class="right">清排智造 Flow v1.0</span>
+            <Disclaimer />
           </div>
         </main>
       </div>

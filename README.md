@@ -104,22 +104,26 @@ SESSION_TTL_SECONDS=28800
 
 ## 开源仓库
 
-1. [withastro/astro](https://github.com/withastro/astro)
-2. [markedjs/marked](https://github.com/markedjs/marked)
-3. [rusqlite/rusqlite](https://github.com/rusqlite/rusqlite)
-4. [serde-rs/serde](https://github.com/serde-rs/serde)
-5. [serde-rs/json](https://github.com/serde-rs/json)
-6. [zurawiki/tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)
-7. [zip-rs/zip2](https://github.com/zip-rs/zip2)
-8. [image-rs/image](https://github.com/image-rs/image)
-9. [RazrFalcon/roxmltree](https://github.com/RazrFalcon/roxmltree)
-10. [tafia/calamine](https://github.com/tafia/calamine)
-11. [robertknight/ocrs](https://github.com/robertknight/ocrs)
-12. [robertknight/rten](https://github.com/robertknight/rten)
-13. [RustCrypto/hashes](https://github.com/RustCrypto/hashes)
-14. [RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes)
-15. [RustCrypto/AEADs](https://github.com/RustCrypto/AEADs)
-16. [marshallpierce/rust-base64](https://github.com/marshallpierce/rust-base64)
-17. [rust-random/rand](https://github.com/rust-random/rand)
-18. [algesten/ureq](https://github.com/algesten/ureq)
-19. [ajrcarey/pdfium-render](https://github.com/ajrcarey/pdfium-render)
+1. [astro](https://github.com/withastro/astro)（MIT）
+2. [marked](https://github.com/markedjs/marked)（MIT）
+3. [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）
+4. [serde](https://github.com/serde-rs/serde)（MIT OR Apache-2.0）
+5. [serde_json](https://github.com/serde-rs/json)（MIT OR Apache-2.0）
+6. [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)（MIT）
+7. [zip](https://github.com/zip-rs/zip2)（MIT）
+8. [image](https://github.com/image-rs/image)（MIT OR Apache-2.0）
+9. [roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT OR Apache-2.0）
+10. [calamine](https://github.com/tafia/calamine)（MIT）
+11. [ocrs](https://github.com/robertknight/ocrs)（MIT OR Apache-2.0）
+12. [rten](https://github.com/robertknight/rten)（MIT OR Apache-2.0）
+13. [sha2](https://github.com/RustCrypto/hashes)（MIT OR Apache-2.0）
+14. [argon2](https://github.com/RustCrypto/password-hashes)（MIT OR Apache-2.0）
+15. [aes-gcm](https://github.com/RustCrypto/AEADs)（Apache-2.0 OR MIT）
+16. [base64](https://github.com/marshallpierce/rust-base64)（MIT OR Apache-2.0）
+17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
+18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
+19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
+
+## 免责声明
+
+账号名称是虚构的。后处理相关内容来自已公开的资料，由 AI 从网页上收集；资料若有错误，请见谅。本网页只做演示。收集的资料如果触犯某家企业的权利，请联系 2038117934@qq.com 做删除处理。

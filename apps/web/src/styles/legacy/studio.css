@@ -573,3 +573,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
   .health { display: none; }
   .layout { min-width: 0; }
 }
+.disclaimer {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 26px 28px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.disclaimer a { color: inherit; }

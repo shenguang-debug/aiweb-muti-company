@@ -2,6 +2,7 @@
 import '../styles/base.css';
 import '../styles/portal.css';
 import Icon from '../components/Icon.astro';
+import Disclaimer from '../components/Disclaimer.astro';
 
 type Props = { title: string; active: string; description?: string; guard?: 'customer' };
 const { title, active, description, guard } = Astro.props;
@@ -102,6 +103,7 @@ const { title, active, description, guard } = Astro.props;
           <a href="/workspace/flow/">流程设置</a>
         </div>
       </div>
+      <Disclaimer />
       <div class="p-foot-bottom">
         <span>© 2026 清排智造 · 页面数字尚未确认，不构成报价或质保承诺</span>
         <span>客服由销售 / 售后 Agent 接待，复杂问题转人工</span>

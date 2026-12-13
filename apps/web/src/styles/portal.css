@@ -859,9 +859,15 @@
   margin-top: 1px;
   font-family: var(--mono);
 }
-.auth-left .foot {
+.auth-left .disclaimer {
   margin-top: auto;
-  padding-top: 28px;
+  color: #c5d4cb;
+  font-size: 12px;
+}
+.auth-left .disclaimer a { color: #fff; }
+.auth-left .foot {
+  margin-top: 14px;
+  padding-top: 0;
   font-size: 10.5px;
   color: #789083;
   display: flex;
@@ -869,6 +875,14 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+.p-foot .disclaimer {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 4px 28px 18px;
+  color: #e7f2eb;
+  font-size: 13px;
+}
+.p-foot .disclaimer a { color: #fff; }
 
 .auth-right {
   display: flex;
