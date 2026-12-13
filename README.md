@@ -117,9 +117,35 @@ cargo build -p ma-server --manifest-path kernel/Cargo.toml
 
 ## 依赖
 
-跑起来用到的是 [Astro](https://github.com/withastro/astro)、[marked](https://github.com/markedjs/marked)、[rusqlite](https://github.com/rusqlite/rusqlite)、[serde](https://github.com/serde-rs/serde)、[argon2](https://github.com/RustCrypto/password-hashes)、[pdfium-render](https://github.com/ajrcarey/pdfium-render)。内核里还有 serde_json、tiktoken-rs、zip、image、calamine、roxmltree、ocrs、aes-gcm、ureq，许可证随各仓库。
-
-读过、没有接进进程的包括 [Mem0](https://github.com/mem0ai/mem0)、[Letta](https://github.com/letta-ai/letta)、[Graphiti](https://github.com/getzep/graphiti)、[Hermes Agent](https://github.com/NousResearch/hermes-agent)、[GPTCache](https://github.com/zilliztech/GPTCache)、[vLLM](https://github.com/vllm-project/vllm)、[SGLang](https://github.com/sgl-project/sglang)、[LLMLingua](https://github.com/microsoft/LLMLingua)、[Codex](https://github.com/openai/codex)。
+1. [astro](https://github.com/withastro/astro)（MIT）
+2. [marked](https://github.com/markedjs/marked)（MIT）
+3. [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）
+4. [serde](https://github.com/serde-rs/serde)（MIT OR Apache-2.0）
+5. [serde_json](https://github.com/serde-rs/json)（MIT OR Apache-2.0）
+6. [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)（MIT）
+7. [zip](https://github.com/zip-rs/zip2)（MIT）
+8. [image](https://github.com/image-rs/image)（MIT OR Apache-2.0）
+9. [roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT OR Apache-2.0）
+10. [calamine](https://github.com/tafia/calamine)（MIT）
+11. [ocrs](https://github.com/robertknight/ocrs)（MIT OR Apache-2.0）
+12. [rten](https://github.com/robertknight/rten)（MIT OR Apache-2.0）
+13. [sha2](https://github.com/RustCrypto/hashes)（MIT OR Apache-2.0）
+14. [argon2](https://github.com/RustCrypto/password-hashes)（MIT OR Apache-2.0）
+15. [aes-gcm](https://github.com/RustCrypto/AEADs)（Apache-2.0 OR MIT）
+16. [base64](https://github.com/marshallpierce/rust-base64)（MIT OR Apache-2.0）
+17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
+18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
+19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
+20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
+21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
+22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
+23. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
+24. [GPTCache](https://github.com/zilliztech/GPTCache)（MIT）
+25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
+26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
+27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
+28. [Codex](https://github.com/openai/codex)（Apache-2.0）
+29. [sandbox-runtime](https://github.com/anthropics/sandbox-runtime)（Apache-2.0）
 
 ## 声明
 
