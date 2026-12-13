@@ -5,82 +5,169 @@ import '../styles/workspace.css';
 ---
 
 <Document title="IT 沙盒 · 清排智造">
-  <main class="main" style="max-width: 880px; margin: 24px auto; display: grid; gap: 16px;">
+  <main class="main it-page">
     <div class="page-head">
       <div>
         <h1>IT 沙盒</h1>
-        <p class="sub">模拟一个部门的环境来试既有插件。试完上传到主机，部门读主机清单。外联只按登记的 https 或本机地址，模型不能改地址。管理员也可以把部门记忆用本机向量合并进该部门知识库。</p>
+        <p class="sub">先把测试插件拖进沙盒。安装完成后，这里就是这个部门的员工工作台，IT 和该部门 Agent 一起把插件调试到结束。副本不改部门源文件，也不上传到主机。</p>
       </div>
     </div>
     <p class="sandbox-note" data-it-gate>正在确认管理员身份…</p>
 
-    <section class="panel" data-it-tools hidden>
-      <div class="section-head"><h3>部门记忆合并</h3><span class="small faint">本机向量，不进公司索引</span></div>
-      <form class="stack" data-it-merge>
-        <label class="field"><span>部门</span>
-          <select class="select" name="dept">
-            <option value="cs">客服 · 销售</option>
-            <option value="finance">财务</option>
-            <option value="procurement">采购</option>
-            <option value="manufacturing">制造</option>
-            <option value="delivery">交付</option>
-          </select>
-        </label>
-        <button class="btn primary" type="submit">合并进该部门知识库</button>
-      </form>
-    </section>
-
-    <section class="panel" data-it-tools hidden>
-      <div class="section-head"><h3>插件适配</h3><span class="small faint">沙盒里试，主机上发布</span></div>
-      <form class="stack" data-it-plugin>
-        <label class="field"><span>模拟的部门</span>
-          <select class="select" name="dept">
-            <option value="cs">客服 · 销售</option>
-            <option value="finance">财务</option>
-            <option value="procurement">采购</option>
-            <option value="manufacturing">制造</option>
-            <option value="delivery">交付</option>
-          </select>
-        </label>
-        <label class="field"><span>既有插件</span>
-          <select class="select" name="plugin">
-            <option value="text">文本</option>
-            <option value="image">图片</option>
-            <option value="pdf">PDF</option>
-            <option value="office">Office</option>
-            <option value="data">表格</option>
-            <option value="cad">CAD / 3D</option>
-          </select>
-        </label>
-        <p class="small" data-it-sim>选部门和插件后，沙盒按该部门写一份试跑副本。</p>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" type="submit" name="act" value="test">在沙盒里试跑</button>
-          <button class="btn primary" type="submit" name="act" value="publish">上传到主机</button>
+    <section data-it-tools hidden>
+      <div data-it-install>
+        <div class="panel" style="padding: 16px; display: grid; gap: 14px;">
+          <label class="field"><span>模拟的部门</span>
+            <select class="select" data-it-dept>
+              <option value="cs">客服</option>
+              <option value="finance">财务</option>
+              <option value="procurement">采购</option>
+              <option value="manufacturing">制造</option>
+              <option value="delivery">交付</option>
+            </select>
+          </label>
+          <div class="it-board">
+            <div class="it-card">
+              <b>测试插件</b>
+              <p class="small faint">拖进右侧沙盒，或点「放进沙盒」。</p>
+              <div data-it-tray></div>
+            </div>
+            <div class="it-drop" data-it-drop>
+              <b>沙盒</b>
+              <p class="small" data-it-drop-hint>把插件拖到这里。装完之前，员工工作台不会打开。</p>
+              <div data-it-picked></div>
+            </div>
+          </div>
+          <div class="it-progress" data-it-progress hidden></div>
         </div>
-      </form>
-    </section>
+      </div>
 
-    <section class="panel" data-it-tools hidden>
-      <div class="section-head"><h3>MCP 外联</h3><span class="small faint">只拨登记过的地址</span></div>
-      <form class="stack" data-it-mcp>
-        <label class="field"><span>代号</span><input class="input" name="code" required maxlength="40" placeholder="例如 docs" /></label>
-        <label class="field"><span>名称</span><input class="input" name="name" required maxlength="40" placeholder="这个连接做什么" /></label>
-        <label class="field"><span>地址</span><input class="input" name="url" required maxlength="200" placeholder="https:// 或 http://127.0.0.1" /></label>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" type="submit" name="act" value="save">登记地址</button>
-          <button class="btn primary" type="submit" name="act" value="dial">按登记地址测试</button>
+      <div class="desk" data-it-desk hidden>
+        <nav class="desk-rail" aria-label="沙盒工作台">
+          <button type="button" class="on" data-it-pane="agent">Agent</button>
+          <button type="button" data-it-pane="files">文件</button>
+          <button type="button" data-it-pane="plugins">插件</button>
+          <button type="button" data-it-pane="memory">记忆</button>
+        </nav>
+        <div>
+          <section data-it-view="agent">
+            <div class="panel agent-head">
+              <div>
+                <h1 data-it-title>IT 沙盒</h1>
+                <p class="sub" data-it-sub></p>
+              </div>
+              <button class="btn primary" type="button" data-it-finish disabled>调试完成</button>
+            </div>
+            <div class="chat panel">
+              <div class="chat-top">
+                <span class="av">IT</span>
+                <b>IT 与部门 Agent</b>
+                <span class="state"><i></i>沙盒里调试</span>
+              </div>
+              <div class="msgs it-log" data-it-log></div>
+              <div class="composer">
+                <div class="composer-row">
+                  <textarea data-it-input rows="2" placeholder="写你要一起看的地方。Enter 发送，Shift+Enter 换行。"></textarea>
+                  <button class="send" type="button" data-it-send aria-label="发送">发送</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section data-it-view="files" hidden>
+            <div class="panel">
+              <div class="section-head"><h3>沙盒副本</h3><span class="small faint">只在 IT 沙盒</span></div>
+              <p class="sandbox-note">安装时写入的副本留在 IT 沙盒。不打开部门源文件，也不在主机上执行插件。</p>
+              <div data-it-files></div>
+            </div>
+          </section>
+          <section data-it-view="plugins" hidden>
+            <div class="panel">
+              <div class="section-head"><h3>这次装进沙盒的插件</h3><span class="small faint">主机清单不变</span></div>
+              <div class="plugin-list" data-it-plugins></div>
+              <details class="plugin-more">
+                <summary>登记一条外联地址</summary>
+                <form class="stack plugin-form" data-it-mcp>
+                  <label class="field"><span>代号</span><input class="input" name="code" required maxlength="40" placeholder="例如 docs" /></label>
+                  <label class="field"><span>名称</span><input class="input" name="name" required maxlength="40" placeholder="这个连接做什么" /></label>
+                  <label class="field"><span>地址</span><input class="input" name="url" required maxlength="200" placeholder="https:// 或 http://127.0.0.1" /></label>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn" type="submit" name="act" value="save">登记地址</button>
+                    <button class="btn primary" type="submit" name="act" value="dial">按登记地址测试</button>
+                  </div>
+                </form>
+              </details>
+            </div>
+          </section>
+          <section data-it-view="memory" hidden>
+            <div class="panel">
+              <div class="section-head"><h3>部门记忆合并</h3><span class="small faint">本机向量，不进公司索引</span></div>
+              <form class="stack" data-it-merge>
+                <label class="field"><span>部门</span>
+                  <select class="select" name="dept" data-it-merge-dept>
+                    <option value="cs">客服</option>
+                    <option value="finance">财务</option>
+                    <option value="procurement">采购</option>
+                    <option value="manufacturing">制造</option>
+                    <option value="delivery">交付</option>
+                  </select>
+                </label>
+                <button class="btn primary" type="submit">合并进该部门知识库</button>
+              </form>
+              <p class="small" data-it-note></p>
+            </div>
+          </section>
         </div>
-      </form>
+      </div>
     </section>
-    <p class="small" data-it-note></p>
   </main>
 </Document>
 
 <script>
   import { qs } from '../lib/ui';
 
-  const note = qs<HTMLElement>('[data-it-note]');
-  const gate = qs<HTMLElement>('[data-it-gate]');
+  const PLUGINS = [
+    { key: "text", name: "文本" },
+    { key: "image", name: "图片" },
+    { key: "pdf", name: "PDF" },
+    { key: "office", name: "Office" },
+    { key: "data", name: "表格" },
+    { key: "cad", name: "CAD / 3D" },
+  ];
+  const DEPT: Record<string, string> = {
+    cs: "客服",
+    finance: "财务",
+    procurement: "采购",
+    manufacturing: "制造",
+    delivery: "交付",
+  };
+
+  type Row = { key: string; name: string; status: "wait" | "run" | "ok" | "bad"; detail: string };
+  type Line = { who: "it" | "ai" | "sys"; text: string };
+
+  const picked: Row[] = [];
+  const lines: Line[] = [];
+  let dept = "cs";
+  let installing = false;
+  let opened = false;
+  let finished = false;
+  let aiReplied = false;
+
+  const gate = qs<HTMLElement>("[data-it-gate]");
+  const note = qs<HTMLElement>("[data-it-note]");
+  const tray = qs<HTMLElement>("[data-it-tray]");
+  const drop = qs<HTMLElement>("[data-it-drop]");
+  const pickedEl = qs<HTMLElement>("[data-it-picked]");
+  const progress = qs<HTMLElement>("[data-it-progress]");
+  const deptSel = qs<HTMLSelectElement>("[data-it-dept]");
+  const installBox = qs<HTMLElement>("[data-it-install]");
+  const desk = qs<HTMLElement>("[data-it-desk]");
+  const log = qs<HTMLElement>("[data-it-log]");
+  const input = qs<HTMLTextAreaElement>("[data-it-input]");
+  const finishBtn = qs<HTMLButtonElement>("[data-it-finish]");
+
+  function esc(value: string): string {
+    return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  }
 
   function say(text: string) {
     if (note) note.textContent = text;
@@ -88,55 +175,230 @@ import '../styles/workspace.css';
 
   async function post(path: string, body: Record<string, string>): Promise<{ ok: boolean; message: string; extra: string }> {
     const response = await fetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
     const json = (await response.json().catch(() => null)) as { message?: string; engine?: string; count?: number; status?: number; url?: string } | null;
-    const extra = json?.engine ? `沙盒 ${json.engine}` : json?.count !== undefined ? `合并 ${json.count} 条` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : '';
-    return { ok: response.ok, message: json?.message || (response.ok ? '已完成' : '没有完成'), extra };
+    const extra = json?.engine ? `沙盒 ${json.engine}` : json?.count !== undefined ? `合并 ${json.count} 条` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : "";
+    return { ok: response.ok, message: json?.message || (response.ok ? "已完成" : "没有完成"), extra };
   }
 
-  const me = await fetch('/api/v1/auth/me', { credentials: 'same-origin' });
+  function renderTray() {
+    if (!tray) return;
+    tray.innerHTML = PLUGINS.map((plugin) => {
+      const used = picked.some((row) => row.key === plugin.key);
+      return `<div class="it-card" draggable="${used ? "false" : "true"}" data-key="${plugin.key}" style="margin-top:8px">
+        <b>${esc(plugin.name)}</b>
+        <button class="btn sm" type="button" data-it-add="${plugin.key}" ${used || installing || opened ? "disabled" : ""}>放进沙盒</button>
+      </div>`;
+    }).join("");
+  }
+
+  function renderPicked() {
+    if (!pickedEl) return;
+    if (!picked.length) {
+      pickedEl.innerHTML = "";
+      return;
+    }
+    pickedEl.innerHTML = picked.map((row) => `<div class="it-step"><b>${esc(row.name)}</b><span>${row.status === "wait" ? "等待安装" : row.status === "run" ? "正在安装" : row.status === "ok" ? "已装进沙盒" : "没有完成"}</span></div>`).join("");
+  }
+
+  function renderProgress() {
+    if (!progress) return;
+    const started = picked.some((row) => row.status !== "wait");
+    progress.hidden = !started;
+    progress.innerHTML = picked.filter((row) => row.status !== "wait").map((row) => `<div class="it-step"><span>${esc(row.name)}</span><span>${esc(row.detail || (row.status === "run" ? "正在写入沙盒副本" : ""))}</span></div>`).join("");
+  }
+
+  function addPlugin(key: string) {
+    if (installing || opened) return;
+    const plugin = PLUGINS.find((item) => item.key === key);
+    if (!plugin || picked.some((row) => row.key === key)) return;
+    picked.push({ key, name: plugin.name, status: "wait", detail: "" });
+    renderTray();
+    renderPicked();
+    void pump();
+  }
+
+  async function pump() {
+    if (installing) return;
+    installing = true;
+    if (deptSel) deptSel.disabled = true;
+    dept = deptSel?.value || "cs";
+    renderTray();
+    while (picked.some((row) => row.status === "wait")) {
+      const row = picked.find((item) => item.status === "wait");
+      if (!row) break;
+      row.status = "run";
+      renderPicked();
+      renderProgress();
+      const result = await post("/api/it/sandbox", { dept, plugin: row.key });
+      if (!result.ok) {
+        row.status = "bad";
+        row.detail = result.message;
+        renderPicked();
+        renderProgress();
+        installing = false;
+        if (deptSel) deptSel.disabled = false;
+        renderTray();
+        return;
+      }
+      row.status = "ok";
+      row.detail = result.extra ? `已装进沙盒 · ${result.extra}` : "已装进沙盒";
+      renderPicked();
+      renderProgress();
+    }
+    installing = false;
+    if (picked.some((row) => row.status === "ok")) openDesk();
+    else renderTray();
+  }
+
+  function renderLog() {
+    if (!log) return;
+    log.innerHTML = lines.map((line) => {
+      const who = line.who === "it" ? "IT" : line.who === "ai" ? "Agent" : "沙盒";
+      const staff = line.who === "it" ? " staff" : "";
+      return `<div class="msg${staff}"><div class="msg-body"><div class="msg-meta"><b>${who}</b></div><div class="bubble">${esc(line.text)}</div></div></div>`;
+    }).join("");
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function openDesk() {
+    if (opened) return;
+    opened = true;
+    if (installBox) installBox.hidden = true;
+    if (desk) desk.hidden = false;
+    const names = picked.filter((row) => row.status === "ok").map((row) => row.name).join("、");
+    const title = qs("[data-it-title]");
+    const sub = qs("[data-it-sub]");
+    if (title) title.textContent = `${DEPT[dept] || dept} · IT 沙盒`;
+    if (sub) sub.textContent = `已装进沙盒：${names}。你和这个部门的 Agent 一起看这些副本。调试结束前，插件不会上传到主机。`;
+    const mergeDept = qs<HTMLSelectElement>("[data-it-merge-dept]");
+    if (mergeDept) mergeDept.value = dept;
+    const files = qs("[data-it-files]");
+    if (files) {
+      files.innerHTML = picked.filter((row) => row.status === "ok").map((row) => `<div class="plugin-row"><b>it-${esc(dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("");
+    }
+    const plugins = qs("[data-it-plugins]");
+    if (plugins) {
+      plugins.innerHTML = picked.filter((row) => row.status === "ok").map((row) => `<div class="plugin-row" role="listitem"><b>${esc(row.name)}</b><span>只在这次沙盒里</span><i class="pill pill-green">已装进沙盒</i></div>`).join("");
+    }
+    lines.push({ who: "sys", text: `${names} 已装进 ${DEPT[dept] || dept} 的沙盒。写出要核对的地方，Agent 会按这个部门的边界回答。` });
+    renderLog();
+    renderTray();
+  }
+
+  function showPane(name: string) {
+    document.querySelectorAll<HTMLElement>("[data-it-pane]").forEach((button) => {
+      button.classList.toggle("on", button.dataset.itPane === name);
+    });
+    document.querySelectorAll<HTMLElement>("[data-it-view]").forEach((view) => {
+      view.hidden = view.dataset.itView !== name;
+    });
+  }
+
+  async function send() {
+    if (!input || finished || !opened) return;
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    lines.push({ who: "it", text });
+    renderLog();
+    try {
+      const response = await fetch(`/api/v1/agents/${dept}/chat`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: `IT 沙盒正在调试这些插件：${picked.filter((row) => row.status === "ok").map((row) => row.name).join("、")}。只讨论沙盒副本，不要当成已经上传到主机。\n${text}` }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { message?: string; reply?: { text?: string } };
+      if (!response.ok) throw new Error(data.message || "Agent 没有返回");
+      const reply = data.reply?.text || "（没有返回内容）";
+      lines.push({ who: "ai", text: reply });
+      aiReplied = true;
+      if (finishBtn) finishBtn.disabled = false;
+    } catch (error) {
+      lines.push({ who: "sys", text: `Agent 暂时不可用：${(error as Error).message}` });
+    }
+    renderLog();
+  }
+
+  const me = await fetch("/api/v1/auth/me", { credentials: "same-origin" });
   const who = me.ok ? ((await me.json()) as { user?: { role?: string } }) : null;
-  const owner = who?.user?.role === 'owner';
+  const owner = who?.user?.role === "owner";
   if (gate) gate.hidden = owner;
-  if (!owner && gate) gate.textContent = '只有管理员能打开 IT 沙盒。';
-  document.querySelectorAll<HTMLElement>('[data-it-tools]').forEach((panel) => {
+  if (!owner && gate) gate.textContent = "只有管理员能打开 IT 沙盒。";
+  document.querySelectorAll<HTMLElement>("[data-it-tools]").forEach((panel) => {
     panel.hidden = !owner;
   });
+  if (owner) setup();
 
-  qs<HTMLFormElement>('[data-it-merge]')?.addEventListener('submit', async (event) => {
+  function setup() {
+  renderTray();
+  deptSel?.addEventListener("change", () => {
+    if (!installing && !opened) dept = deptSel.value;
+  });
+
+  tray?.addEventListener("dragstart", (event) => {
+    const card = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
+    if (!card || installing || opened) return;
+    event.dataTransfer?.setData("text/plain", card.dataset.key || "");
+  });
+  tray?.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-it-add]");
+    if (!button) return;
+    addPlugin(button.dataset.itAdd || "");
+  });
+  drop?.addEventListener("dragover", (event) => {
     event.preventDefault();
-    const dept = String(new FormData(event.currentTarget as HTMLFormElement).get('dept') || '');
-    const result = await post('/api/admin/memory/merge', { dept });
+    drop.classList.add("is-over");
+  });
+  drop?.addEventListener("dragleave", () => drop.classList.remove("is-over"));
+  drop?.addEventListener("drop", (event) => {
+    event.preventDefault();
+    drop.classList.remove("is-over");
+    addPlugin(event.dataTransfer?.getData("text/plain") || "");
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-it-pane]").forEach((button) => {
+    button.addEventListener("click", () => showPane(button.dataset.itPane || "agent"));
+  });
+  qs<HTMLButtonElement>("[data-it-send]")?.addEventListener("click", () => void send());
+  input?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void send();
+    }
+  });
+  finishBtn?.addEventListener("click", () => {
+    if (!aiReplied || finished) return;
+    finished = true;
+    finishBtn.disabled = true;
+    if (input) input.disabled = true;
+    lines.push({ who: "sys", text: "这次调试结束。插件仍只在 IT 沙盒里，没有上传到主机。" });
+    renderLog();
+  });
+
+  qs<HTMLFormElement>("[data-it-merge]")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const target = String(new FormData(form).get("dept") || "");
+    const result = await post("/api/admin/memory/merge", { dept: target });
     say(result.ok ? `已合并。${result.extra}` : result.message);
   });
 
-  qs<HTMLFormElement>('[data-it-plugin]')?.addEventListener('submit', async (event) => {
+  qs<HTMLFormElement>("[data-it-mcp]")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const data = new FormData(form);
     const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
-    const dept = String(data.get('dept') || '');
-    const plugin = String(data.get('plugin') || '');
-    const sim = qs('[data-it-sim]');
-    if (sim) sim.textContent = `当前模拟 ${dept} 部门，试跑插件 ${plugin}。副本留在 IT 沙盒，不改部门源文件。`;
-    const path = submitter?.value === 'publish' ? '/api/it/publish' : '/api/it/sandbox';
-    const result = await post(path, submitter?.value === 'publish' ? { key: plugin } : { dept, plugin });
+    const code = String(data.get("code") || "");
+    const result = submitter?.value === "dial"
+      ? await post("/api/it/mcp/dial", { code })
+      : await post("/api/it/mcp", { code, name: String(data.get("name") || ""), url: String(data.get("url") || "") });
     say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
   });
-
-  qs<HTMLFormElement>('[data-it-mcp]')?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const data = new FormData(form);
-    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
-    const code = String(data.get('code') || '');
-    const result = submitter?.value === 'dial'
-      ? await post('/api/it/mcp/dial', { code })
-      : await post('/api/it/mcp', { code, name: String(data.get('name') || ''), url: String(data.get('url') || '') });
-    say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
-  });
+  }
 </script>

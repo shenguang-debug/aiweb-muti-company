@@ -2586,7 +2586,8 @@ html[data-dept="delivery"] .agents .agent-item:not([data-side-agent="delivery"])
   position: sticky;
   top: 12px;
 }
-.desk-rail a {
+.desk-rail a,
+.desk-rail button {
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
@@ -2595,17 +2596,56 @@ html[data-dept="delivery"] .agents .agent-item:not([data-side-agent="delivery"])
   border-radius: var(--radius);
   min-height: 48px;
   padding: 8px 6px;
+  font: inherit;
   font-size: 13px;
   text-decoration: none;
+  cursor: pointer;
 }
-.desk-rail a.on {
+.desk-rail a.on,
+.desk-rail button.on {
   background: var(--green);
   color: #fff;
   border-color: var(--green);
 }
-.desk-rail a:focus-visible {
+.desk-rail a:focus-visible,
+.desk-rail button:focus-visible {
   outline: 2px solid #1c6b52;
   outline-offset: 2px;
+}
+.it-page { max-width: 1100px; margin: 24px auto; display: grid; gap: 16px; }
+.it-board { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.it-card {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.it-card[draggable="true"] { cursor: grab; }
+.it-drop {
+  min-height: 220px;
+  border: 1px dashed #9bb5a8;
+  border-radius: 12px;
+  background: #f4f7f5;
+  padding: 16px;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+.it-drop.is-over { border-color: #1c6b52; background: #e7f2eb; }
+.it-progress { display: grid; gap: 8px; }
+.it-step { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.it-log {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+}
+.it-log .msg { margin: 0; }
+@media (max-width: 760px) {
+  .it-board { grid-template-columns: 1fr; }
 }
 .sandbox-note {
   margin: 0 0 14px;
@@ -3138,7 +3178,8 @@ html[data-dept="delivery"] .agents .agent-item:not([data-side-agent="delivery"])
     flex-direction: row;
     position: static;
   }
-  .desk-rail a {
+  .desk-rail a,
+  .desk-rail button {
     flex: 1;
     min-height: 44px;
   }

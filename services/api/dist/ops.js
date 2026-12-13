@@ -146,7 +146,7 @@ export async function testPluginSandbox(db, caller, dataRoot, deptCode, pluginKe
         name: `it-${code}-${pluginKey}.txt`,
         orderId: "",
         sourceName: "",
-        text: `IT 沙盒试跑\n部门 ${code}\n插件 ${pluginKey}\n这是模拟部门环境的副本，不安装插件，也不在主机上执行。\n`,
+        text: `IT 沙盒\n部门 ${code}\n插件 ${pluginKey}\n这份副本只在 IT 沙盒里，供 IT 和该部门 Agent 调试。不改部门源文件，也不上传到主机。\n`,
     });
     recordAudit(db, {
         actorType: "user",
@@ -154,7 +154,7 @@ export async function testPluginSandbox(db, caller, dataRoot, deptCode, pluginKe
         action: "plugin.sandbox",
         resourceType: "fixed_plugin",
         decision: "completed",
-        metadata: { dept: code, plugin: pluginKey, engine: saved.engine, message: `${pluginKey} 已在 ${code} 的沙盒里试跑（${saved.engine}）` },
+        metadata: { dept: code, plugin: pluginKey, engine: saved.engine, message: `${pluginKey} 已装进 ${code} 的 IT 沙盒（${saved.engine}）` },
     });
     return { engine: saved.engine, plugin: pluginKey, dept: code };
 }
