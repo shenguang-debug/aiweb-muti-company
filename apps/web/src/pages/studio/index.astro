@@ -4,40 +4,37 @@ import Disclaimer from '../../components/Disclaimer.astro';
 import '../../styles/legacy/studio.css';
 ---
 <Document title="Agent Studio · AI Agent 构建工作台">
-  <header class="topbar">
-    <div class="brand">
-      <span class="mark">A</span>
-      <div>
-        <strong>Agent Studio</strong>
-        <small>AI Agent 构建工作台 · 职能 · 规则 · 技能 · 工作流 · SQL</small>
+  <div class="studio-app">
+    <aside class="studio-nav" id="tabs">
+      <div class="brand">
+        <span class="mark">A</span>
+        <div>
+          <strong>管理台</strong>
+          <small>对齐员工工作台</small>
+        </div>
       </div>
-    </div>
-    <nav id="tabs" class="tabs">
-      <button data-tab="overview" class="tab active">总览</button>
-      <button data-tab="matrix" class="tab">能力总览</button>
-      <button data-tab="accounts" class="tab">账号</button>
-      <button data-tab="monitor" class="tab">监控</button>
-      <button data-tab="memory" class="tab">记忆</button>
-      <button data-tab="agents" class="tab">Agent 配置</button>
-      <button data-tab="workflows" class="tab">工作流</button>
-      <button data-tab="sql" class="tab">SQL 项目</button>
-      <button data-tab="data" class="tab">业务数据</button>
-      <button data-tab="knowledge" class="tab">知识库</button>
+      <div class="nav-label">工作区</div>
+      <button data-tab="overview" class="tab active" type="button">总览</button>
+      <button data-tab="staff" class="tab" type="button">员工</button>
+      <button data-tab="knowledge" class="tab" type="button">知识库</button>
+      <button data-tab="workflows" class="tab" type="button">工作流</button>
+      <button data-tab="data" class="tab" type="button">业务数据</button>
+      <div class="nav-label">其他</div>
+      <button data-tab="runs" class="tab" type="button">运行日志</button>
       <a class="tab" href="/it/">IT 沙盒</a>
-      <button data-tab="runs" class="tab">运行记录</button>
-    </nav>
-    <div id="health" class="health">连接中…</div>
-  </header>
-
-  <main class="layout">
-    <aside id="sidebar" class="sidebar"></aside>
-    <section id="panel" class="panel"></section>
-  </main>
-  <Disclaimer />
+      <div id="health" class="health">连接中…</div>
+    </aside>
+    <div class="studio-body">
+      <main class="layout">
+        <aside id="sidebar" class="sidebar"></aside>
+        <section id="panel" class="panel"></section>
+      </main>
+      <Disclaimer />
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
   <div id="modal" class="modal hidden"></div>
-  
 
 <script>
   import '../../scripts/legacy/studio.js';

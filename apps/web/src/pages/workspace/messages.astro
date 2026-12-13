@@ -1,0 +1,29 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+---
+
+<Workspace title="消息" active="messages">
+  <div class="page-head">
+    <div>
+      <div class="page-kicker kicker">DESK</div>
+      <h1>消息</h1>
+      <p class="sub">其他部门的同事、公司总群，以及本部门 Agent。Agent 的名字是部门名加 Agent。</p>
+    </div>
+  </div>
+  <div class="mail" data-mail>
+    <aside class="mail-list" data-mail-list>
+      <div class="empty">正在读取同事和 Agent。</div>
+    </aside>
+    <section class="panel mail-thread">
+      <div class="mail-top" data-mail-title>选择左侧一个会话</div>
+      <div class="msgs" data-mail-msgs></div>
+      <form class="mail-form" data-mail-form>
+        <input name="text" maxlength="500" placeholder="写一条消息" autocomplete="off" />
+        <button class="btn primary" type="submit">发送</button>
+      </form>
+    </section>
+  </div>
+  <script>
+    import '../../scripts/messages.ts';
+  </script>
+</Workspace>

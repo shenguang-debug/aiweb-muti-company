@@ -33,6 +33,10 @@ const state = {
   faults: [],
   dataLoaded: false,
   staffEdit: null,
+  desk: null,
+  deskPane: "account",
+  deskChat: null,
+  deskMonSearch: "",
   dirty: false,
 };
 
@@ -209,7 +213,7 @@ function render() {
   const layout = $(".layout");
   layout.classList.toggle(
     "solo",
-    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts"
+    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff"
   );
   renderSidebar();
   switch (state.tab) {
@@ -230,6 +234,9 @@ function render() {
       break;
     case "accounts":
       renderAccountsPanel();
+      break;
+    case "staff":
+      renderStaffPanel();
       break;
     case "knowledge":
       renderKnowledgePanel();
@@ -1549,7 +1556,7 @@ function renderRunsPanel() {
   $("#panel").innerHTML = `
     <div class="panel-head">
       <div>
-        <h1>运行记录</h1>
+        <h1>运行日志</h1>
         <div class="sub">审批暂停 / SQL 写入 / 每步耗时；最近 100 条留在工作台文档里。</div>
       </div>
       <div class="actions"><button class="primary" data-act="run-selfcheck">运行自检工作流</button></div>
@@ -1642,7 +1649,257 @@ function renderMatrixPanel() {
   `;
 }
 
-/* ---------------------------------------------------------------- 账号 */
+/* ---------------------------------------------------------------- 员工工位 */
+
+function staffDesks() {
+  const rows = [];
+  (state.doc?.agents || []).forEach((agent) => {
+    (agent.staff || []).forEach((staff) => rows.push({ agent, staff }));
+  });
+  return rows;
+}
+
+function deskHead(staff, agent, pane) {
+  const panes = [
+    ["account", "账号"],
+    ["monitor", "监控"],
+    ["memory", "记忆"],
+    ["agent", "Agent 配置"],
+  ];
+  return `
+    <div class="panel-head">
+      <div>
+        <div class="row" style="gap:8px;align-items:center">
+          <button class="ghost small" type="button" data-act="desk-back">← 全部工位</button>
+          <h1 style="margin:0">${esc(staff.name || "")}</h1>
+        </div>
+        <div class="sub">${esc(agent.name || "")} · 账号 ${esc(staff.account || "")}${staff.title ? " · " + esc(staff.title) : ""}</div>
+      </div>
+    </div>
+    <div class="desk-panes">
+      ${panes.map(([id, label]) => `<button type="button" class="${pane === id ? "on" : ""}" data-act="desk-pane" data-pane="${id}">${label}</button>`).join("")}
+    </div>`;
+}
+
+function renderStaffPanel() {
+  const agents = state.doc?.agents || [];
+  const rows = staffDesks();
+  const open = state.desk ? rows.find((row) => row.staff.id === state.desk.id && row.agent.id === state.desk.dept) : null;
+  if (!open) {
+    $("#panel").innerHTML = `
+      <div class="panel-head">
+        <div>
+          <h1>员工</h1>
+          <div class="sub">一个账号一个工位。点开后改这个人的账号，看监控和本部门记忆，并配置该部门 Agent。</div>
+        </div>
+        <div class="actions"><button class="primary" data-act="acc-refresh">刷新</button></div>
+      </div>
+      <div class="card">
+        <div class="panel-head" style="padding:0 0 12px"><div><h3>录入员工</h3><div class="sub">账号用于登录，电话也可当账号；保存后立即写入账号库。默认口令 123456。</div></div></div>
+        <div class="row form-inline" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="acc-dept" style="width:170px">
+            ${agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
+          </select>
+          <input id="acc-name" placeholder="姓名" style="width:120px" />
+          <input id="acc-account" placeholder="登录账号，如 cs03" style="width:150px" />
+          <input id="acc-phone" placeholder="电话（也可登录）" style="width:150px" />
+          <input id="acc-title" placeholder="职务" style="width:120px" />
+          <input id="acc-pw" placeholder="初始口令（默认 123456）" style="width:180px" />
+          <button class="primary" data-act="acc-add">+ 录入</button>
+        </div>
+      </div>
+      <div class="desk-grid">
+        ${rows.map(({ agent, staff }) => `
+          <button class="desk-card" type="button" data-act="desk-open" data-id="${esc(staff.id)}" data-dept="${esc(agent.id)}">
+            <b>${esc(staff.name || "未命名")}</b>
+            <span class="acc">${esc(staff.account || "")}</span>
+            <span>${esc(agent.name || "")}${staff.title ? " · " + esc(staff.title) : ""}</span>
+            <span class="tag ${staff.enabled ? "green" : "red"}">${staff.enabled ? "启用" : "停用"}</span>
+          </button>`).join("") || '<div class="empty">还没有员工账号。</div>'}
+      </div>`;
+    return;
+  }
+  const agent = open.agent;
+  const staff = open.staff;
+  const pane = state.deskPane || "account";
+  if (pane === "agent") {
+    state.sel.agents = agent.id;
+    renderAgentPanel();
+    $("#panel").insertAdjacentHTML("afterbegin", deskHead(staff, agent, "agent"));
+    return;
+  }
+  if (pane === "memory") {
+    if (!state.memory || state.memory.agent !== agent.id) {
+      $("#panel").innerHTML = `${deskHead(staff, agent, "memory")}<div class="empty">正在读长期记忆。</div>`;
+      loadMemory(agent.id).then(render).catch(fail);
+      return;
+    }
+    const items = state.memory.items || [];
+    const label = { agent: "部门共用", owner: "个人", global: "全局" };
+    $("#panel").innerHTML = `
+      ${deskHead(staff, agent, "memory")}
+      <div class="stats">
+        <div class="stat"><b>${items.length}</b><span>长期记忆</span></div>
+        <div class="stat"><b>${items.filter((i) => i.scope === "owner" && i.owner === "staff:" + staff.id).length}</b><span>记在这个人</span></div>
+        <div class="stat"><b>${items.filter((i) => i.vec && i.vec.length).length}</b><span>已向量化</span></div>
+        <div class="stat"><b>${items.filter((i) => i.scope === "global").length}</b><span>全局可见</span></div>
+      </div>
+      <div class="card">
+        <header style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <b>写一条长期记忆</b>
+          <span class="hint">记在「${esc(agent.name || agent.id)}」。部门共用时，这个部门的人都能用到。</span>
+        </header>
+        <textarea id="mem-text" rows="3" style="width:100%" placeholder="例如：矿卡客户只推箱式侧抽，报价必须带清灰工时。"></textarea>
+        <div class="row form-row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          <select id="mem-scope" style="width:150px">${scopeOptions("agent")}</select>
+          <input id="mem-owner" placeholder="staff:${esc(staff.id)}" style="flex:0 1 360px;width:360px;min-width:200px" />
+          <button class="primary" data-act="memory-add">写入</button>
+          <button class="small" data-act="memory-refresh">刷新</button>
+        </div>
+      </div>
+      <div class="card table-card">
+        <div class="panel-head" style="padding:0 0 12px">
+          <div><h3>长期记忆</h3><div class="sub">对话前按相关度取前 5 条注入。</div></div>
+          <div class="actions">
+            <input id="mem-search" class="search-box" type="text" placeholder="搜索记忆内容 / owner…" value="${esc(state.memSearch || "")}" />
+          </div>
+        </div>
+        <table class="table">
+          <thead><tr><th>时间</th><th>可查看对象</th><th>内容</th><th>向量</th><th></th></tr></thead>
+          <tbody id="mem-rows">
+            ${items.length ? items.map((i) => `<tr class="mem-row" data-search="${esc([i.text, i.owner, label[i.scope] || i.scope].join(" "))}">
+                <td class="small">${fmtTime(i.at)}</td>
+                <td style="min-width:300px">
+                  <div class="row cell-row" style="gap:6px;flex-wrap:nowrap">
+                    <select class="mem-scope cell-input" data-id="${esc(i.id)}" style="width:104px">${scopeOptions(i.scope)}</select>
+                    <input class="mem-owner cell-input" value="${esc(i.owner || "")}" placeholder="staff:${esc(staff.id)}" style="width:132px" ${i.scope === "owner" ? "" : "disabled"} />
+                    <button class="small" data-act="memory-vis" data-id="${esc(i.id)}">保存</button>
+                  </div>
+                </td>
+                <td>${esc(i.text)}</td>
+                <td class="small">${i.vec && i.vec.length ? i.vec.length + " 维" : "—"}</td>
+                <td><button class="ghost danger small" data-act="memory-del" data-id="${esc(i.id)}">删除</button></td>
+              </tr>`).join("") : '<tr><td colspan="5" class="muted">这个部门还没有长期记忆。员工说「记住…」会自动写一条。</td></tr>'}
+          </tbody>
+        </table>
+        <div id="mem-no-hit" class="hint" style="display:none;padding-top:8px">没有匹配的记忆。</div>
+      </div>`;
+    $$(".mem-scope").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const ownerEl = sel.closest("tr")?.querySelector(".mem-owner");
+        if (ownerEl) ownerEl.disabled = sel.value !== "owner";
+      });
+    });
+    const search = $("#mem-search");
+    if (search) {
+      search.addEventListener("input", () => {
+        state.memSearch = search.value;
+        const q = search.value.trim().toLowerCase();
+        let shown = 0;
+        $$("#mem-rows .mem-row").forEach((row) => {
+          const hit = !q || (row.dataset.search || "").toLowerCase().includes(q);
+          row.style.display = hit ? "" : "none";
+          if (hit) shown += 1;
+        });
+        const none = $("#mem-no-hit");
+        if (none) none.style.display = q && !shown ? "" : "none";
+      });
+    }
+    return;
+  }
+  if (pane === "monitor") {
+    if (!state.monitor) {
+      $("#panel").innerHTML = `${deskHead(staff, agent, "monitor")}<div class="empty">正在读监控。</div>`;
+      loadMonitor().then(render).catch(fail);
+      return;
+    }
+    const chats = (state.monitor.chats || []).slice().sort((a, b) => Number(b.at) - Number(a.at));
+    const mine = chats.filter((chat) => chat.staffId === staff.id);
+    const others = chats.filter((chat) => chat.deptId === agent.id && chat.staffId !== staff.id && (chat.role === "customer" || chat.role === "visitor"));
+    const roleLabel = { owner: "管理员", employee: "员工", customer: "客户", visitor: "访客" };
+    const detail = (c) => `
+      <div class="card" style="margin-top:8px;background:#fafaf7">
+        <div class="sub">问题</div>
+        <div style="white-space:pre-wrap;margin:4px 0 10px">${esc(c.question)}</div>
+        <div class="sub">回答</div>
+        <div style="white-space:pre-wrap;margin:4px 0 10px">${esc(c.answer)}</div>
+        <div class="sub">工具调用（${(c.tools || []).length}）</div>
+        <div class="row wrap" style="gap:6px;margin-top:4px">
+          ${(c.tools || []).map((t) => `<span class="chip ${t.ok ? "" : "bad"}">${esc(t.name)} · ${t.ms} ms${t.cached ? " · 缓存" : ""}${t.ok ? "" : " · 失败"}</span>`).join("") || '<span class="muted small">这次没有调用工具</span>'}
+        </div>
+        <div class="hint" style="margin-top:8px">${esc(c.model || "")} · ${c.used ? "模型" : "兜底"} · 耗时 ${c.latencyMs || 0} ms</div>
+        ${c.error ? `<div class="form-error" style="margin-top:6px">${esc(c.error)}</div>` : ""}
+      </div>`;
+    const cards = (list) => list.length ? list.map((c) => `<div class="card chat-item" data-search="${esc([c.name, c.question, c.answer, ...(c.tools || []).map((t) => t.name)].join(" "))}" style="padding:12px 14px">
+        <div class="row" style="gap:8px;align-items:center">
+          <span class="tag">${roleLabel[c.role] || c.role || "员工"}</span>
+          <b>${esc(c.name || staff.name)}</b>
+          <span class="hint">${fmtTime(c.at)}</span>
+          <span class="grow"></span>
+          <span class="tag">工具 ${(c.tools || []).length}</span>
+          <button class="small" data-act="desk-chat" data-id="${esc(c.id)}">${state.deskChat === c.id ? "收起" : "详情"}</button>
+        </div>
+        <div style="margin-top:6px">问：${esc(String(c.question || "").slice(0, 160))}</div>
+        <div class="hint" style="margin-top:2px">答：${esc(String(c.answer || "").replace(/\n/g, " ").slice(0, 160))}</div>
+        ${state.deskChat === c.id ? detail(c) : ""}
+      </div>`).join("") : '<div class="empty">还没有对话记录。</div>';
+    $("#panel").innerHTML = `
+      ${deskHead(staff, agent, "monitor")}
+      <div class="panel-head" style="padding-top:0">
+        <div><h3 style="margin:0">这个账号的对话</h3><div class="sub">${mine.length} 条</div></div>
+        <div class="actions">
+          <input id="mon-search" class="search-box" type="text" placeholder="搜索问题 / 回答 / 工具…" value="${esc(state.deskMonSearch || "")}" />
+          <button class="primary" data-act="refresh-monitor">刷新</button>
+        </div>
+      </div>
+      <div id="mon-list" style="display:flex;flex-direction:column;gap:8px">${cards(mine)}</div>
+      ${others.length ? `<div class="block" style="margin-top:16px"><header><h3>本部门客户与访客</h3><span class="hint">${others.length} 条</span></header><div id="mon-others" style="display:flex;flex-direction:column;gap:8px">${cards(others)}</div></div>` : ""}
+      <div id="mon-no-hit" class="empty" style="display:none">没有匹配的对话。</div>`;
+    const search = $("#mon-search");
+    if (search) {
+      search.addEventListener("input", () => {
+        state.deskMonSearch = search.value;
+        const q = search.value.trim().toLowerCase();
+        let shown = 0;
+        $$("#panel .chat-item").forEach((el) => {
+          const hit = !q || (el.dataset.search || "").toLowerCase().includes(q);
+          el.style.display = hit ? "" : "none";
+          if (hit) shown += 1;
+        });
+        const none = $("#mon-no-hit");
+        if (none) none.style.display = q && !shown ? "" : "none";
+      });
+    }
+    return;
+  }
+  const editing = state.staffEdit && state.staffEdit.id === staff.id && state.staffEdit.dept === agent.id;
+  $("#panel").innerHTML = `
+    ${deskHead(staff, agent, "account")}
+    <div class="card">
+      <div class="panel-head" style="padding:0 0 12px"><div><h3>账号</h3><div class="sub">改这个人的登录资料。重置后的口令至少 6 位。</div></div></div>
+      ${editing ? `
+        <div class="row form-inline" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <input class="cell-input" id="edit-name" value="${esc(staff.name)}" placeholder="姓名" style="width:140px" />
+          <input class="cell-input" id="edit-account" value="${esc(staff.account)}" placeholder="账号" style="width:140px" />
+          <input class="cell-input" id="edit-phone" value="${esc(staff.phone || "")}" placeholder="电话" style="width:150px" />
+          <input class="cell-input" id="edit-title" value="${esc(staff.title || "")}" placeholder="职务" style="width:120px" />
+          <button class="primary small" data-act="acc-edit-save" data-dept="${esc(agent.id)}" data-id="${esc(staff.id)}">保存</button>
+          <button class="ghost small" data-act="acc-edit-cancel">取消</button>
+        </div>` : `
+        <div class="stats">
+          <div class="stat"><b>${esc(staff.account || "—")}</b><span>登录账号</span></div>
+          <div class="stat"><b>${esc(staff.phone || "—")}</b><span>电话</span></div>
+          <div class="stat"><b>${esc(staff.title || "—")}</b><span>职务</span></div>
+          <div class="stat"><b>${staff.enabled ? "启用" : "停用"}</b><span>状态</span></div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="small" data-act="acc-edit" data-dept="${esc(agent.id)}" data-id="${esc(staff.id)}">编辑</button>
+          <button class="small" data-act="reset-pw" data-kind="staff" data-dept="${esc(agent.id)}" data-id="${esc(staff.id)}" data-name="${esc(staff.name)}">重置密码</button>
+          <button class="ghost small" data-act="acc-toggle" data-dept="${esc(agent.id)}" data-id="${esc(staff.id)}" data-enabled="${staff.enabled ? "1" : "0"}">${staff.enabled ? "停用" : "启用"}</button>
+          <button class="ghost danger small" data-act="acc-del" data-dept="${esc(agent.id)}" data-id="${esc(staff.id)}" data-name="${esc(staff.name)}">删除</button>
+        </div>`}
+    </div>`;
+}
 
 function renderAccountsPanel() {
   const agents = state.doc?.agents || [];
@@ -2288,6 +2545,7 @@ $("#tabs").addEventListener("click", (e) => {
   if (!btn) return;
   if (!guardDirty()) return;
   state.tab = btn.dataset.tab;
+  if (state.tab === "staff") state.desk = null;
   state.dirty = false;
   state.lastRun = null;
   if (state.tab === "knowledge" && !state.kbList.length) {
@@ -2346,6 +2604,36 @@ document.addEventListener("click", async (e) => {
   const act = btn.dataset.act;
   const i = Number(btn.dataset.i);
 
+  if (act === "desk-open") {
+    if (!guardDirty()) return;
+    state.dirty = false;
+    state.desk = { id: btn.dataset.id, dept: btn.dataset.dept };
+    state.deskPane = "account";
+    state.deskChat = null;
+    state.staffEdit = null;
+    state.sel.agents = btn.dataset.dept;
+    state.memoryAgent = btn.dataset.dept;
+    return render();
+  }
+  if (act === "desk-back") {
+    if (!guardDirty()) return;
+    state.dirty = false;
+    state.desk = null;
+    state.staffEdit = null;
+    return render();
+  }
+  if (act === "desk-pane") {
+    if (btn.dataset.pane === state.deskPane) return;
+    if (!guardDirty()) return;
+    state.dirty = false;
+    state.deskPane = btn.dataset.pane;
+    if (state.deskPane === "agent" && state.desk) state.sel.agents = state.desk.dept;
+    return render();
+  }
+  if (act === "desk-chat") {
+    state.deskChat = state.deskChat === btn.dataset.id ? null : btn.dataset.id;
+    return render();
+  }
   if (act === "save-agent") return saveAgent();
   if (act === "save-workflow") return saveWorkflow();
   if (act === "save-sql") return saveSql();
@@ -2613,6 +2901,7 @@ document.addEventListener("click", async (e) => {
   }
   if (act === "acc-del") {
     if (!confirm(`删除员工「${btn.dataset.name}」？账号会立即失效。`)) return;
+    if (state.desk && state.desk.id === btn.dataset.id) state.desk = null;
     return api(`/studio/agents/${encodeURIComponent(btn.dataset.dept)}/staff/${encodeURIComponent(btn.dataset.id)}`, "DELETE")
       .then(async () => { state.doc = (await api("/studio")).doc; render(); toast("已删除"); })
       .catch(fail);

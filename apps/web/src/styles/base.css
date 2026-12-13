@@ -644,11 +644,29 @@ svg {
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   body {
     font-size: 14px;
+    overflow-x: hidden;
   }
   .pad {
     padding: 16px;
+  }
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+    height: auto;
+  }
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+  pre,
+  .table-card,
+  .card.table-card {
+    max-width: 100%;
+    overflow-x: auto;
   }
 }

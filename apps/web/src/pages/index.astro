@@ -30,27 +30,73 @@ import { STATUSES } from '../data/types';
         </div>
       </div>
 
-      <div class="hero-card" aria-label="订单进度示例">
+      <div class="hero-card hero-intro" data-carousel aria-roledescription="carousel" aria-label="产品与流程介绍">
         <div class="hc-top">
-          <span class="oid">P20261124001</span>
-          <span class="pill pill-blue"><i></i>制造中</span>
+          <span class="oid">介绍</span>
+          <span class="pill pill-green"><i></i><span data-carousel-count>1 / {PRODUCTS.length + 1}</span></span>
         </div>
         <div class="hc-body">
-          <h3>华北矿运集团 · 箱式侧抽 40 套</h3>
-          <div class="sub">矿卡 10L · 高粉尘 · ¥1,284,000 · 预计 12-18 交付</div>
-          <div class="hc-progress">
-            <div class="hc-step done"><span class="d"></span><span class="t"><b>待支付</b><i>定金 30% 已到账</i></span></div>
-            <div class="hc-step now"><span class="d"></span><span class="t"><b>制造中</b><i>台架 12 项通过 · 爬坡 18/40</i></span></div>
-            <div class="hc-step"><span class="d"></span><span class="t"><b>待交付</b><i>分两批：12-12 / 12-16</i></span></div>
-            <div class="hc-step"><span class="d"></span><span class="t"><b>售后中</b><i>签收后 30 天内跟踪</i></span></div>
-            <div class="hc-step"><span class="d"></span><span class="t"><b>完成交付</b><i>签收与售后关闭</i></span></div>
-          </div>
+          {PRODUCTS.map((p, i) => (
+            <article class="intro-slide" data-slide hidden={i !== 0}>
+              <h3>{p.name}</h3>
+              <div class="sub">{p.alias} · {p.fit}</div>
+              <p>{p.summary}</p>
+              <p class="note">{p.pros}</p>
+            </article>
+          ))}
+          <article class="intro-slide" data-slide hidden>
+            <h3>五个部门接力</h3>
+            <div class="sub">{FLOW.map((f) => f.owner).join(" · ")}</div>
+            <ul>
+              {FLOW.map((f) => (
+                <li><b>{f.name}</b><span>{f.owner}</span></li>
+              ))}
+            </ul>
+            <p class="note">转段、超额度、发货都要人签字。客户看到的是同一份进度。</p>
+          </article>
         </div>
         <div class="hc-foot">
-          <span>A2A · 5 个部门已交接</span>
-          <span>1 项审批待处理</span>
+          <button type="button" data-carousel-prev>上一则</button>
+          <span class="intro-dots" data-carousel-dots></span>
+          <button type="button" data-carousel-next>下一则</button>
         </div>
       </div>
+      <script>
+        const root = document.querySelector<HTMLElement>("[data-carousel]");
+        const slides = root ? [...root.querySelectorAll<HTMLElement>("[data-slide]")] : [];
+        const count = root?.querySelector<HTMLElement>("[data-carousel-count]");
+        const dots = root?.querySelector<HTMLElement>("[data-carousel-dots]");
+        let index = 0;
+        let timer = 0;
+        function show(next: number) {
+          if (!slides.length) return;
+          index = (next + slides.length) % slides.length;
+          slides.forEach((slide, i) => {
+            slide.hidden = i !== index;
+          });
+          if (count) count.textContent = `${index + 1} / ${slides.length}`;
+          dots?.querySelectorAll("button").forEach((dot, i) => dot.classList.toggle("on", i === index));
+        }
+        if (dots) {
+          dots.innerHTML = slides.map((_, i) => `<button type="button" aria-label="第 ${i + 1} 则"${i === 0 ? ' class="on"' : ""}></button>`).join("");
+          dots.addEventListener("click", (event) => {
+            const button = (event.target as HTMLElement).closest("button");
+            if (!button || !dots) return;
+            show([...dots.querySelectorAll("button")].indexOf(button));
+          });
+        }
+        root?.querySelector("[data-carousel-prev]")?.addEventListener("click", () => show(index - 1));
+        root?.querySelector("[data-carousel-next]")?.addEventListener("click", () => show(index + 1));
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        function arm() {
+          window.clearInterval(timer);
+          if (reduced) return;
+          timer = window.setInterval(() => show(index + 1), 5000);
+        }
+        root?.addEventListener("mouseenter", () => window.clearInterval(timer));
+        root?.addEventListener("mouseleave", arm);
+        arm();
+      </script>
     </div>
   </section>
 

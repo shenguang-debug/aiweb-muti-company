@@ -11,6 +11,7 @@ import { authorize, assertCan, loadBusinessAgentActor, loadUserActor, isAction }
 import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } from "./cases.js";
 import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.js";
 import { deskFor } from "./desk.js";
+import { deskDirectory, deskWho, listDeskMessages, postDeskMessage } from "./desk-mail.js";
 import { hashPassword, isoNow, verifyPassword } from "./crypto.js";
 import { all, get, run } from "./db.js";
 import { AppError, isAppError } from "./errors.js";
@@ -188,6 +189,25 @@ async function handle(req, res, options) {
             }
             throw new AppError(400, "unknown_action", "没有这个沙箱动作");
         }
+    }
+    if (url.pathname === "/api/desk/directory" || url.pathname === "/api/desk/messages") {
+        const who = await deskWho(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined);
+        if (!who)
+            throw new AppError(401, "unauthenticated", "需要登录");
+        if (req.method === "GET" && url.pathname === "/api/desk/directory") {
+            send(res, 200, deskDirectory(who), req, options);
+            return;
+        }
+        if (req.method === "GET" && url.pathname === "/api/desk/messages") {
+            send(res, 200, listDeskMessages(options.dataRoot, who, String(url.searchParams.get("room") ?? "")), req, options);
+            return;
+        }
+        if (req.method === "POST" && url.pathname === "/api/desk/messages" && body) {
+            const posted = await postDeskMessage(options.dataRoot, who, typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, String(body.room ?? ""), String(body.text ?? ""));
+            send(res, 201, posted, req, options);
+            return;
+        }
+        throw new AppError(405, "method_not_allowed", "这个消息接口不接受这个方法");
     }
     const actor = actorFrom(req, options);
     if (!actor) {

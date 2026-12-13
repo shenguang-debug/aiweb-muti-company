@@ -1,60 +1,61 @@
 # 清排智造 · 多部门工作台
 
-![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
-![Astro](https://img.shields.io/badge/Astro-5.16-BC52EE?style=for-the-badge&logo=astro&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.75-000000?style=for-the-badge&logo=rust&logoColor=white)
+[![Node.js](https://img.shields.io/badge/Node.js-24.19.0-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Astro](https://img.shields.io/badge/Astro-5.18.2-BC52EE?style=for-the-badge&logo=astro&logoColor=white)](https://astro.build/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.100.0-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
-## 介绍
+柴油机尾气后处理这条演示业务上的部门工作台。客服、财务、采购、制造、交付看同一份订单；部门 Agent 只起草，报价、下单、交付和验收由人确认。
 
-清排智造是柴油机尾气后处理这条演示业务上的部门工作台。客服、销售、技术、财务看同一份订单；部门 Agent 可以起草，报价、下单、交付和验收由人确认。知识库正文标着「参考摘录」，数值未确认，不能当成已定的产品参数、成本、报价或验收标准。
-
-浏览器只打开 `http://127.0.0.1:4310`。客户入口是东岭工程机械、鲁南农机合作社、江城物流。
+[概览](#概览) · [功能](#功能) · [技术架构](#技术架构) · [开始使用](#开始使用) · [演示](#演示) · [开源仓库](#开源仓库)
 
 ![首页](docs/screenshots/home.png)
 
-首页把这条订单从选型到交付的进度放在一起。员工登录后进入协同总览，只看到自己账号能处理的订单和待办。
+> [!IMPORTANT]
+> 知识库正文标着「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」摘录里的数字不能当成已定的产品参数、成本、报价或验收标准。
+
+## 概览
+
+订单穿过五个部门时，进度原先停在聊天记录和各人自己的表格里。下一部门看不到上一部门交了什么，也看不到为什么被退回。
+
+工作台把交接绑在流程上。每一步由下一个部门接收；交付这一步要各部门都通过才算交完。部门记忆要管理员合并进该部门的知识文件，不会自动进公司知识库。
+
+客户入口是东岭工程机械、鲁南农机合作社、江城物流。浏览器打开 `http://127.0.0.1:4310`。
 
 ![协同总览](docs/screenshots/overview.png)
 
+员工登录后进入协同总览，只看到当前账号能处理的订单和待办。
+
 ## 功能
 
-- 首页展示选型、报价、制造、交付和售后进度。
-- 员工工作台有总览、订单、审批、任务交接，以及客服等工作台。
-- 部门 Agent 按当前节点起草，工具记录留在会话旁边。模型地址和密钥由使用方自己填。
-- 客户用自己的账号看本公司订单。员工新建订单时，公司名对不上就不会记到另一个账号上。
-- 订单里的 Word、Excel、PowerPoint 在沙箱副本里改，再下载成 docx、xlsx、pptx。PDF 只阅读和复制。图纸只登记文件名。
-- 知识检索优先用已经放进 `kernel/var/vector` 的向量。模型不可用时退回本地 n-gram，并标明能力下降。
+首页把选型、报价、制造、交付和售后放在同一条进度上。员工工作台有总览、订单、审批、部门对话、任务交接和消息。管理台从员工工位改这个人的账号，看监控和本部门记忆，并配置该部门 Agent。
 
-## 解决了什么
+客户用自己的账号看本公司订单。员工新建订单时，公司名对不上就不会记到另一个账号上。
 
-一条订单要穿过客服、销售、技术、财务。以前进度停在聊天记录和各人自己的表格里，下一部门不知道上一部门交了什么、为什么被退回。
+订单里的 Word、Excel、PowerPoint 在沙箱副本里改，再下载成 docx、xlsx、pptx。PDF 只阅读和复制，图纸只登记文件名。知识检索优先用已经放进 `kernel/var/vector` 的向量。模型不可用时退回本地 n-gram，并标明能力下降。模型地址和密钥由使用方自己填，仓库里的 `apiKey` 是空的。
 
-这个工作台把交接绑在流程上。每一步由下一个部门接收，交付这一步要各部门都通过才算交完。Agent 不能自己把报价、订单、交付或验收定案。部门记忆要管理员合并进该部门的知识文件，不会自动进公司知识库。
+## 技术架构
 
-## 优势
+浏览器只连 Node。Node 听 `127.0.0.1:4310`，同一 WiFi 时再加本机局域网地址；它发出 Astro 静态页，业务库用 SQLite。`/api/v1` 转到 Rust 内核 `[::1]:4310`。内核负责 Agent、工具、知识检索、答案缓存和上下文。订单、报价、金额、交期一类问题不进答案缓存。内核自己的库在 `kernel/var/sql`。
 
-网页、接口和 Windows 内核程序已经放在仓库里。本机有 Node.js 24 就能按下面的脚本启动，不必先装 Rust。
+口令用 argon2id 保存。仓库里没有会话密钥、登录令牌和 AI 密钥；第一次启动会在本机生成 `infrastructure/local/session.key`。
 
-权限按人和部门算，不按职务头衔放行。只读身份即使被写进一条允许规则，也不能改数据、不能执行。超级管理员对管理类资源有隐式允许，出口、审批和业务门闩不在其内。订单必须指向同一客户、同一商机下已经由人批准的报价版本。
+权限按人和部门算，不按职务头衔放行。只读身份即使被写进一条允许规则，也不能改数据、不能执行。默认拒绝，显式拒绝优先于允许。超级管理员对管理类资源有隐式允许，出口、审批和业务门闩不在其内。订单必须指向同一客户、同一商机下已经由人批准的报价版本。
 
-## 安全
+> [!WARNING]
+> 服务不听 `0.0.0.0`。文件先在任务沙箱里改：默认无网络、根目录只读、去掉全部 capability、限制进程数和内存。容器三秒内没有应答时，同一份脚本在本机写副本，隔离比容器弱。固定插件不在主机上另起进程，也没有插件市场。
 
-服务只绑 `127.0.0.1` 和 `[::1]`，不听 `0.0.0.0`。Node 在 IPv4 的 4310 提供网页和业务库，并把 `/api/v1` 转到 IPv6 的 `[::1]:4310`，那里是 Rust 内核。
+## 开始使用
 
-口令用 argon2id 保存。仓库里没有会话密钥、登录令牌和 AI 密钥；第一次启动会在本机生成 `infrastructure/local/session.key`。部门 Agent 的 `apiKey` 是空的。
-
-默认拒绝，显式拒绝优先于允许。文件先在任务沙箱里改：默认无网络、根目录只读、去掉全部 capability、限制进程数和内存。容器三秒内没有应答时，同一份脚本在本机写副本，隔离比容器弱。固定插件不在主机上另起进程，也没有插件市场。
-
-## 安装与运行
-
-安装 Node.js 24。在仓库根目录执行：
+本机用 Node.js 24.19.0 跑通。装好 [Node.js](https://nodejs.org/) 后，在仓库根目录执行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-all.ps1
 ```
 
-然后打开 `http://127.0.0.1:4310`。要给同一 WiFi 的另一台电脑用，在仓库根目录执行：
+然后打开 `http://127.0.0.1:4310`。不必先装 Rust。没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。工作目录要在 `kernel`，才能找到 `kernel/lib/pdfium.dll`。
+
+要给同一 WiFi 的另一台电脑用：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/lan.ps1
@@ -62,7 +63,31 @@ powershell -ExecutionPolicy Bypass -File scripts/lan.ps1
 
 这一行会抓当前 WiFi 地址。服务没开时会启动，并把局域网地址复制到剪贴板，形如 `http://192.168.x.x:4310`。地址随这次联网变化，以终端打印的那一行为准。
 
-示范账号密码都是 `123456`。
+监听地址在 `config/dev-ports.json`：`host` 是 `127.0.0.1`，`port` 是 `4310`。环境变量模板是 `.env.example`。
+
+```
+HOST=127.0.0.1
+API_PORT=4315
+DATABASE_PATH=infrastructure/local/demo.sqlite
+SESSION_TTL_SECONDS=28800
+```
+
+按启动脚本跑的时候，网页和内核都用 4310，不读 `API_PORT`。`SESSION_TTL_SECONDS` 是 Node 侧会话秒数。订单和知识库在 `kernel/var`，重启后还在。仓库不带登录会话，打开后要重新登录。
+
+从源码重新编译时，使用 Rust 稳定版（本机是 1.100.0），然后执行 `npm install`、`npm run build -w @platform/api`、`npm run build -w @platform/web`，以及 `cargo build -p ma-server --manifest-path kernel/Cargo.toml`。内核程序优先用编译结果。
+
+| 用途 | 本机版本 |
+| --- | --- |
+| 运行网页和接口 | Node.js 24.19.0，接口只用 Node 内置模块 |
+| 网页 | Astro 5.18.2，marked 12.0.2 |
+| 重新编译接口 | TypeScript 5.9.3 |
+| 内核 | 已附带 `kernel/bin/ma-server.exe`；自行编译使用本机 Rust 1.100.0 |
+| 业务库 | SQLite。Node 用 `node:sqlite`，内核库在 `kernel/var/sql` |
+| PDF 阅读 | `kernel/lib/pdfium.dll`，绑定代码在 `kernel/vendor/pdfium-render` |
+
+## 演示
+
+示范账号密码都是 `123456`。登录页芯片里也能点到这些账号。
 
 | 身份 | 账号 |
 | --- | --- |
@@ -74,35 +99,11 @@ powershell -ExecutionPolicy Bypass -File scripts/lan.ps1
 | 交付 | `dlv01` |
 | 客户 | `cust01`、`cust02`、`cust03` |
 
-登录页芯片里也能点到这些账号。订单和知识库在 `kernel/var`，重启后还在。仓库不带登录会话，打开后要重新登录。
-
-监听地址在 `config/dev-ports.json`：`host` 是 `127.0.0.1`，`port` 是 `4310`。环境变量模板是 `.env.example`。
-
-```
-HOST=127.0.0.1
-API_PORT=4315
-DATABASE_PATH=infrastructure/local/demo.sqlite
-SESSION_TTL_SECONDS=28800
-```
-
-按启动脚本跑的时候，网页和内核都用 4310，不读 `API_PORT`。`SESSION_TTL_SECONDS` 是 Node 侧会话秒数。
-
-从源码重新编译时，再安装 Rust 1.75 或更新的稳定版，然后执行 `npm install`、`npm run build -w @platform/api`、`npm run build -w @platform/web`，以及 `cargo build -p ma-server --manifest-path kernel/Cargo.toml`。内核程序优先用编译结果；没有编译结果时用 `kernel/bin/ma-server.exe`。工作目录要在 `kernel`，才能找到 `kernel/lib/pdfium.dll`。
-
-| 用途 | 依赖 |
-| --- | --- |
-| 运行网页和接口 | Node.js 24，接口只用 Node 内置模块 |
-| 网页 | Astro ^5.16.0，marked ^12.0.2 |
-| 重新编译接口 | TypeScript ^5.9.3 |
-| 内核 | 已附带 `kernel/bin/ma-server.exe`；自行编译需要 Rust 1.75+ |
-| 业务库 | SQLite。Node 用 `node:sqlite`，内核库在 `kernel/var/sql` |
-| PDF 阅读 | `kernel/lib/pdfium.dll`，绑定代码在 `kernel/vendor/pdfium-render` |
-
-## 开源许可
-
-本仓库采用 MIT 许可，全文在 [LICENSE](LICENSE)。可以复制、修改和再发布，保留版权声明和许可声明即可。软件按原样提供，没有担保。
+建议按这个顺序点：管理员打开员工工位，看一个部门的 Agent 配置；客服用 `cs01` 打开订单和审批；客户用 `cust01` 看订单进度，再进在线客服。没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。
 
 ## 开源仓库
+
+构建直接调用的依赖：
 
 1. [astro](https://github.com/withastro/astro)（MIT）
 2. [marked](https://github.com/markedjs/marked)（MIT）
