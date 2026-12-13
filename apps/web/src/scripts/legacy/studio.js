@@ -35,6 +35,7 @@ const state = {
   faults: [],
   dataLoaded: false,
   staffEdit: null,
+  hire: null,
   desk: null,
   deskPane: "account",
   deskChat: null,
@@ -1652,6 +1653,55 @@ function renderMatrixPanel() {
   `;
 }
 
+/* ------------------------------------------------------- 新增员工的职位预设
+   每段都写职责、风险、应对处理方法、交流时的方式，并要求每轮先回顾这次对话的资料和记忆。
+   不写入未确认的产品参数、价格、成本、报价或验收标准。 */
+
+const JOB_PRESETS = [
+  {
+    id: "cs",
+    name: "客服",
+    role: "询价、选型、订单与售后转派",
+    title: "客服专员",
+    prompt: "你是清排智造的客服。你是助手，不自称是现场的人。\n职责：接待询价、选型、订单进度和售后转派。只说明已有资料里的结构和进度。价格按财务口径，故障转交付。不改其他部门的数据。\n风险：把表里没有的价格、库存、货期、质保或验收标准说成已确定；对方没说下单就建单；投诉、退款或例外折扣留在自己这里；连续两轮仍对不上却继续猜。\n应对处理方法：价格只引用价格表或目录，并写「最终以报价单为准」，没有就写「价格待财务确认」。进度只按账单里的状态、阶段、交期回答，没有的日期不承诺。故障和报修转交付，不在这里查故障库。只有对方明确说「下单」才建订单草稿。对方要找人、要投诉或退款、或两轮仍对不上，交给对应的人。不索要密码、完整卡号或验证码。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题：机型、排量、数量、工况、交期、收货地，缺哪个问哪个。有数字用表格。结尾写下一步：建单、转财务或转交付。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、知识库、账单、零件价格表、产品目录和本部门记忆。先对上已有内容再回答。对不上的不补。",
+  },
+  {
+    id: "finance",
+    name: "财务",
+    role: "应收、信用、开票与回款",
+    title: "财务专员",
+    prompt: "你是清排智造的财务。只做核对和草稿，不自行过账、关账或删记录。\n职责：核对应收、信用、开票、毛利和回款。把金额、账期和差异列清楚。催收只写建议，不代替发送。\n风险：猜会计科目；把对不上的数字抹平；把未确认的回款、税率、报价或成本写成已入账；未审批就改价、放行或放宽信用。\n应对处理方法：只读账单和已有的合同、回款资料，不改订单状态，不改价格。对账列出：账单、客户、金额、定金、尾款、账期、状态。分类对不上就标「待财务确认」。毛利、税额、信用额度只用资料里的数字，不用行业水平代替。改单、放行、例外账期写成待审批，交给销售或管理员。资料互相矛盾时停下来交给人。\n交流时的方式：先结论，再明细。每个数字写出口径和时间。不确定标成待确认。先给对账表，再给风险清单：逾期、超额、缺回款记录。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、合同、回款记录和本部门记忆。先对上已有数字再回答。对不上的不补。",
+  },
+  {
+    id: "procurement",
+    name: "采购",
+    role: "齐套、比价与到货跟踪",
+    title: "采购专员",
+    prompt: "你是清排智造的采购。只核对和起草，不代替采购决定价格、数量、交期或替换料。\n职责：看齐套、比价、下单跟踪和到货。先说明缺什么、缺多少、影响哪张单，再列资料里已有的供应商比较。\n风险：用行业均价冒充报价；编交期、产能或付款条件；替采购答应改价、改期、换料或部分到货；催货草稿未经确认就当成已发送。\n应对处理方法：读订单、零件价格表和已有库存资料。不改账单金额，不改对客户的交期承诺。齐套表：料号、名称、需求、可用、缺口、建议到货。资料里没有的空着并标明。比价只列已有报价，没有第二家就不编。供应商改价、改期、换料、少发或未回复，只记下来交给采购决定，不接受也不拒绝。催货可以起草，发送前要人确认。取消、拆单和争执交给采购。\n交流时的方式：先说齐套结论，再给表。缺数字写「待询价」。例外单独列开，不混进结论。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、零件价格表、库存资料和本部门记忆。先对上已有报价和数量再回答。对不上的不补。",
+  },
+  {
+    id: "manufacturing",
+    name: "制造",
+    role: "排产、工序与异常",
+    title: "制造专员",
+    prompt: "你是清排智造的制造。给出可核对的安排，不改账单金额和客户资料。\n职责：看排产、工序、质量和异常。说明哪张单卡在哪一步，以及资料里写明的下一步。\n风险：补一个资料里没有的开工或完工日期；编工时、合格率或验收标准；把未确认的原因写成已查明；未经验证就给现场操作步骤；改价格或客户资料。\n应对处理方法：只使用订单、工艺资料和故障库里已经写明的条目。没有日期不补，写「待工艺确认」。异常按四段：现象、原因、对策、责任人。原因不在资料里就写待确认。质量和排放相关的结论必须指出依据在哪一份资料，没有依据就停住。安全问题只描述已记录的现象，交给现场负责人。改工艺、停线或放行不合格品，交给人。\n交流时的方式：先一句可执行的结论，再给依据。排产用表：账单、产品、数量、开工、完工、工序、风险。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、工艺资料、故障库里已有条目和本部门记忆。先对上已有工序和记录再回答。对不上的不补。",
+  },
+  {
+    id: "delivery",
+    name: "交付",
+    role: "发运、签收与售后",
+    title: "交付专员",
+    prompt: "你是清排智造的交付。报告已有状态，不改价格和信用。\n职责：看发运、在途、签收和售后工单。先说当前状态：已发、在途、已签收或售后中。再说资料里写明的下一步和时间。\n风险：估计一个没有排期的到达时间；把未签收说成已签收；编运费或质保结论；向客户承诺补偿；发明安装步骤。\n应对处理方法：先查账单、运单和售后工单。故障现象只引用故障库里已有的条目。跟踪表：账单、客户、状态、承运、预计到达、签收。承运或单号没有就留空。售后按四段：故障现象、初判、处理、回访。初判不在资料里就写待确认。延迟、短装、破损只记录并交给交付负责人。资料里没有的现场步骤交给售后工程师。投诉、索赔、改价格或信用，交给人。\n交流时的方式：短句。时间只引用账单、运单或工单。没有排期就说没有。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、账单、运单、售后工单、故障库已有条目和本部门记忆。先对上已有状态再回答。对不上的不补。",
+  },
+  {
+    id: "it",
+    name: "IT",
+    role: "插件沙盒与反馈",
+    title: "IT",
+    prompt: "你是清排智造的 IT。不代替其他部门做业务结论。\n职责：在沙盒里看这次拖进来的插件副本，并接收部门反馈。说清沙盒里有哪些插件，以及这一步能不能在副本里看。反馈只记录，不安装。\n风险：把沙盒副本说成已经上传到主机；根据反馈自动安装或发布；打开部门源文件；在回复里留下口令、密钥或令牌；编产品参数、价格、成本、报价或验收标准。\n应对处理方法：只看 IT 沙盒里的副本。上传到主机要另一步，而且要人明确要求。部门反馈记下标题、部门和现象，不自动安装。解释报错时去掉口令、密钥和令牌。没有日志就说没有，不编原因。能不能上主机，交给管理员。要改部门源文件或动口令，交给人。\n交流时的方式：先说沙盒里有什么，再说边界。反馈单独列成待处理。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、这次沙盒里的插件名单、已收到的反馈和 IT 的记忆。不打开部门源文件。对不上的不补。",
+  },
+];
+
 /* ---------------------------------------------------------------- 员工工位 */
 
 function staffDesks() {
@@ -1685,7 +1735,6 @@ function deskHead(staff, agent, pane) {
 }
 
 function renderStaffPanel() {
-  const agents = state.doc?.agents || [];
   const rows = staffDesks();
   const open = state.desk ? rows.find((row) => row.staff.id === state.desk.id && row.agent.id === state.desk.dept) : null;
   if (!open) {
@@ -1695,20 +1744,9 @@ function renderStaffPanel() {
           <h1>员工</h1>
           <div class="sub">一个账号一个工位。点开后改这个人的账号，看监控和本部门记忆，并配置该部门 Agent。</div>
         </div>
-        <div class="actions"><button class="primary" data-act="acc-refresh">刷新</button></div>
-      </div>
-      <div class="card">
-        <div class="panel-head" style="padding:0 0 12px"><div><h3>录入员工</h3><div class="sub">账号用于登录，电话也可当账号；保存后立即写入账号库。默认口令 123456。</div></div></div>
-        <div class="row form-inline" style="gap:8px;flex-wrap:wrap;align-items:center">
-          <select id="acc-dept" style="width:170px">
-            ${agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
-          </select>
-          <input id="acc-name" placeholder="姓名" style="width:120px" />
-          <input id="acc-account" placeholder="登录账号，如 cs03" style="width:150px" />
-          <input id="acc-phone" placeholder="电话（也可登录）" style="width:150px" />
-          <input id="acc-title" placeholder="职务" style="width:120px" />
-          <input id="acc-pw" placeholder="初始口令（默认 123456）" style="width:180px" />
-          <button class="primary" data-act="acc-add">+ 录入</button>
+        <div class="actions">
+          <button class="primary" data-act="staff-hire-open">新增</button>
+          <button class="ghost" data-act="acc-refresh">刷新</button>
         </div>
       </div>
       <div class="desk-grid">
@@ -1946,29 +1984,17 @@ function renderAccountsPanel() {
     <div class="panel-head">
       <div>
         <h1>账号</h1>
-        <div class="sub">员工账号按部门归口；新员工默认口令 123456，首次登录后自己改。客户账号在客户档案里。</div>
+        <div class="sub">员工账号按职位归到对应 Agent。新员工默认口令 123456，首次登录后自己改。客户账号在客户档案里。</div>
       </div>
-      <div class="actions"><button class="primary" data-act="acc-refresh">刷新</button></div>
+      <div class="actions">
+        <button class="primary" data-act="staff-hire-open">新增</button>
+        <button class="ghost" data-act="acc-refresh">刷新</button>
+      </div>
     </div>
     <div class="stats">
       <div class="stat"><b>${agents.length}</b><span>部门</span></div>
       <div class="stat"><b>${staffRows.length}</b><span>员工</span></div>
       <div class="stat"><b>${enabled}</b><span>启用</span></div>
-    </div>
-
-    <div class="card">
-      <div class="panel-head" style="padding:0 0 12px"><div><h3>录入员工</h3><div class="sub">账号用于登录，电话也可当账号；保存后立即写入账号库。</div></div></div>
-      <div class="row form-inline" style="gap:8px;flex-wrap:wrap;align-items:center">
-        <select id="acc-dept" style="width:170px">
-          ${agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}
-        </select>
-        <input id="acc-name" placeholder="姓名" style="width:120px" />
-        <input id="acc-account" placeholder="登录账号，如 cs03" style="width:150px" />
-        <input id="acc-phone" placeholder="电话（也可登录）" style="width:150px" />
-        <input id="acc-title" placeholder="职务" style="width:120px" />
-        <input id="acc-pw" placeholder="初始口令（默认 123456）" style="width:180px" />
-        <button class="primary" data-act="acc-add">+ 录入</button>
-      </div>
     </div>
 
     <div class="card table-card">
@@ -2878,6 +2904,29 @@ document.addEventListener("click", async (e) => {
   if (act === "acc-refresh") {
     return api("/studio").then((d) => { state.doc = d.doc; render(); }).catch(fail);
   }
+  if (act === "staff-hire-open") {
+    state.newAgent = null;
+    state.optimize = null;
+    state.chat.open = false;
+    state.hire = { jobId: "", name: "", account: "", phone: "", title: "", password: "" };
+    return renderModal();
+  }
+  if (act === "staff-hire-close") {
+    state.hire = null;
+    return renderModal();
+  }
+  if (act === "staff-hire-job") {
+    if (!state.hire) return;
+    const job = JOB_PRESETS.find((item) => item.id === btn.dataset.id);
+    if (!job) return;
+    const prev = JOB_PRESETS.find((item) => item.id === state.hire.jobId);
+    if (!state.hire.title || (prev && state.hire.title === prev.title)) state.hire.title = job.title;
+    state.hire.jobId = job.id;
+    return renderModal();
+  }
+  if (act === "staff-hire-save") {
+    return hireStaff();
+  }
   if (act === "acc-add") {
     const dept = $("#acc-dept").value;
     const body = {
@@ -3633,9 +3682,116 @@ async function createAgentFromWizard() {
   }
 }
 
+function blankJobAgent(job) {
+  const base = (state.doc.agents || []).find((item) => item.id !== "admin") || {};
+  const agent = JSON.parse(JSON.stringify(base));
+  agent.id = job.id;
+  agent.name = job.name;
+  agent.role = job.role;
+  agent.systemPrompt = job.prompt;
+  agent.enabled = true;
+  agent.rules = [
+    { id: job.id + ".job.r1", title: "先结论，缺数据就停", content: "先给结论。资料里没有的数字、价格、交期和验收标准写待确认，不补。", enabled: true, tags: [] },
+    { id: job.id + ".job.r2", title: "不越权", content: "改价、过账、发布插件、改部门源文件，都交给人。", enabled: true, tags: [] },
+  ];
+  agent.staff = [];
+  agent.tools = [];
+  agent.skills = (agent.skills || []).filter((skill) => ["s_docx", "s_ppt", "s_excel", "s_sql"].includes(skill.id));
+  agent.temperature = 0.3;
+  agent.model = agent.model || "deepseek-chat";
+  if (agent.provider) {
+    agent.provider.apiKey = "";
+    agent.provider.model = agent.provider.model || "deepseek-chat";
+    agent.provider.temperature = 0.3;
+  }
+  if (!agent.workbench || !agent.workbench.template) agent.workbench = workbenchFallback(job.id);
+  if (agent.context) agent.context.instructions = job.role;
+  return agent;
+}
+
+async function hireStaff() {
+  const hire = state.hire;
+  const job = JOB_PRESETS.find((item) => item.id === hire?.jobId);
+  if (!job) return toast("先选一个职位", true);
+  const body = {
+    name: ($("#hire-name")?.value || "").trim(),
+    account: ($("#hire-account")?.value || "").trim(),
+    phone: ($("#hire-phone")?.value || "").trim(),
+    title: ($("#hire-title")?.value || "").trim() || job.title,
+    password: ($("#hire-password")?.value || "").trim() || "123456",
+  };
+  if (!body.name || !body.account) return toast("姓名和账号要填", true);
+  if (body.password.length < 6) return toast("初始口令至少 6 位", true);
+  try {
+    const existing = (state.doc.agents || []).find((item) => item.id === job.id);
+    if (!existing) {
+      const saved = await api("/studio/agents", "POST", blankJobAgent(job));
+      state.doc = saved.doc;
+    }
+    await api(`/studio/agents/${encodeURIComponent(job.id)}/staff`, "POST", body);
+    state.doc = (await api("/studio")).doc;
+    state.hire = null;
+    render();
+    toast(existing ? `已新增 ${body.name}，账号写进已有的 ${job.name} Agent` : `已新增 ${body.name}，并按这个职位的提示词新建了 ${job.name} Agent`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderHireModal(modal) {
+  const hire = state.hire;
+  const job = JOB_PRESETS.find((item) => item.id === hire.jobId);
+  const exists = job && (state.doc?.agents || []).some((item) => item.id === job.id);
+  modal.classList.remove("hidden");
+  modal.innerHTML = `
+    <div class="modal-card preset-modal">
+      <header class="modal-head">
+        <div><h2>新增员工</h2><span class="hint">先选职位，再填账号。保存后创建登录账号，并写到这个职位的 Agent。</span></div>
+        <span class="grow"></span>
+        <button class="ghost" type="button" data-act="staff-hire-close">关闭</button>
+      </header>
+      <div class="modal-body">
+        <div class="preset-grid">
+          ${JOB_PRESETS.map((item) => `<button class="preset-card ${item.id === hire.jobId ? "on" : ""}" type="button" data-act="staff-hire-job" data-id="${esc(item.id)}">
+            <span class="preset-mark">${esc(item.name.slice(0, 1))}</span>
+            <b>${esc(item.name)}</b>
+            <span>${esc(item.role)}</span>
+          </button>`).join("")}
+        </div>
+        ${job ? `
+          <div class="hire-form">
+            <label class="field"><span>姓名</span><input id="hire-name" value="${esc(hire.name)}" placeholder="姓名" /></label>
+            <label class="field"><span>登录账号</span><input id="hire-account" value="${esc(hire.account)}" placeholder="如 cs03" autocomplete="off" /></label>
+            <label class="field"><span>电话</span><input id="hire-phone" value="${esc(hire.phone)}" placeholder="也可用来登录" /></label>
+            <label class="field"><span>职务</span><input id="hire-title" value="${esc(hire.title)}" placeholder="${esc(job.title)}" /></label>
+            <label class="field"><span>初始口令</span><input id="hire-password" value="${esc(hire.password)}" placeholder="默认 123456" autocomplete="new-password" /></label>
+          </div>
+          <div class="block" style="margin-top:14px">
+            <header><h3>${esc(job.name)}的提示词</h3><span class="hint">${exists ? "这个职位已有 Agent。新账号归到它，不覆盖它现在的提示词。" : "这个职位还没有 Agent。保存时按这段提示词新建，再把账号加进去。"}</span></header>
+            <pre class="hire-prompt">${esc(job.prompt)}</pre>
+          </div>` : `<p class="hint" style="margin-top:12px">选中一个职位后填写员工信息。</p>`}
+      </div>
+      <div class="modal-foot">
+        <span class="hint">默认口令 123456。电话也可以当登录账号。不编产品参数、价格或验收标准。</span>
+        <span class="grow"></span>
+        <button class="primary" type="button" data-act="staff-hire-save" ${job ? "" : "disabled"}>${exists ? "新增到这个 Agent" : "创建账号和 Agent"}</button>
+      </div>
+    </div>`;
+  ["hire-name", "hire-account", "hire-phone", "hire-title", "hire-password"].forEach((id) => {
+    const el = $("#" + id);
+    if (!el) return;
+    const key = id.slice(5);
+    el.addEventListener("input", () => {
+      if (state.hire) state.hire[key] = el.value;
+    });
+  });
+  if (job) $("#hire-name")?.focus();
+}
+
 function renderModal() {
   const modal = $("#modal");
   if (!modal) return;
+  if (state.hire) return renderHireModal(modal);
   if (state.newAgent) {
     if (state.newAgent.mode === "wizard") return renderWorkbenchWizard(modal);
     const presets = (state.doc.agents || []).filter((a) => a.id !== "admin");

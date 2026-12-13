@@ -586,7 +586,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .preset-card em { font-style: normal; font-size: 11.5px; color: var(--green); }
 .preset-card small { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
 .preset-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--green-soft); color: var(--green); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; margin-bottom: 2px; }
+.preset-card.on { border-color: var(--green); box-shadow: 0 0 0 2px rgba(28, 107, 82, .28); }
 .preset-card.custom { border-style: dashed; background: #fff; }
+.hire-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.hire-form .field { min-width: 0; }
+.hire-prompt { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #f7faf8; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: 12.5px; line-height: 1.55; margin: 0; }
+@media (max-width: 640px) { .hire-form { grid-template-columns: 1fr; } }
 .preset-card.custom .preset-mark { background: #eef1ef; color: #6b7a72; font-size: 18px; }
 @media (max-width: 760px) { .preset-grid { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 520px) { .preset-grid { grid-template-columns: 1fr; } }
