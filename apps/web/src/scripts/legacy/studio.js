@@ -36,6 +36,7 @@ const state = {
   dataLoaded: false,
   staffEdit: null,
   hire: null,
+  mail: { directory: null, room: "group:company", notes: [], title: "", error: "", loading: false },
   desk: null,
   deskPane: "account",
   deskChat: null,
@@ -138,14 +139,6 @@ async function api(path, method = "GET", body) {
 
 async function boot() {
   try {
-    const health = await fetch("/api/v1/health").then((r) => r.json());
-    $("#health").innerHTML = `<b>●</b> SQLite · ${esc(
-      health.version
-    )} · ${esc(health.accel_backend || "").slice(0, 18)}…`;
-  } catch {
-    $("#health").textContent = "内核未连接";
-  }
-  try {
     const data = await api("/studio");
     state.doc = data.doc;
     state.sel.agents = state.doc.agents[0]?.id || null;
@@ -217,7 +210,7 @@ function render() {
   const layout = $(".layout");
   layout.classList.toggle(
     "solo",
-    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff"
+    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff" || state.tab === "mail"
   );
   renderSidebar();
   switch (state.tab) {
@@ -241,6 +234,9 @@ function render() {
       break;
     case "staff":
       renderStaffPanel();
+      break;
+    case "mail":
+      renderMailPanel();
       break;
     case "knowledge":
       renderKnowledgePanel();
@@ -1702,6 +1698,97 @@ const JOB_PRESETS = [
   },
 ];
 
+/* ---------------------------------------------------------------- 管理台消息 */
+
+async function loadDeskMail() {
+  const res = await fetch("/api/desk/directory", { credentials: "same-origin" });
+  if (!res.ok) throw new Error("同事和 Agent 没有读出来");
+  state.mail.directory = await res.json();
+  await loadDeskThread();
+}
+
+async function loadDeskThread() {
+  const res = await fetch(`/api/desk/messages?room=${encodeURIComponent(state.mail.room)}`, { credentials: "same-origin" });
+  if (!res.ok) throw new Error("这条会话没有读出来");
+  const data = await res.json();
+  state.mail.notes = data.messages || [];
+  state.mail.title = data.title || "";
+}
+
+function renderMailPanel() {
+  const mail = state.mail;
+  if (!mail.directory && !mail.error) {
+    $("#panel").innerHTML = `<div class="panel-head"><div><h1>消息</h1><div class="sub">正在读取同事和 Agent。</div></div></div>`;
+    if (!mail.loading) {
+      mail.loading = true;
+      loadDeskMail()
+        .then(() => {
+          mail.loading = false;
+          render();
+        })
+        .catch((error) => {
+          mail.loading = false;
+          mail.error = error.message;
+          render();
+        });
+    }
+    return;
+  }
+  if (mail.error && !mail.directory) {
+    $("#panel").innerHTML = `<div class="panel-head"><div><h1>消息</h1></div></div><div class="callout warn">${esc(mail.error)}</div>`;
+    return;
+  }
+  const directory = mail.directory;
+  const button = (id, name, sub) =>
+    `<button type="button" class="mail-item${id === mail.room ? " on" : ""}" data-act="mail-room" data-room="${esc(id)}"><b>${esc(name)}</b><i>${esc(sub)}</i></button>`;
+  const notes = mail.notes.length
+    ? mail.notes.map((note) => `<div class="mail-note${note.mine ? " mine" : ""}"><b>${esc(note.fromName || "")}</b><span>${esc(note.text || "")}</span></div>`).join("")
+    : '<div class="empty">这个会话还没有消息。</div>';
+  $("#panel").innerHTML = `
+    <div class="panel-head">
+      <div>
+        <h1>消息</h1>
+        <div class="sub">公司总群、同事，以及各部门 Agent。发出去的消息员工工作台也能看见。</div>
+      </div>
+    </div>
+    <div class="mail">
+      <aside class="mail-list">
+        ${button("group:company", directory.group?.name || "公司总群", "全体")}
+        <div class="mail-label">同事</div>
+        ${(directory.people || []).map((person) => button(`staff:${person.id}`, person.name, `${person.deptName} · ${person.account}`)).join("") || '<div class="empty">还没有同事。</div>'}
+        <div class="mail-label">Agent</div>
+        ${(directory.agents || []).map((agent) => button(`agent:${agent.id}`, agent.name, agent.role || "部门 Agent")).join("") || '<div class="empty">还没有 Agent。</div>'}
+      </aside>
+      <section class="mail-thread">
+        <div class="mail-top">${esc(mail.title || "公司总群")}</div>
+        <div class="mail-msgs">${notes}</div>
+        <form class="mail-form" data-mail-form>
+          <input id="mail-text" name="text" maxlength="500" placeholder="写一条消息" autocomplete="off" />
+          <button class="primary" type="button" data-act="mail-send">发送</button>
+        </form>
+      </section>
+    </div>`;
+  document.querySelector("[data-mail-form]")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    document.querySelector("[data-act='mail-send']")?.click();
+  });
+}
+
+function paintMailNotes() {
+  const box = document.querySelector(".mail-msgs");
+  if (!box || state.tab !== "mail") return;
+  const notes = state.mail.notes || [];
+  box.innerHTML = notes.length
+    ? notes.map((note) => `<div class="mail-note${note.mine ? " mine" : ""}"><b>${esc(note.fromName || "")}</b><span>${esc(note.text || "")}</span></div>`).join("")
+    : '<div class="empty">这个会话还没有消息。</div>';
+  box.scrollTop = box.scrollHeight;
+}
+
+window.setInterval(() => {
+  if (state.tab !== "mail" || !state.mail.directory || document.visibilityState !== "visible") return;
+  loadDeskThread().then(paintMailNotes).catch(() => {});
+}, 4000);
+
 /* ---------------------------------------------------------------- 员工工位 */
 
 function staffDesks() {
@@ -2903,6 +2990,30 @@ document.addEventListener("click", async (e) => {
   }
   if (act === "acc-refresh") {
     return api("/studio").then((d) => { state.doc = d.doc; render(); }).catch(fail);
+  }
+  if (act === "mail-room") {
+    const next = btn.dataset.room || "group:company";
+    if (next === state.mail.room) return;
+    state.mail.room = next;
+    return loadDeskThread().then(render).catch((error) => toast(error.message, true));
+  }
+  if (act === "mail-send") {
+    const input = $("#mail-text");
+    const text = (input?.value || "").trim();
+    if (!text) return;
+    return fetch("/api/desk/messages", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ room: state.mail.room, text }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("消息没有发出去");
+        if (input) input.value = "";
+        await loadDeskThread();
+        render();
+      })
+      .catch((error) => toast(error.message, true));
   }
   if (act === "staff-hire-open") {
     state.newAgent = null;

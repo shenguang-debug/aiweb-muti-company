@@ -54,7 +54,7 @@ function readStudio(): { people: Person[]; agents: AgentCard[] } {
   const agents: AgentCard[] = [];
   for (const agent of raw.agents ?? []) {
     const id = String(agent.id ?? "");
-    if (!id || id === "admin") continue;
+    if (!id) continue;
     const deptName = DEPT_LABEL[id] || String(agent.name ?? id);
     if (agent.enabled !== false) agents.push({ id, name: agentLabel(id, deptName), role: String(agent.role ?? "") });
     for (const staff of agent.staff ?? []) {
@@ -100,10 +100,18 @@ export async function deskWho(cookie: string | undefined): Promise<DeskWho | nul
 
 export function deskDirectory(who: DeskWho): { people: Person[]; agents: AgentCard[]; group: { id: string; name: string } } {
   const studio = readStudio();
+  const group = { id: "company", name: "公司总群" };
+  if (who.role === "owner") {
+    return {
+      people: studio.people.filter((person) => person.enabled && person.id !== who.staffId),
+      agents: studio.agents,
+      group,
+    };
+  }
   return {
     people: studio.people.filter((person) => person.enabled && person.deptId !== who.deptId && person.id !== who.staffId),
     agents: studio.agents.filter((agent) => agent.id === who.deptId),
-    group: { id: "company", name: "公司总群" },
+    group,
   };
 }
 
@@ -124,14 +132,15 @@ function roomKey(who: DeskWho, room: string, studio: { people: Person[]; agents:
   if (room === "group:company") return "group:company";
   if (room.startsWith("staff:")) {
     const other = room.slice(6);
-    const person = studio.people.find((item) => item.id === other && item.enabled && item.deptId !== who.deptId);
+    const person = studio.people.find((item) => item.id === other && item.enabled && (who.role === "owner" || item.deptId !== who.deptId));
     if (!person || !who.staffId) throw new AppError(404, "room_missing", "没有这个同事");
     const pair = [who.staffId, other].sort().join(":");
     return `pair:${pair}`;
   }
   if (room.startsWith("agent:")) {
     const agentId = room.slice(6);
-    if (agentId !== who.deptId || !studio.agents.some((agent) => agent.id === agentId) || !who.staffId) throw new AppError(404, "room_missing", "没有这个 Agent");
+    const allowed = who.role === "owner" || agentId === who.deptId;
+    if (!allowed || !studio.agents.some((agent) => agent.id === agentId) || !who.staffId) throw new AppError(404, "room_missing", "没有这个 Agent");
     return `agent:${agentId}:staff:${who.staffId}`;
   }
   throw new AppError(400, "room_invalid", "会话不对");
@@ -168,9 +177,10 @@ export async function postDeskMessage(dataRoot: string, who: DeskWho, cookie: st
     const book = readBook(dataRoot);
     const notes = book.rooms[key] ?? [];
     notes.push({ id: randomUUID(), at: Date.now(), fromId: who.staffId, fromName: who.name, text: clean });
-    if (room.startsWith("agent:") && room.slice(6) === who.deptId && cookie) {
+    const agentId = room.startsWith("agent:") ? room.slice(6) : "";
+    if (agentId && (who.role === "owner" || agentId === who.deptId) && cookie) {
       try {
-        const response = await fetch(`http://[::1]:4310/api/v1/agents/${encodeURIComponent(who.deptId)}/chat`, {
+        const response = await fetch(`http://[::1]:4310/api/v1/agents/${encodeURIComponent(agentId)}/chat`, {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
           body: JSON.stringify({ message: clean }),
@@ -180,8 +190,8 @@ export async function postDeskMessage(dataRoot: string, who: DeskWho, cookie: st
           const body = (await response.json()) as { answer?: string };
           const answer = String(body.answer ?? "").trim();
           if (answer) {
-            const agent = studio.agents.find((item) => item.id === who.deptId);
-            notes.push({ id: randomUUID(), at: Date.now(), fromId: `agent:${who.deptId}`, fromName: agent?.name || "Agent", text: answer.slice(0, 2000) });
+            const agent = studio.agents.find((item) => item.id === agentId);
+            notes.push({ id: randomUUID(), at: Date.now(), fromId: `agent:${agentId}`, fromName: agent?.name || "Agent", text: answer.slice(0, 2000) });
           }
         }
       } catch {
