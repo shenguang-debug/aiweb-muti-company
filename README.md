@@ -17,7 +17,7 @@
 本机用 Node.js 24.19.0 跑通。装好 [Node.js](https://nodejs.org/) 后，在仓库根目录执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/start-all.ps1
+.\scripts\start-all.ps1
 ```
 
 然后打开 <http://127.0.0.1:4310>。不必先装 Rust；没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。
@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File scripts/start-all.ps1
 同一 WiFi 的另一台电脑：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/lan.ps1
+.\scripts\start-lan.ps1
 ```
 
 脚本会把这次的局域网地址复制到剪贴板。地址随联网变化，以终端打印的那一行为准。

@@ -8,20 +8,32 @@
 
 ## 本机启动
 
-在仓库根目录执行：
+已经开着 PowerShell 时，在仓库根目录执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/start-all.ps1
+.\scripts\start-all.ps1
 ```
 
-浏览器打开 <http://127.0.0.1:4310>。内核只听 `[::1]:4310`，网页进程再把 `/api/v1` 转过去。
+整行都要有，不要只粘贴后面的参数。浏览器打开 <http://127.0.0.1:4310>。内核只听 `[::1]:4310`，网页进程再把 `/api/v1` 转过去。
 
 ## 局域网启动
 
-两台电脑先连同一个 WiFi。在放仓库的那台电脑上执行：
+两台电脑先连同一个 WiFi。当前窗口如果已经在 `scripts` 目录里，执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/start-lan.ps1
+.\start-lan.ps1
+```
+
+在仓库根目录则执行：
+
+```powershell
+.\scripts\start-lan.ps1
+```
+
+`-ExecutionPolicy` 不是一条独立命令。只有再开一个 `powershell.exe` 时才把它写在前面，而且要从仓库根目录：
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1
 ```
 
 脚本做三件事：
