@@ -43,7 +43,11 @@ pub fn chat(cfg: &ProviderConfig, system: &str, user: &str) -> Result<ChatOut, S
     }
     let started = Instant::now();
     let timeout = Duration::from_millis(cfg.timeout_ms.clamp(2000, 120_000));
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(timeout)
+        .timeout(timeout)
+        .build();
     let ollama = is_ollama(cfg);
     let (url, body) = if ollama {
         (

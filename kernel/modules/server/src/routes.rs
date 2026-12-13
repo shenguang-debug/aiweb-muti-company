@@ -973,6 +973,30 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
             );
         }
     }
+    if action == api::Action::Chat && req.header("authorization").is_none() {
+        let info = current_login(req, ctx).expect("上面已经确认过登录");
+        let role = match info.role {
+            LoginRole::Owner => "owner",
+            LoginRole::Employee => "employee",
+            LoginRole::Customer => "customer",
+        };
+        let response = agent_chat_as(
+            id,
+            req,
+            ctx,
+            Some(ChatActor {
+                role: role.into(),
+                name: info.name.clone(),
+                staff_id: info.staff_id.clone(),
+                customer_id: info.customer_id.clone(),
+                dept_id: info.dept_id.clone(),
+                dept_name: info.dept_name.clone(),
+            }),
+            true,
+            None,
+        );
+        return with_reply_alias(response);
+    }
     let auth = req.header("authorization");
     let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let result = api::api_response(store.state_mut(), id, action, &body, auth);
@@ -983,6 +1007,27 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
         }
     }
     Response::json(result.status, &result.body)
+}
+
+fn with_reply_alias(response: Response) -> Response {
+    if response.status != 200 {
+        return response;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(&response.body) else {
+        return response;
+    };
+    if value.get("reply").is_some() {
+        return response;
+    }
+    let answer = value.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    value["reply"] = json!({
+        "text": answer,
+        "chips": [],
+        "handoff": Value::Null,
+        "order_id": Value::Null,
+        "card": Value::Null,
+    });
+    Response::json(200, &value)
 }
 
 /// 部门当前能看到的订单：管理员看全部；员工只看流程当前阶段属于自己部门的订单。
@@ -2051,7 +2096,7 @@ fn build_system(
             s.push_str(&format!("- {}：{}\n", t.name, clip(&t.body, 1200)));
         }
     }
-    s.push_str("\n回答要求：结论先行；只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。工具写明查询成功且结果为空时，就回答没有查到，不要补一条记录。");
+    s.push_str("\n回答要求：结论先行，篇幅短一些，避免说到一半被截断。只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。知识库写明没有命中时，不要补参数。工具写明查询成功且结果为空时，就回答没有查到，不要补一条记录。");
     Ok(s)
 }
 
@@ -2263,17 +2308,91 @@ fn agent_chat_as(
             }),
         );
     }
+    let preview = crate::routing::plan(&message, &agent.tools, allow_orders);
+    let factual = preview.tools.iter().any(|tool| crate::answer_cache::factual_tool(tool));
+    if !crate::answer_cache::operational(&message) && !factual {
+        if let Some(hit) = ctx
+            .answer_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(id, &message)
+        {
+            let latency_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+            let (answer_hits, answer_misses) = {
+                let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+                stats.answer_hits += 1;
+                stats.latency_ms = latency_ms.round() as u64;
+                (stats.answer_hits, stats.answer_misses)
+            };
+            let lookups = answer_hits + answer_misses;
+            let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+            return Response::json(
+                200,
+                &json!({
+                    "object": "agent.chat",
+                    "agent": id,
+                    "answer": hit,
+                    "provider": {
+                        "used": true,
+                        "vendor": agent.provider.vendor,
+                        "model": agent.provider.model,
+                        "error": "",
+                    },
+                    "sources": [],
+                    "contextChars": 0,
+                    "memory": { "longTermChars": 0, "historyChars": 0 },
+                    "tools": [],
+                    "routing": preview,
+                    "contextTokens": 0,
+                    "tokenBudget": budget,
+                    "contextTrimmed": false,
+                    "toolsDropped": false,
+                    "contextOverflow": false,
+                    "contextAction": "命中答案缓存。",
+                    "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                    "cache": {
+                        "hit": true,
+                        "eligible": true,
+                        "answerHits": answer_hits,
+                        "answerMisses": answer_misses,
+                        "hitRate": hit_rate,
+                    },
+                    "knowledge": {
+                        "queried": false,
+                        "hits": 0,
+                        "unavailable": false,
+                        "note": "命中本部门刚才的同类回答，没有再次检索知识库，也没有调用模型。",
+                    },
+                    "latencyMs": latency_ms,
+                }),
+            );
+        }
+    }
     let store = ma_studio::VectorStore::new(vector_dir.clone());
     let mut hits = Vec::new();
+    let mut knowledge_unavailable = false;
     for kb in &kbs {
-        if let Ok(mut h) = store.search(kb, &message, agent.context.top_k, true) {
-            hits.append(&mut h);
+        match store.search(kb, &message, agent.context.top_k, true) {
+            Ok(mut found) => hits.append(&mut found),
+            Err(_) => knowledge_unavailable = true,
         }
     }
     hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     hits.retain(|h| h.score > 0.01);
     hits.truncate(agent.context.top_k.clamp(1, 8));
+    let knowledge_note = if hits.is_empty() && knowledge_unavailable {
+        "【知识库调取】向量没有在 2 秒内返回，这次不引用知识库。不要把没检索到的数字写成产品参数、成本、报价或验收标准。数值未确认。".to_string()
+    } else if hits.is_empty() {
+        "【知识库调取】没有命中。不要把没检索到的数字写成产品参数、成本、报价或验收标准。数值未确认。".to_string()
+    } else {
+        format!(
+            "【知识库调取】命中 {} 条。参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。",
+            hits.len()
+        )
+    };
     let mut context = String::new();
+    context.push_str(&knowledge_note);
+    context.push('\n');
     for h in &hits {
         if context.chars().count() >= agent.context.max_chars {
             break;
@@ -2285,7 +2404,7 @@ fn agent_chat_as(
     }
 
     let state = ctx.store.lock().unwrap_or_else(|e| e.into_inner()).state().clone();
-    let route = crate::routing::plan(&message, &agent.tools, allow_orders);
+    let route = preview;
     let mut tool_results = Vec::new();
     let mut http_tools = Vec::new();
     for tool in agent
@@ -2624,6 +2743,12 @@ fn agent_chat_as(
                 "answerHits": answer_hits,
                 "answerMisses": answer_misses,
                 "hitRate": hit_rate,
+            },
+            "knowledge": {
+                "queried": true,
+                "hits": hits.len(),
+                "unavailable": knowledge_unavailable && hits.is_empty(),
+                "note": knowledge_note,
             },
             "latencyMs": latency_ms,
         }),
@@ -3951,6 +4076,25 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 "agent": agent_id,
                 "answer": "",
                 "takenOver": true
+            }));
+        }
+        if let Some(reason) = crate::customer_gate::reject(&message) {
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, reason);
+            return Response::json(200, &json!({
+                "object": "agent.chat",
+                "agent": agent_id,
+                "answer": reason,
+                "rejected": true,
+                "provider": { "used": false, "vendor": "", "model": "", "error": "" },
+                "cache": { "hit": false, "eligible": false },
+                "knowledge": {
+                    "queried": false,
+                    "hits": 0,
+                    "unavailable": false,
+                    "note": "与产品无关，没有检索知识库。"
+                },
+                "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                "latencyMs": 0
             }));
         }
         let response = agent_chat_as(

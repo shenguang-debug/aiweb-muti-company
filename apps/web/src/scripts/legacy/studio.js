@@ -4086,7 +4086,7 @@ function renderModal() {
                       }
                       ${
                         meta.provider
-                          ? `<div class="msg-meta">${meta.provider.used ? "模型" : "兜底"} · ${esc(meta.provider.model)} · ${meta.latencyMs || 0} ms · 上下文 ${meta.contextChars || 0} 字</div>`
+                          ? `<div class="msg-meta">${meta.cache?.hit ? `缓存命中 · ${meta.latencyMs || 0} ms` : `${meta.provider.used ? "模型" : "兜底"} · ${esc(meta.provider.model)} · ${meta.latencyMs || 0} ms · 上下文 ${meta.contextChars || 0} 字`}${meta.knowledge?.queried ? (meta.knowledge.hits ? ` · 知识库 ${meta.knowledge.hits} 条` : " · 知识库未命中") : ""}</div>`
                           : ""
                       }
                     </div>`;

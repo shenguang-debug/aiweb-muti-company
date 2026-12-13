@@ -8,6 +8,7 @@
 //! 不引 web 框架：一个 TcpListener + 线程即可，方便审计也方便嵌到别处。
 
 pub mod answer_cache;
+pub mod customer_gate;
 pub mod appdb;
 pub mod bench;
 pub mod http;
