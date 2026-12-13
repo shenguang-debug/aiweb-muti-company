@@ -14,21 +14,31 @@
 
 ## 快速开始
 
-本机用 Node.js 24.19.0 跑通。装好 [Node.js](https://nodejs.org/) 后，在仓库根目录执行：
+先装 [Node.js](https://nodejs.org/) 24 和 [Git](https://git-scm.com/)。不必先装 Rust；没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。
+
+从 GitHub 拉下来再启动。在 PowerShell 里执行：
 
 ```powershell
-.\scripts\start-all.ps1
+git clone https://github.com/shenguang-debug/aiweb-muti-company.git
+Set-Location aiweb-muti-company
+.\start.cmd
 ```
 
-然后打开 <http://127.0.0.1:4310>。不必先装 Rust；没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。
-
-同一 WiFi 的另一台电脑：
+仓库已经在本机时，双击根目录的 `start.cmd`。或者先 `Set-Location` 到仓库根目录，再执行同一条：
 
 ```powershell
-.\scripts\start-lan.ps1
+.\start.cmd
 ```
 
-脚本会把这次的局域网地址复制到剪贴板。地址随联网变化，以终端打印的那一行为准。
+浏览器打开 <http://127.0.0.1:4310>。
+
+同一 WiFi 的另一台电脑，双击 `start-lan.cmd`，或在仓库根目录执行：
+
+```powershell
+.\start-lan.cmd
+```
+
+脚本把这次的局域网地址复制到剪贴板。地址随联网变化，以窗口里打印的那一行为准。服务不绑 `0.0.0.0`。
 
 登录页可以直接点示范账号，密码都是 `123456`。
 
