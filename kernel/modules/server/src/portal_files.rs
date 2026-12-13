@@ -53,3 +53,30 @@ pub fn load(dir: &Path, id: &str) -> Result<Loaded, String> {
         bytes,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn kind_of_accepts_pictures_and_text() {
+        assert_eq!(kind_of("shot.png").unwrap(), "image");
+        assert_eq!(kind_of("note.TXT").unwrap(), "file");
+        assert!(kind_of("setup.exe").is_err());
+    }
+
+    #[test]
+    fn save_roundtrip_keeps_customer() {
+        let dir = env::temp_dir().join(format!("qp-portal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let saved = save(&dir, "cust02", "a.png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=").unwrap();
+        assert_eq!(saved.kind, "image");
+        let loaded = load(&dir, &saved.id).unwrap();
+        assert_eq!(loaded.customer_id, "cust02");
+        assert_eq!(loaded.kind, "image");
+        assert!(!loaded.bytes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1,5 +1,10 @@
 ﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+$studio = Join-Path $root "kernel\var\studio.json"
+$example = Join-Path $root "kernel\var\studio.example.json"
+if (-not (Test-Path $studio) -and (Test-Path $example)) {
+  Copy-Item $example $studio
+}
 $built = Join-Path $root "kernel\target\debug\ma-server.exe"
 $bootstrap = Join-Path $root "kernel\bin\ma-server.exe"
 if (Test-Path $built) {

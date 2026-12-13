@@ -178,7 +178,12 @@ function setDesk(mode: string) {
   deskMode = mode === 'waiting' || mode === 'human' ? mode : 'ai';
   const banner = qs<HTMLElement>('[data-human]');
   if (!banner) return;
-  banner.hidden = deskMode === 'ai';
+  if (deskMode === 'ai') {
+    banner.hidden = true;
+    banner.textContent = '';
+    return;
+  }
+  banner.hidden = false;
   banner.textContent = deskMode === 'human' ? '人工客服已接入，助手先不回复。' : '已转人工，等待客服接入。助手先不回复。';
 }
 

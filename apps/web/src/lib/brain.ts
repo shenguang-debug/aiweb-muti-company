@@ -1,6 +1,6 @@
 import type { AppState, MessageCard, Order, Session, Message } from '../data/types';
 import { agentById, AGENTS } from '../data/agents';
-import { money, statusMeta, uid } from '../data/types';
+import { statusMeta, uid } from '../data/types';
 import { flow, people } from './store';
 
 export type Reply = {
@@ -52,19 +52,18 @@ export function selection(text: string): { sku: string; name: string; why: strin
 const financeQuote = (s: AppState, o?: Order): Reply => {
   if (!o) {
     return {
-      text: '核价要三样：成本卡（载体、衬垫、封装工时）、运费、数量。\n把机型、排量与数量给我，我出单价、毛利和税率三行，不给区间。',
+      text: '核价要机型、排量、数量和工况。金额、毛利和税率没有确认之前，我只写待财务确认。',
       chips: ['skill · 核价单', 'data · 成本卡'],
     };
   }
-  const margin = o.events.map((e) => e.note?.match(/毛利\s*([\d.]+)%/)).filter(Boolean).pop();
   const rows: { label: string; value: string }[] = [
-    { label: '订单金额', value: money(o.amount) },
-    { label: '单价（含税）', value: money(o.unitPrice) },
+    { label: '订单金额', value: '待财务确认' },
+    { label: '单价（含税）', value: '待财务确认' },
     { label: '数量', value: `${o.qty} 套` },
-    { label: '毛利', value: margin ? `${margin[1]}%` : '待成本卡复核' },
+    { label: '毛利', value: '待财务确认' },
   ];
   return {
-    text: `${o.id} 的核价口径如下。毛利低于 18% 我会驳回并给出可调整项。`,
+    text: `${o.id} 的核价还没有人确认。目录或记录里的数字不能当成这张单的报价。`,
     chips: ['skill · 核价单', 'data · 成本卡'],
     card: { kind: 'quote', rows },
     orderId: o.id,

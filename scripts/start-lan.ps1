@@ -7,6 +7,11 @@ param([switch]$PrintOnly)
 $ErrorActionPreference = "Stop"
 $port = 4310
 $root = Split-Path -Parent $PSScriptRoot
+$studio = Join-Path $root "kernel\var\studio.json"
+$example = Join-Path $root "kernel\var\studio.example.json"
+if (-not (Test-Path $studio) -and (Test-Path $example)) {
+  Copy-Item $example $studio
+}
 
 function Test-PrivateIpv4([string]$Address) {
   $match = [regex]::Match($Address, '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')

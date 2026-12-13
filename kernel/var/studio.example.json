@@ -1394,7 +1394,7 @@
       "purpose": "选型、台架、再生、故障与报价口径。来自上一份内核的产品与工况手册，正文带参考摘录说明，数值未确认。",
       "api": "ollama",
       "baseUrl": "http://127.0.0.1:11434",
-      "model": "embeddinggemma-2:740m",
+      "model": "embeddinggemma-2:latest",
       "dim": 768,
       "apiKey": "",
       "notes": "42 篇来自上一份内核，检索向量仍是 embeddinggemma-2。每篇开头标明：参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。供应商不可用时，新问题会退回本地哈希向量。",

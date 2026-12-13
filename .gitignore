@@ -12,3 +12,8 @@ agents/hermes/target/
 kernel/target/
 kernel/var/sessions.json
 kernel/var/secret.key
+kernel/var/studio.json
+kernel/var/cs-inbox.json
+kernel/var/portal-files/
+kernel/var/handoff-files/
+dist-preview/

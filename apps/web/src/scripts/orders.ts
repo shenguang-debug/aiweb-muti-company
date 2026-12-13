@@ -1,5 +1,5 @@
 import { state, auth, flow, people } from '../lib/store';
-import { STATUSES, money, dateTime, shortDate, timeAgo, statusMeta } from '../data/types';
+import { STATUSES, dateTime, shortDate, timeAgo, statusMeta } from '../data/types';
 import type { Approval, Order, OrderStatus } from '../data/types';
 import { kernelApi as api } from '../lib/api';
 import { qs, qsa, toast, statusPill, esc, debounce } from '../lib/ui';
@@ -61,13 +61,12 @@ function render() {
 
   board.innerHTML = STATUSES.map((st) => {
     const items = list.filter((o) => o.status === st.id);
-    const sum = items.reduce((n, o) => n + o.amount, 0);
     return `<section class="col" aria-label="${st.name}">
       <div class="col-head">
         <span class="dot" style="background:${toneColor[st.tone]}"></span>
         <b>${st.name}</b>
         <span class="n">${items.length}</span>
-        <span class="sum">${items.length ? money(sum) : ''}</span>
+        <span class="sum"></span>
       </div>
       <div class="col-body">
         ${
@@ -78,7 +77,7 @@ function render() {
             <div class="oid">${o.id}<span>${shortDate(o.createdAt)}</span></div>
             <div class="cust">${esc(o.customer)}</div>
             <div class="prod">${esc(o.productName)} · ${esc(o.scenario)}</div>
-            <div class="amtx"><span class="amt">${money(o.amount)}</span><span class="qty">${o.qty} 套</span></div>
+            <div class="amtx"><span class="amt">待财务确认</span><span class="qty">${o.qty} 套</span></div>
             ${o.risk ? `<div class="risk"><svg width="11" height="11" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 3.4 17 16H3L10 3.4Z"/><path d="M10 8v3.2M10 13.6h.01"/></svg>${esc(o.risk)}</div>` : ''}
             <div class="card-foot">
               <span class="who"><i class="av" style="background:${people.agent(s, o.owner).soft};color:${people.agent(s, o.owner).color};width:19px;height:19px;font-size:9.5px;border-radius:6px">${people.agent(s, o.owner).initial}</i>${esc(people.agent(s, o.owner).short)}</span>
@@ -155,8 +154,8 @@ function detailHtml(o: Order) {
       <button class="icon-btn" type="button" data-close-drawer aria-label="关闭"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
     </div>
     <div class="d-amount">
-      <div><span>订单金额</span><b>${money(o.amount)}</b></div>
-      <span>单价 ${money(o.unitPrice)} · 交期 ${shortDate(o.dueAt)}</span>
+      <div><span>订单金额</span><b>待财务确认</b></div>
+      <span>单价待财务确认 · 交期待确认</span>
     </div>
   </div>
   <div class="drawer-body">
@@ -306,7 +305,7 @@ const form = qs<HTMLFormElement>('[data-order-form]');
 function updateAmount() {
   const price = Number(priceInput?.value || 0);
   const qty = Number(qtyInput?.value || 0);
-  if (amountPreview) amountPreview.textContent = money(price * qty);
+  if (amountPreview) amountPreview.textContent = '待财务确认';
 }
 priceInput?.addEventListener('input', updateAmount);
 qtyInput?.addEventListener('input', updateAmount);

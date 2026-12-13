@@ -89,9 +89,13 @@ Set-Location aiweb-muti-company
 
 Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制。更细的取舍写在 [docs/adr/0005-agent-sandbox.md](docs/adr/0005-agent-sandbox.md)。沙箱结果把「容器还是本机、有没有执行」分开返回，这是从 [Codex 的沙箱说明](https://github.com/openai/codex/blob/13c42a077c88a0d04ae7680a9891d2daf4558577/docs/sandbox.md) 和 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 里取的边界，没有把那两个运行时接进来。
 
+没有 Rust 时，`start.cmd` 用仓库里的 `kernel/bin/ma-server.exe`。这一份需要和 0.2.1 的网页一起用：客服附件、转人工、发给助手读员工订单列表，都在这个程序里。自己编译过 `kernel/target/debug/ma-server.exe` 时，启动脚本优先用编译结果。
+
 ## 记录
 
-0.2.0 相对 0.1.0 的改动和各轮量化在 [docs/release-0.2.0.md](docs/release-0.2.0.md)。分项记录：
+当前发布是 [0.2.1](docs/release-0.2.1.md)。发给助手 30/30 在 [quant-test-2026-12-13-send.md](docs/quant-test-2026-12-13-send.md)。客服附件与转人工在 [quant-test-2026-12-13-attach.md](docs/quant-test-2026-12-13-attach.md)。目录价复查在 [quant-test-2026-12-13-boundaries.md](docs/quant-test-2026-12-13-boundaries.md) 文末。
+
+0.2.0 相对 0.1.0 的改动在 [docs/release-0.2.0.md](docs/release-0.2.0.md)。分项记录：
 
 - [模型探针](docs/quant-test-2026-12-13.md)
 - [答案边界](docs/quant-test-2026-12-13-boundaries.md)
@@ -101,7 +105,25 @@ Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制�
 - [员工之间、沙箱内外](docs/quant-test-2026-12-13-cross.md)
 - [各模块](docs/quant-test-2026-12-13-modules.md)
 
+[0.3.0.1（money）](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.3.0.1-money) 是预告，GitHub Release 只有说明，没有安装包。本地草稿说明在 [docs/release-0.3.0.1-money-preview.md](docs/release-0.3.0.1-money-preview.md)。
+
 ## 从源码编译
+
+改完源码后，本机检查：
+
+```powershell
+.\scripts\check.ps1
+```
+
+正在跑的是旁边那份 `qingpai` 时，把本仓库拷过去（不拷密钥）：
+
+```powershell
+.\scripts\sync-live.ps1
+```
+
+也可以先设 `QINGPAI_LIVE`。推到 `master` 后，GitHub Actions 会编网页并跑内核自测。
+
+密钥在本机 `kernel/var/studio.json`，不进仓库。第一次启动若还没有这份文件，启动脚本会从 `studio.example.json` 复制一份空密钥。
 
 日常启动不用这一节。自行编译时用 Rust 稳定版（本机是 1.100.0）：
 

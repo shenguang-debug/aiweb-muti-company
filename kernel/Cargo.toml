@@ -10,6 +10,7 @@ members = [
   "modules/api",
   "modules/server",
   "modules/agentk",
+  "modules/money",
 ]
 
 [workspace.package]

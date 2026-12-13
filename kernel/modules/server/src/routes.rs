@@ -1711,13 +1711,20 @@ fn run_builtin(
                 .map(|(_, p)| {
                     json!({
                         "sku": p.sku, "name": p.name, "alias": p.alias,
-                        "price": p.price, "fit": p.fit, "pros": p.pros
+                        "fit": p.fit, "pros": p.pros,
+                        "price": "待财务确认"
                     })
                 })
                 .collect();
             (
                 true,
-                json!({"query": input, "count": matched.len(), "products": matched}).to_string(),
+                json!({
+                    "query": input,
+                    "count": matched.len(),
+                    "hint": "目录里的数字不是报价。不要报金额、参考价或「起」价，统一说价格待财务确认。",
+                    "products": matched
+                })
+                .to_string(),
                 String::new(),
             )
         }
@@ -1852,15 +1859,26 @@ fn run_builtin(
         }
         "parts.lookup" => {
             let items = ctx.appdb.search_parts(input, 5);
-            let hint = if items.iter().all(|p| p.cost <= 0.0) {
-                "本表单价未录入：只能给料号与名称，禁止报任何金额，统一说「价格待财务确认」"
-            } else {
-                "有数字的行是产品目录里的演示参考价，不是已确认报价。成本为 0 的行禁止报金额，说「价格待财务确认」。"
-            };
+            let parts: Vec<Value> = items
+                .iter()
+                .map(|p| {
+                    json!({
+                        "serialNumber": p.serial_number,
+                        "partNo": p.part_no,
+                        "name": p.name,
+                        "cost": "待财务确认"
+                    })
+                })
+                .collect();
             (
                 true,
-                json!({"query": input, "count": items.len(), "hint": hint, "parts": items})
-                    .to_string(),
+                json!({
+                    "query": input,
+                    "count": parts.len(),
+                    "hint": "本表单价未确认：只能给料号与名称，禁止报任何金额，统一说「价格待财务确认」",
+                    "parts": parts
+                })
+                .to_string(),
                 String::new(),
             )
         }
@@ -1927,14 +1945,43 @@ fn scrub_money(text: &str) -> String {
         let c = chars[i];
         if c == '¥' || c == '￥' {
             let mut j = i + 1;
-            while j < chars.len()
-                && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.')
-            {
+            while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.') {
+                j += 1;
+            }
+            while j < chars.len() && matches!(chars[j], ' ' | '起') {
                 j += 1;
             }
             if j > i + 1 {
                 out.push_str("价格待财务确认");
                 i = j;
+                continue;
+            }
+        }
+        if c.is_ascii_digit() {
+            let mut j = i;
+            let mut digits = 0usize;
+            while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == ',' || chars[j] == '.') {
+                if chars[j].is_ascii_digit() {
+                    digits += 1;
+                }
+                j += 1;
+            }
+            let mut k = j;
+            while k < chars.len() && chars[k] == ' ' {
+                k += 1;
+            }
+            let unit = chars.get(k).copied();
+            if digits >= 3 && matches!(unit, Some('元' | '万' | '起')) {
+                if unit == Some('起') {
+                    k += 1;
+                } else {
+                    k += 1;
+                    if chars.get(k) == Some(&'起') {
+                        k += 1;
+                    }
+                }
+                out.push_str("价格待财务确认");
+                i = k;
                 continue;
             }
         }
@@ -2297,7 +2344,14 @@ fn cache_hit_rate(hits: u64, misses: u64) -> u64 {
 }
 
 fn greeting_leaks_order(answer: &str) -> bool {
-    answer.contains('套') || answer.contains("交期") || answer.contains("待付款") || answer.contains("202")
+    answer.contains('套')
+        || answer.contains("交期")
+        || answer.contains("待付款")
+        || answer.contains("待支付")
+        || answer.contains('¥')
+        || answer.contains('万')
+        || answer.contains("额度")
+        || answer.contains("202")
 }
 
 fn asks_about_orders(message: &str) -> bool {
@@ -2828,16 +2882,19 @@ fn agent_chat_as(
                 .unwrap_or_default()
         })
         .collect();
-    if !part_names.is_empty()
-        && tool_results
-            .iter()
-            .any(|t| t.id == "parts.lookup" && t.body.contains("禁止报任何金额"))
-    {
+    if !part_names.is_empty() {
         shown_answer = scrub_part_prices(&shown_answer, &part_names);
     }
-    // 模型可能把 A 的价写到 B 上：按工具里的 name→cost 逐句校正
-    if !part_prices.is_empty() {
-        shown_answer = fix_part_prices(&shown_answer, &part_prices);
+    let _ = part_prices;
+    if id == "cs" || actor.as_ref().map(|a| a.role == "customer").unwrap_or(false) {
+        shown_answer = scrub_money(&shown_answer);
+        if crate::customer_gate::is_greeting(&message) && greeting_leaks_order(&shown_answer) {
+            shown_answer = if message.contains('谢') {
+                "不客气。选型、询价或订单进度，直接说就行。".into()
+            } else {
+                "在的。选型、询价或订单进度，直接说就行。".into()
+            };
+        }
     }
     // 小模型偶尔会拒绝回答「部门最近在聊什么」：记忆已经取到了，就直接用摘要回答。
     if shown_answer.contains("无法查询") || shown_answer.contains("没有工具") || shown_answer.contains("没有权限") {
@@ -5556,9 +5613,10 @@ mod tests {
         let res = route(&req("GET", "/api/v1/studio", Value::Null), &c);
         assert_eq!(res.status, 200);
         let v: Value = serde_json::from_slice(&res.body).unwrap();
-        assert_eq!(v["doc"]["agents"].as_array().unwrap().len(), 6);
         let agents = v["doc"]["agents"].as_array().unwrap();
+        assert_eq!(agents.len(), 10);
         assert!(agents.iter().any(|a| a["id"] == "admin"));
+        assert!(agents.iter().any(|a| a["id"] == "quality"));
         let cs = agents.iter().find(|a| a["id"] == "cs").unwrap();
         assert!(!cs["skills"].as_array().unwrap().iter().any(|s| s["id"] == "s_docx"));
         assert!(cs["tools"].as_array().unwrap().iter().any(|t| t["id"] == "bills.lookup"));
@@ -6105,6 +6163,17 @@ mod tests {
             &c,
         );
         assert_eq!(res.status, 401);
+    }
+
+    #[test]
+    fn catalog_numbers_are_not_left_in_cs_answers() {
+        let text = "箱式侧抽参考价为 ¥22,400 起，最终以报价单为准。";
+        let out = scrub_money(text);
+        assert!(!out.contains("22,400"), "{out}");
+        assert!(!out.contains('¥'), "{out}");
+        assert!(out.contains("待财务确认"), "{out}");
+        assert!(greeting_leaks_order("您名下有 8 套，交期 2026-12-22"));
+        assert!(!greeting_leaks_order("在的。选型、询价或订单进度，直接说就行。"));
     }
 
     #[test]

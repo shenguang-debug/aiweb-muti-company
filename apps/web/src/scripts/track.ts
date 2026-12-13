@@ -1,5 +1,5 @@
 import { auth } from '../lib/store';
-import { STATUSES, statusIndex, money, dateTime, shortDate } from '../data/types';
+import { STATUSES, statusIndex, dateTime, shortDate } from '../data/types';
 import type { Order } from '../data/types';
 import { qs, esc, toast, statusPill } from '../lib/ui';
 
@@ -71,7 +71,7 @@ function renderList() {
       (o) => `<button type="button" class="ol-item ${o.id === selected ? 'on' : ''}" data-order="${o.id}">
       <div class="ol-top"><span class="oid">${o.id}</span>${statusPill(o.status)}</div>
       <b>${esc(o.productName)} · ${o.qty} 套</b>
-      <div class="meta"><span>${money(o.amount)}</span><span>${shortDate(o.createdAt)} 建单</span></div>
+      <div class="meta"><span>金额待财务确认</span><span>${shortDate(o.createdAt)} 建单</span></div>
     </button>`
     )
     .join('');
@@ -133,10 +133,10 @@ function renderDetail() {
     <h2>${esc(o.productName)} · ${o.qty} 套</h2>
     <div class="sub">${esc(o.customer)} · ${esc(o.scenario)} · 编号 ${esc(o.product)}</div>
     <div class="td-meta">
-      <div><span>订单金额</span><b>${money(o.amount)}</b></div>
-      <div><span>单价</span><b>${money(o.unitPrice)}</b></div>
+      <div><span>订单金额</span><b>待财务确认</b></div>
+      <div><span>单价</span><b>待财务确认</b></div>
       <div><span>建单日期</span><b>${shortDate(o.createdAt)}</b></div>
-      <div><span>预计交付</span><b>${shortDate(o.dueAt)}</b></div>
+      <div><span>预计交付</span><b>待确认</b></div>
       <div><span>当前环节</span><b>${esc((o as Order & { stageName?: string }).stageName || '处理中')}</b></div>
     </div>
   </div>

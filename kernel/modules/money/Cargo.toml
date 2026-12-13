@@ -1,0 +1,16 @@
+[package]
+name = "ma-money"
+version = "0.3.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "财务简介预览：只读账单库，输出文字摘要（不含源代码发行包）"
+
+[[bin]]
+name = "qp-money"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

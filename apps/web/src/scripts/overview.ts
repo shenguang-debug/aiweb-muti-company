@@ -1,4 +1,4 @@
-import { STATUSES, money, timeAgo } from '../data/types';
+import { STATUSES, timeAgo } from '../data/types';
 import { sendToLogin } from '../lib/api';
 import { qs, esc } from '../lib/ui';
 
@@ -37,6 +37,13 @@ const set = (key: string, value: string) => {
 const empty = (title: string, desc: string) =>
   `<div class="empty"><b>${esc(title)}</b><span>${esc(desc)}</span></div>`;
 
+function publicNote(note: string): string {
+  if (/单价|毛利|成本|¥|￥|\d[\d,]*\s*万|转化率|背压/.test(note)) {
+    return '口径待确认，记录里没有已核过的数字。';
+  }
+  return note;
+}
+
 async function load<T>(url: string): Promise<T> {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (res.status === 401) {
@@ -74,7 +81,7 @@ async function paint() {
           .map(
             (a) => `<div class="todo-row">
           <span class="t-ic"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3.4 17 16H3L10 3.4Z"/><path d="M10 8v3.2M10 13.6h.01"/></svg></span>
-          <span class="t-main"><b>${esc(a.title)}</b><i>${esc(a.orderId)} · ${a.amount ? money(a.amount) : '无数额'} · ${timeAgo(a.at)}</i></span>
+          <span class="t-main"><b>${esc(a.title)}</b><i>${esc(a.orderId)} · 数额待确认 · ${timeAgo(a.at)}</i></span>
           <a href="/workspace/approvals/">去处理</a>
         </div>`,
           )
@@ -98,7 +105,7 @@ async function paint() {
         <span class="a2a-idx"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg></span>
         <div class="a2a-main">
           <div class="top-line"><b>${esc(e.by)}</b><span>·</span><b>${esc(e.title)}</b><span class="topic">${esc(e.orderId)}</span></div>
-          <p>${esc(e.note)}</p>
+          <p>${esc(publicNote(e.note))}</p>
         </div>
         <span class="a2a-time">${timeAgo(e.at)}</span>
       </div>`,
