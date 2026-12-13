@@ -3019,7 +3019,7 @@ document.addEventListener("click", async (e) => {
     state.newAgent = null;
     state.optimize = null;
     state.chat.open = false;
-    state.hire = { jobId: "", name: "", account: "", phone: "", title: "", password: "" };
+    state.hire = { jobId: "", name: "", account: "", phone: "", title: "", password: "", deptName: "", deptRole: "" };
     return renderModal();
   }
   if (act === "staff-hire-close") {
@@ -3028,9 +3028,14 @@ document.addEventListener("click", async (e) => {
   }
   if (act === "staff-hire-job") {
     if (!state.hire) return;
+    const prev = JOB_PRESETS.find((item) => item.id === state.hire.jobId);
+    if (btn.dataset.id === "new") {
+      if (!state.hire.title || (prev && state.hire.title === prev.title)) state.hire.title = "";
+      state.hire.jobId = "new";
+      return renderModal();
+    }
     const job = JOB_PRESETS.find((item) => item.id === btn.dataset.id);
     if (!job) return;
-    const prev = JOB_PRESETS.find((item) => item.id === state.hire.jobId);
     if (!state.hire.title || (prev && state.hire.title === prev.title)) state.hire.title = job.title;
     state.hire.jobId = job.id;
     return renderModal();
@@ -3793,6 +3798,11 @@ async function createAgentFromWizard() {
   }
 }
 
+function newDeptPrompt(name, role) {
+  const duty = role ? `管理员写下的职能是：${role}。` : "管理员还没有写具体职能。";
+  return `你是清排智造的${name}。\n职责：${duty}只处理这个部门的事，只使用这次对话里已经给出的资料和记忆。\n风险：编产品参数、价格、成本、报价或验收标准；把没写明的步骤说成已经确定；改其他部门的数据。\n应对处理方法：资料或记忆里没有的写待确认，交给人。不改其他部门的源文件，不把插件说成已经上传到主机。\n交流时的方式：短句。先结论，再依据。一次只问一个必要问题。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆。先对上已有内容再回答。对不上的不补。`;
+}
+
 function blankJobAgent(job) {
   const base = (state.doc.agents || []).find((item) => item.id !== "admin") || {};
   const agent = JSON.parse(JSON.stringify(base));
@@ -3816,12 +3826,16 @@ function blankJobAgent(job) {
     agent.provider.temperature = 0.3;
   }
   if (!agent.workbench || !agent.workbench.template) agent.workbench = workbenchFallback(job.id);
-  if (agent.context) agent.context.instructions = job.role;
+  if (agent.context) {
+    agent.context.instructions = job.role;
+    if (String(job.id).startsWith("ag_")) agent.context.knowledgeIds = [];
+  }
   return agent;
 }
 
 async function hireStaff() {
   const hire = state.hire;
+  if (hire?.jobId === "new") return hireNewDepartment();
   const job = JOB_PRESETS.find((item) => item.id === hire?.jobId);
   if (!job) return toast("先选一个职位", true);
   const body = {
@@ -3849,6 +3863,40 @@ async function hireStaff() {
   }
 }
 
+async function hireNewDepartment() {
+  const hire = state.hire;
+  const deptName = ($("#hire-dept-name")?.value || hire.deptName || "").trim();
+  const deptRole = ($("#hire-dept-role")?.value || hire.deptRole || "").trim();
+  const body = {
+    name: ($("#hire-name")?.value || "").trim(),
+    account: ($("#hire-account")?.value || "").trim(),
+    phone: ($("#hire-phone")?.value || "").trim(),
+    title: ($("#hire-title")?.value || "").trim() || deptName,
+    password: ($("#hire-password")?.value || "").trim() || "123456",
+  };
+  if (!deptName) return toast("部门名称要填", true);
+  if (!body.name || !body.account) return toast("姓名和账号要填", true);
+  if (body.password.length < 6) return toast("初始口令至少 6 位", true);
+  const job = {
+    id: nid("ag_"),
+    name: uniqueAgentName(deptName),
+    role: deptRole || deptName,
+    title: body.title,
+    prompt: newDeptPrompt(deptName, deptRole),
+  };
+  try {
+    const saved = await api("/studio/agents", "POST", blankJobAgent(job));
+    state.doc = saved.doc;
+    await api(`/studio/agents/${encodeURIComponent(job.id)}/staff`, "POST", body);
+    state.doc = (await api("/studio")).doc;
+    state.hire = null;
+    render();
+    toast(`已新增 ${body.name}，并新建了 ${job.name} Agent`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 function renderHireModal(modal) {
   const hire = state.hire;
   const job = JOB_PRESETS.find((item) => item.id === hire.jobId);
@@ -3857,7 +3905,7 @@ function renderHireModal(modal) {
   modal.innerHTML = `
     <div class="modal-card preset-modal">
       <header class="modal-head">
-        <div><h2>新增员工</h2><span class="hint">先选职位，再填账号。保存后创建登录账号，并写到这个职位的 Agent。</span></div>
+        <div><h2>新增员工</h2><span class="hint">先选职位，或新建一个部门 Agent，再填账号。</span></div>
         <span class="grow"></span>
         <button class="ghost" type="button" data-act="staff-hire-close">关闭</button>
       </header>
@@ -3868,8 +3916,26 @@ function renderHireModal(modal) {
             <b>${esc(item.name)}</b>
             <span>${esc(item.role)}</span>
           </button>`).join("")}
+          <button class="preset-card custom ${hire.jobId === "new" ? "on" : ""}" type="button" data-act="staff-hire-job" data-id="new">
+            <span class="preset-mark">+</span>
+            <b>新部门</b>
+            <span>新建一个部门 Agent</span>
+          </button>
         </div>
-        ${job ? `
+        ${hire.jobId === "new" ? `
+          <div class="hire-form">
+            <label class="field"><span>部门名称</span><input id="hire-dept-name" value="${esc(hire.deptName || "")}" placeholder="例如：仓储" /></label>
+            <label class="field"><span>职能</span><input id="hire-dept-role" value="${esc(hire.deptRole || "")}" placeholder="这个部门做什么" /></label>
+            <label class="field"><span>姓名</span><input id="hire-name" value="${esc(hire.name)}" placeholder="姓名" /></label>
+            <label class="field"><span>登录账号</span><input id="hire-account" value="${esc(hire.account)}" placeholder="如 wh01" autocomplete="off" /></label>
+            <label class="field"><span>电话</span><input id="hire-phone" value="${esc(hire.phone)}" placeholder="也可用来登录" /></label>
+            <label class="field"><span>职务</span><input id="hire-title" value="${esc(hire.title)}" placeholder="职务" /></label>
+            <label class="field"><span>初始口令</span><input id="hire-password" value="${esc(hire.password)}" placeholder="默认 123456" autocomplete="new-password" /></label>
+          </div>
+          <div class="block" style="margin-top:14px">
+            <header><h3>新部门的提示词</h3><span class="hint">按部门名称和职能生成。含职责、风险、应对处理方法、交流时的方式和回顾。</span></header>
+            <pre class="hire-prompt">${esc(newDeptPrompt(hire.deptName || "这个部门", hire.deptRole || ""))}</pre>
+          </div>` : job ? `
           <div class="hire-form">
             <label class="field"><span>姓名</span><input id="hire-name" value="${esc(hire.name)}" placeholder="姓名" /></label>
             <label class="field"><span>登录账号</span><input id="hire-account" value="${esc(hire.account)}" placeholder="如 cs03" autocomplete="off" /></label>
@@ -3885,18 +3951,31 @@ function renderHireModal(modal) {
       <div class="modal-foot">
         <span class="hint">默认口令 123456。电话也可以当登录账号。不编产品参数、价格或验收标准。</span>
         <span class="grow"></span>
-        <button class="primary" type="button" data-act="staff-hire-save" ${job ? "" : "disabled"}>${exists ? "新增到这个 Agent" : "创建账号和 Agent"}</button>
+        <button class="primary" type="button" data-act="staff-hire-save" ${job || hire.jobId === "new" ? "" : "disabled"}>${hire.jobId === "new" ? "创建部门 Agent 和账号" : exists ? "新增到这个 Agent" : "创建账号和 Agent"}</button>
       </div>
     </div>`;
-  ["hire-name", "hire-account", "hire-phone", "hire-title", "hire-password"].forEach((id) => {
+  [
+    ["hire-name", "name"],
+    ["hire-account", "account"],
+    ["hire-phone", "phone"],
+    ["hire-title", "title"],
+    ["hire-password", "password"],
+    ["hire-dept-name", "deptName"],
+    ["hire-dept-role", "deptRole"],
+  ].forEach(([id, key]) => {
     const el = $("#" + id);
     if (!el) return;
-    const key = id.slice(5);
     el.addEventListener("input", () => {
-      if (state.hire) state.hire[key] = el.value;
+      if (!state.hire) return;
+      state.hire[key] = el.value;
+      if (state.hire.jobId === "new" && (key === "deptName" || key === "deptRole")) {
+        const pre = document.querySelector(".hire-prompt");
+        if (pre) pre.textContent = newDeptPrompt(state.hire.deptName || "这个部门", state.hire.deptRole || "");
+      }
     });
   });
-  if (job) $("#hire-name")?.focus();
+  if (hire.jobId === "new") $("#hire-dept-name")?.focus();
+  else if (job) $("#hire-name")?.focus();
 }
 
 function renderModal() {

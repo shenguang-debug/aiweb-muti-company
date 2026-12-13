@@ -135,6 +135,10 @@ const nav = [
               delivery: ['交付', '交', '发运、安装与售后', '#f8e9e6', '#9a4438']
             };
             var dept = depts[raw.deptId];
+            if (!dept && raw.deptId) {
+              var label = raw.title || raw.deptId;
+              dept = [label, String(label).slice(0, 1), '本部门 Agent', '#e7f1ec', '#1c6b52'];
+            }
             var box = document.querySelector('[data-side-agents]');
             if (box && dept && !box.querySelector('[data-side-agent]')) {
               var link = document.createElement('a');
