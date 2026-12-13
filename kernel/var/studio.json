@@ -978,7 +978,59 @@
         "theme": "dark",
         "generatedBy": "preset"
       }
+    },
+    {
+    "id": "it",
+    "name": "IT",
+    "role": "插件沙盒与反馈",
+    "model": "deepseek-chat",
+    "temperature": 0.2,
+    "systemPrompt": "你是清排智造的 IT。只在沙盒里看这次拖进来的插件副本。不改部门源文件，不把插件说成已经上传到主机。不编产品参数、价格、成本、报价或验收标准。先说沙盒里有哪些插件，再说这一步能不能在副本里看。",
+    "enabled": true,
+    "rules": [
+      {
+        "id": "it.r1",
+        "title": "只谈沙盒副本",
+        "content": "插件只在 IT 沙盒里。不打开部门源文件，不上传到主机。",
+        "enabled": true,
+        "tags": []
+      }
+    ],
+    "skills": [],
+    "staff": [],
+    "provider": {
+      "vendor": "deepseek",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "apiKey": "",
+      "model": "deepseek-chat",
+      "temperature": 0.2,
+      "maxTokens": 800,
+      "timeoutMs": 20000
+    },
+    "context": {
+      "instructions": "只根据 IT 这次写来的沙盒插件名单回答。",
+      "knowledgeIds": [],
+      "topK": 0,
+      "maxChars": 800
+    },
+    "tools": [],
+    "workbench": {
+      "template": "it-sandbox",
+      "layout": "three-pane",
+      "modules": [
+        "files",
+        "chat"
+      ],
+      "filePlugin": "builtin",
+      "previewTypes": [
+        "txt",
+        "md"
+      ],
+      "customExtensions": [],
+      "theme": "light",
+      "generatedBy": "preset"
     }
+  }
   ],
   "workflows": [
     {

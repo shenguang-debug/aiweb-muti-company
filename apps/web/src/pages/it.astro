@@ -4,85 +4,82 @@ import '../styles/base.css';
 import '../styles/workspace.css';
 ---
 
-<Document title="IT 沙盒 · 清排智造">
+<Document title="IT · 清排智造">
   <main class="main it-page">
     <div class="page-head">
       <div>
-        <h1>IT 沙盒</h1>
-        <p class="sub">先把测试插件拖进沙盒。安装完成后，这里就是这个部门的员工工作台，IT 和该部门 Agent 一起把插件调试到结束。副本不改部门源文件，也不上传到主机。</p>
+        <h1>IT</h1>
+        <p class="sub">这是 IT 自己的 Agent 工作台。把要试的新插件拖进这个页面，由 IT 的 Agent 在沙盒里看。副本不改部门源文件，也不上传到主机。</p>
       </div>
     </div>
     <p class="sandbox-note" data-it-gate>正在确认管理员身份…</p>
 
     <section data-it-tools hidden>
-      <div data-it-install>
-        <div class="panel" style="padding: 16px; display: grid; gap: 14px;">
-          <label class="field"><span>模拟的部门</span>
-            <select class="select" data-it-dept>
-              <option value="cs">客服</option>
-              <option value="finance">财务</option>
-              <option value="procurement">采购</option>
-              <option value="manufacturing">制造</option>
-              <option value="delivery">交付</option>
-            </select>
-          </label>
-          <div class="it-board">
-            <div class="it-card">
-              <b>测试插件</b>
-              <p class="small faint">拖进右侧沙盒，或点「放进沙盒」。</p>
-              <div data-it-tray></div>
-            </div>
-            <div class="it-drop" data-it-drop>
-              <b>沙盒</b>
-              <p class="small" data-it-drop-hint>把插件拖到这里。装完之前，员工工作台不会打开。</p>
-              <div data-it-picked></div>
-            </div>
-          </div>
-          <div class="it-progress" data-it-progress hidden></div>
-        </div>
-      </div>
-
-      <div class="desk" data-it-desk hidden>
-        <nav class="desk-rail" aria-label="沙盒工作台">
+      <div class="desk it-desk" data-it-desk>
+        <nav class="desk-rail" aria-label="IT 工作台">
           <button type="button" class="on" data-it-pane="agent">Agent</button>
           <button type="button" data-it-pane="files">文件</button>
           <button type="button" data-it-pane="plugins">插件</button>
           <button type="button" data-it-pane="memory">记忆</button>
+          <button type="button" data-it-pane="sandbox">插件沙盒</button>
+          <button type="button" data-it-pane="logs">反馈日志</button>
         </nav>
         <div>
           <section data-it-view="agent">
             <div class="panel agent-head">
               <div>
-                <h1 data-it-title>IT 沙盒</h1>
-                <p class="sub" data-it-sub></p>
+                <h1>IT</h1>
+                <p class="sub">沙盒里的对话只发给 IT 的 Agent。部门 Agent 不参与这次测试。</p>
               </div>
-              <button class="btn primary" type="button" data-it-finish disabled>调试完成</button>
             </div>
-            <div class="chat panel">
-              <div class="chat-top">
-                <span class="av">IT</span>
-                <b>IT 与部门 Agent</b>
-                <span class="state"><i></i>沙盒里调试</span>
+            <div class="chat-grid">
+              <div class="chat panel">
+                <div class="chat-top">
+                  <span class="av">IT</span>
+                  <b>IT</b>
+                  <span class="state"><i></i>沙盒</span>
+                </div>
+                <div class="msgs it-log" data-it-log></div>
+                <div class="composer">
+                  <div class="composer-row">
+                    <textarea data-it-input rows="2" placeholder="让 IT 看沙盒里的插件。Enter 发送，Shift+Enter 换行。"></textarea>
+                    <button class="send" type="button" data-it-send aria-label="发送">发送</button>
+                  </div>
+                </div>
               </div>
-              <div class="msgs it-log" data-it-log></div>
-              <div class="composer">
-                <div class="composer-row">
-                  <textarea data-it-input rows="2" placeholder="写你要一起看的地方。Enter 发送，Shift+Enter 换行。"></textarea>
-                  <button class="send" type="button" data-it-send aria-label="发送">发送</button>
+              <div class="stack">
+                <div class="side-card">
+                  <div class="sc-head">拖进这个页面</div>
+                  <div class="sc-body">
+                    <p class="small">从「插件沙盒」拖一个新插件过来，或点「放进沙盒」。装完后留在右侧，主机清单不变。</p>
+                    <div data-it-side></div>
+                  </div>
+                </div>
+                <div class="side-card">
+                  <div class="sc-head">边界</div>
+                  <div class="sc-body">
+                    <ul class="rule-list">
+                      <li>只看 IT 沙盒里的副本。</li>
+                      <li>不改部门源文件，不上传到主机。</li>
+                      <li>不编产品参数、价格或验收标准。</li>
+                    </ul>
+                  </div>
                 </div>
               </div>
             </div>
           </section>
+
           <section data-it-view="files" hidden>
             <div class="panel">
               <div class="section-head"><h3>沙盒副本</h3><span class="small faint">只在 IT 沙盒</span></div>
-              <p class="sandbox-note">安装时写入的副本留在 IT 沙盒。不打开部门源文件，也不在主机上执行插件。</p>
+              <p class="sandbox-note">拖进来的插件会写成一份副本。不打开部门源文件，也不在主机上执行。</p>
               <div data-it-files></div>
             </div>
           </section>
+
           <section data-it-view="plugins" hidden>
             <div class="panel">
-              <div class="section-head"><h3>这次装进沙盒的插件</h3><span class="small faint">主机清单不变</span></div>
+              <div class="section-head"><h3>这次沙盒里的插件</h3><span class="small faint">主机清单不变</span></div>
               <div class="plugin-list" data-it-plugins></div>
               <details class="plugin-more">
                 <summary>登记一条外联地址</summary>
@@ -96,14 +93,53 @@ import '../styles/workspace.css';
                   </div>
                 </form>
               </details>
+              <p class="small" data-it-note></p>
             </div>
           </section>
+
           <section data-it-view="memory" hidden>
             <div class="panel">
-              <div class="section-head"><h3>部门记忆</h3><span class="small faint">筛选在管理台</span></div>
-              <p class="sandbox-note">哪些记忆重要、归到哪一类，在管理台知识库里由部门 Agent 先做初判，管理员勾选后再切片写入。这里不再整包合并。</p>
+              <div class="section-head"><h3>记忆</h3><span class="small faint">筛选在管理台</span></div>
+              <p class="sandbox-note">部门记忆的重要性、分类和切片写入，在管理台知识库里做。IT 这里不整包合并。</p>
               <a class="btn" href="/studio/?tab=knowledge">打开知识库筛选</a>
-              <p class="small" data-it-note></p>
+            </div>
+          </section>
+
+          <section data-it-view="sandbox" hidden>
+            <div class="panel" style="padding: 16px; display: grid; gap: 14px;">
+              <label class="field"><span>这份副本记在哪个部门名下</span>
+                <select class="select" data-it-dept>
+                  <option value="cs">客服</option>
+                  <option value="finance">财务</option>
+                  <option value="procurement">采购</option>
+                  <option value="manufacturing">制造</option>
+                  <option value="delivery">交付</option>
+                </select>
+              </label>
+              <div class="it-board">
+                <div class="it-card">
+                  <b>新插件</b>
+                  <p class="small faint">拖到这个页面的任意位置，或点「放进沙盒」。</p>
+                  <div data-it-tray></div>
+                </div>
+                <div class="it-drop" data-it-drop>
+                  <b>插件沙盒</b>
+                  <p class="small">装进沙盒后，回到 Agent 页让 IT 一起看。</p>
+                  <div data-it-picked></div>
+                </div>
+              </div>
+              <div class="it-progress" data-it-progress hidden></div>
+            </div>
+          </section>
+
+          <section data-it-view="logs" hidden>
+            <div class="panel">
+              <div class="section-head">
+                <h3>反馈日志</h3>
+                <button class="btn sm" type="button" data-it-logs>刷新</button>
+              </div>
+              <p class="sandbox-note">部门在自己的插件页提交的反馈会送到这里。IT 看完再决定要不要放进沙盒。</p>
+              <div data-it-feedback></div>
             </div>
           </section>
         </div>
@@ -123,37 +159,24 @@ import '../styles/workspace.css';
     { key: "data", name: "表格" },
     { key: "cad", name: "CAD / 3D" },
   ];
-  const DEPT: Record<string, string> = {
-    cs: "客服",
-    finance: "财务",
-    procurement: "采购",
-    manufacturing: "制造",
-    delivery: "交付",
-  };
 
   type Row = { key: string; name: string; status: "wait" | "run" | "ok" | "bad"; detail: string };
   type Line = { who: "it" | "ai" | "sys"; text: string };
 
   const picked: Row[] = [];
-  const lines: Line[] = [];
-  let dept = "cs";
+  const lines: Line[] = [{ who: "sys", text: "把新插件拖进这个页面。装进沙盒之后，直接问 IT。" }];
   let installing = false;
-  let opened = false;
-  let finished = false;
-  let aiReplied = false;
 
   const gate = qs<HTMLElement>("[data-it-gate]");
   const note = qs<HTMLElement>("[data-it-note]");
   const tray = qs<HTMLElement>("[data-it-tray]");
   const drop = qs<HTMLElement>("[data-it-drop]");
+  const desk = qs<HTMLElement>("[data-it-desk]");
   const pickedEl = qs<HTMLElement>("[data-it-picked]");
   const progress = qs<HTMLElement>("[data-it-progress]");
   const deptSel = qs<HTMLSelectElement>("[data-it-dept]");
-  const installBox = qs<HTMLElement>("[data-it-install]");
-  const desk = qs<HTMLElement>("[data-it-desk]");
   const log = qs<HTMLElement>("[data-it-log]");
   const input = qs<HTMLTextAreaElement>("[data-it-input]");
-  const finishBtn = qs<HTMLButtonElement>("[data-it-finish]");
 
   function esc(value: string): string {
     return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -170,8 +193,8 @@ import '../styles/workspace.css';
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const json = (await response.json().catch(() => null)) as { message?: string; engine?: string; count?: number; status?: number; url?: string } | null;
-    const extra = json?.engine ? `沙盒 ${json.engine}` : json?.count !== undefined ? `合并 ${json.count} 条` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : "";
+    const json = (await response.json().catch(() => null)) as { message?: string; engine?: string; status?: number; url?: string } | null;
+    const extra = json?.engine ? `沙盒 ${json.engine}` : json?.status !== undefined ? `返回 ${json.status}` : json?.url ? json.url : "";
     return { ok: response.ok, message: json?.message || (response.ok ? "已完成" : "没有完成"), extra };
   }
 
@@ -181,18 +204,35 @@ import '../styles/workspace.css';
       const used = picked.some((row) => row.key === plugin.key);
       return `<div class="it-card" draggable="${used ? "false" : "true"}" data-key="${plugin.key}" style="margin-top:8px">
         <b>${esc(plugin.name)}</b>
-        <button class="btn sm" type="button" data-it-add="${plugin.key}" ${used || installing || opened ? "disabled" : ""}>放进沙盒</button>
+        <button class="btn sm" type="button" data-it-add="${plugin.key}" ${used || installing ? "disabled" : ""}>放进沙盒</button>
       </div>`;
     }).join("");
   }
 
   function renderPicked() {
     if (!pickedEl) return;
-    if (!picked.length) {
-      pickedEl.innerHTML = "";
-      return;
-    }
     pickedEl.innerHTML = picked.map((row) => `<div class="it-step"><b>${esc(row.name)}</b><span>${row.status === "wait" ? "等待安装" : row.status === "run" ? "正在安装" : row.status === "ok" ? "已装进沙盒" : "没有完成"}</span></div>`).join("");
+    const side = qs("[data-it-side]");
+    if (side) {
+      const ok = picked.filter((row) => row.status === "ok");
+      side.innerHTML = ok.length
+        ? ok.map((row) => `<div class="plugin-row"><b>${esc(row.name)}</b><span>${esc(row.detail)}</span></div>`).join("")
+        : `<p class="small faint">沙盒里还没有插件。</p>`;
+    }
+    const files = qs("[data-it-files]");
+    const plugins = qs("[data-it-plugins]");
+    const dept = deptSel?.value || "cs";
+    const ready = picked.filter((row) => row.status === "ok");
+    if (files) {
+      files.innerHTML = ready.length
+        ? ready.map((row) => `<div class="plugin-row"><b>it-${esc(dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("")
+        : `<p class="small faint">还没有副本。</p>`;
+    }
+    if (plugins) {
+      plugins.innerHTML = ready.length
+        ? ready.map((row) => `<div class="plugin-row" role="listitem"><b>${esc(row.name)}</b><span>只在这次沙盒里</span><i class="pill pill-green">已装进沙盒</i></div>`).join("")
+        : `<p class="small faint">还没有装进沙盒的插件。</p>`;
+    }
   }
 
   function renderProgress() {
@@ -202,22 +242,31 @@ import '../styles/workspace.css';
     progress.innerHTML = picked.filter((row) => row.status !== "wait").map((row) => `<div class="it-step"><span>${esc(row.name)}</span><span>${esc(row.detail || (row.status === "run" ? "正在写入沙盒副本" : ""))}</span></div>`).join("");
   }
 
+  function renderLog() {
+    if (!log) return;
+    log.innerHTML = lines.map((line) => {
+      const who = line.who === "it" ? "IT" : line.who === "ai" ? "IT" : "沙盒";
+      const staff = line.who === "it" ? " staff" : "";
+      return `<div class="msg${staff}"><div class="msg-body"><div class="msg-meta"><b>${who}</b></div><div class="bubble">${esc(line.text)}</div></div></div>`;
+    }).join("");
+    log.scrollTop = log.scrollHeight;
+  }
+
   function addPlugin(key: string) {
-    if (installing || opened) return;
     const plugin = PLUGINS.find((item) => item.key === key);
-    if (!plugin || picked.some((row) => row.key === key)) return;
+    if (!plugin || picked.some((row) => row.key === key) || installing) return;
     picked.push({ key, name: plugin.name, status: "wait", detail: "" });
     renderTray();
     renderPicked();
+    showPane("sandbox");
     void pump();
   }
 
   async function pump() {
     if (installing) return;
     installing = true;
-    if (deptSel) deptSel.disabled = true;
-    dept = deptSel?.value || "cs";
     renderTray();
+    const dept = deptSel?.value || "cs";
     while (picked.some((row) => row.status === "wait")) {
       const row = picked.find((item) => item.status === "wait");
       if (!row) break;
@@ -231,51 +280,21 @@ import '../styles/workspace.css';
         renderPicked();
         renderProgress();
         installing = false;
-        if (deptSel) deptSel.disabled = false;
         renderTray();
+        lines.push({ who: "sys", text: `${row.name} 没有装进沙盒：${result.message}` });
+        renderLog();
         return;
       }
       row.status = "ok";
       row.detail = result.extra ? `已装进沙盒 · ${result.extra}` : "已装进沙盒";
       renderPicked();
       renderProgress();
+      lines.push({ who: "sys", text: `${row.name} 已装进沙盒。可以让 IT 一起看。主机清单没有改。` });
+      renderLog();
     }
     installing = false;
-    if (picked.some((row) => row.status === "ok")) openDesk();
-    else renderTray();
-  }
-
-  function renderLog() {
-    if (!log) return;
-    log.innerHTML = lines.map((line) => {
-      const who = line.who === "it" ? "IT" : line.who === "ai" ? "Agent" : "沙盒";
-      const staff = line.who === "it" ? " staff" : "";
-      return `<div class="msg${staff}"><div class="msg-body"><div class="msg-meta"><b>${who}</b></div><div class="bubble">${esc(line.text)}</div></div></div>`;
-    }).join("");
-    log.scrollTop = log.scrollHeight;
-  }
-
-  function openDesk() {
-    if (opened) return;
-    opened = true;
-    if (installBox) installBox.hidden = true;
-    if (desk) desk.hidden = false;
-    const names = picked.filter((row) => row.status === "ok").map((row) => row.name).join("、");
-    const title = qs("[data-it-title]");
-    const sub = qs("[data-it-sub]");
-    if (title) title.textContent = `${DEPT[dept] || dept} · IT 沙盒`;
-    if (sub) sub.textContent = `已装进沙盒：${names}。你和这个部门的 Agent 一起看这些副本。调试结束前，插件不会上传到主机。`;
-    const files = qs("[data-it-files]");
-    if (files) {
-      files.innerHTML = picked.filter((row) => row.status === "ok").map((row) => `<div class="plugin-row"><b>it-${esc(dept)}-${esc(row.key)}.txt</b><span>${esc(row.detail)}</span></div>`).join("");
-    }
-    const plugins = qs("[data-it-plugins]");
-    if (plugins) {
-      plugins.innerHTML = picked.filter((row) => row.status === "ok").map((row) => `<div class="plugin-row" role="listitem"><b>${esc(row.name)}</b><span>只在这次沙盒里</span><i class="pill pill-green">已装进沙盒</i></div>`).join("");
-    }
-    lines.push({ who: "sys", text: `${names} 已装进 ${DEPT[dept] || dept} 的沙盒。写出要核对的地方，Agent 会按这个部门的边界回答。` });
-    renderLog();
     renderTray();
+    showPane("agent");
   }
 
   function showPane(name: string) {
@@ -285,100 +304,125 @@ import '../styles/workspace.css';
     document.querySelectorAll<HTMLElement>("[data-it-view]").forEach((view) => {
       view.hidden = view.dataset.itView !== name;
     });
+    if (name === "logs") void loadLogs();
+  }
+
+  async function loadLogs() {
+    const box = qs("[data-it-feedback]");
+    if (!box) return;
+    box.textContent = "正在读取反馈…";
+    try {
+      const response = await fetch("/api/ops/logs", { credentials: "same-origin" });
+      const data = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        feedback?: Array<{ at: string; title: string; detail: string; dept: string }>;
+        logs?: Array<{ at: string; action: string; message: string; dept: string }>;
+      };
+      if (!response.ok) throw new Error(data.message || "反馈没有读到");
+      const feedback = data.feedback || [];
+      const sandbox = (data.logs || []).filter((item) => item.action === "plugin.sandbox" || item.action === "feedback.report");
+      const feedbackHtml = feedback.length
+        ? feedback.map((item) => `<div class="plugin-row"><b>${esc(item.title)}</b><span>${esc(item.dept)} · ${esc(item.at)}</span><span>${esc(item.detail)}</span></div>`).join("")
+        : `<p class="small faint">还没有部门发来的反馈。</p>`;
+      const logHtml = sandbox.length
+        ? `<h3 class="small" style="margin:14px 0 8px">沙盒记录</h3>${sandbox.slice(0, 12).map((item) => `<div class="it-step"><span>${esc(item.message)}</span><span>${esc(item.at)}</span></div>`).join("")}`
+        : "";
+      box.innerHTML = feedbackHtml + logHtml;
+    } catch (error) {
+      box.textContent = (error as Error).message;
+    }
   }
 
   async function send() {
-    if (!input || finished || !opened) return;
+    if (!input) return;
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
     lines.push({ who: "it", text });
     renderLog();
+    const names = picked.filter((row) => row.status === "ok").map((row) => row.name).join("、") || "还没有";
     try {
-      const response = await fetch(`/api/v1/agents/${dept}/chat`, {
+      const response = await fetch("/api/v1/studio/agents/it/chat", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: `IT 沙盒正在调试这些插件：${picked.filter((row) => row.status === "ok").map((row) => row.name).join("、")}。只讨论沙盒副本，不要当成已经上传到主机。\n${text}` }),
+        body: JSON.stringify({
+          message: `IT 沙盒里正在测这些插件：${names}。只讨论沙盒副本，不要当成已经上传到主机。\n${text}`,
+        }),
       });
-      const data = (await response.json().catch(() => ({}))) as { message?: string; reply?: { text?: string } };
-      if (!response.ok) throw new Error(data.message || "Agent 没有返回");
-      const reply = data.reply?.text || "（没有返回内容）";
-      lines.push({ who: "ai", text: reply });
-      aiReplied = true;
-      if (finishBtn) finishBtn.disabled = false;
+      const data = (await response.json().catch(() => ({}))) as { message?: string; answer?: string; provider?: { used?: boolean } };
+      if (!response.ok) throw new Error(data.message || "IT 没有返回");
+      if (!data.provider?.used) {
+        lines.push({ who: "sys", text: "IT 的模型这次没有调用。这条没有当成模型结论。" });
+      } else {
+        lines.push({ who: "ai", text: data.answer || "（没有返回内容）" });
+      }
     } catch (error) {
-      lines.push({ who: "sys", text: `Agent 暂时不可用：${(error as Error).message}` });
+      lines.push({ who: "sys", text: `IT 暂时不可用：${(error as Error).message}` });
     }
     renderLog();
+  }
+
+  function bindDrop(target: HTMLElement | null) {
+    target?.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      target.classList.add("is-over");
+    });
+    target?.addEventListener("dragleave", () => target.classList.remove("is-over"));
+    target?.addEventListener("drop", (event) => {
+      event.preventDefault();
+      target.classList.remove("is-over");
+      addPlugin(event.dataTransfer?.getData("text/plain") || "");
+    });
   }
 
   const me = await fetch("/api/v1/auth/me", { credentials: "same-origin" });
   const who = me.ok ? ((await me.json()) as { user?: { role?: string } }) : null;
   const owner = who?.user?.role === "owner";
   if (gate) gate.hidden = owner;
-  if (!owner && gate) gate.textContent = "只有管理员能打开 IT 沙盒。";
+  if (!owner && gate) gate.textContent = "只有管理员能打开 IT 工作台。";
   document.querySelectorAll<HTMLElement>("[data-it-tools]").forEach((panel) => {
     panel.hidden = !owner;
   });
   if (owner) setup();
 
   function setup() {
-  renderTray();
-  deptSel?.addEventListener("change", () => {
-    if (!installing && !opened) dept = deptSel.value;
-  });
-
-  tray?.addEventListener("dragstart", (event) => {
-    const card = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
-    if (!card || installing || opened) return;
-    event.dataTransfer?.setData("text/plain", card.dataset.key || "");
-  });
-  tray?.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLElement>("[data-it-add]");
-    if (!button) return;
-    addPlugin(button.dataset.itAdd || "");
-  });
-  drop?.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    drop.classList.add("is-over");
-  });
-  drop?.addEventListener("dragleave", () => drop.classList.remove("is-over"));
-  drop?.addEventListener("drop", (event) => {
-    event.preventDefault();
-    drop.classList.remove("is-over");
-    addPlugin(event.dataTransfer?.getData("text/plain") || "");
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-it-pane]").forEach((button) => {
-    button.addEventListener("click", () => showPane(button.dataset.itPane || "agent"));
-  });
-  qs<HTMLButtonElement>("[data-it-send]")?.addEventListener("click", () => void send());
-  input?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void send();
-    }
-  });
-  finishBtn?.addEventListener("click", () => {
-    if (!aiReplied || finished) return;
-    finished = true;
-    finishBtn.disabled = true;
-    if (input) input.disabled = true;
-    lines.push({ who: "sys", text: "这次调试结束。插件仍只在 IT 沙盒里，没有上传到主机。" });
+    renderTray();
+    renderPicked();
     renderLog();
-  });
-
-  qs<HTMLFormElement>("[data-it-mcp]")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const data = new FormData(form);
-    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
-    const code = String(data.get("code") || "");
-    const result = submitter?.value === "dial"
-      ? await post("/api/it/mcp/dial", { code })
-      : await post("/api/it/mcp", { code, name: String(data.get("name") || ""), url: String(data.get("url") || "") });
-    say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
-  });
+    tray?.addEventListener("dragstart", (event) => {
+      const card = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
+      if (!card || installing) return;
+      event.dataTransfer?.setData("text/plain", card.dataset.key || "");
+    });
+    tray?.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>("[data-it-add]");
+      if (!button) return;
+      addPlugin(button.dataset.itAdd || "");
+    });
+    bindDrop(drop);
+    bindDrop(desk);
+    document.querySelectorAll<HTMLButtonElement>("[data-it-pane]").forEach((button) => {
+      button.addEventListener("click", () => showPane(button.dataset.itPane || "agent"));
+    });
+    qs<HTMLButtonElement>("[data-it-send]")?.addEventListener("click", () => void send());
+    qs<HTMLButtonElement>("[data-it-logs]")?.addEventListener("click", () => void loadLogs());
+    input?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void send();
+      }
+    });
+    qs<HTMLFormElement>("[data-it-mcp]")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget as HTMLFormElement;
+      const data = new FormData(form);
+      const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+      const code = String(data.get("code") || "");
+      const result = submitter?.value === "dial"
+        ? await post("/api/it/mcp/dial", { code })
+        : await post("/api/it/mcp", { code, name: String(data.get("name") || ""), url: String(data.get("url") || "") });
+      say(result.ok ? `${result.message} ${result.extra}`.trim() : result.message);
+    });
   }
 </script>

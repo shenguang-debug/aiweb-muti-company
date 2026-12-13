@@ -2633,6 +2633,8 @@ html[data-dept="delivery"] .agents .agent-item:not([data-side-agent="delivery"])
   align-content: start;
   gap: 8px;
 }
+.it-drop.is-over,
+.it-desk.is-over { outline: 2px dashed #1c6b52; outline-offset: 4px; }
 .it-drop.is-over { border-color: #1c6b52; background: #e7f2eb; }
 .it-progress { display: grid; gap: 8px; }
 .it-step { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
