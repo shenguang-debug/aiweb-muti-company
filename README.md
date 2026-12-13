@@ -54,7 +54,13 @@
 powershell -ExecutionPolicy Bypass -File scripts/start-all.ps1
 ```
 
-然后打开 `http://127.0.0.1:4310`。
+然后打开 `http://127.0.0.1:4310`。要给同一 WiFi 的另一台电脑用，在仓库根目录执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/lan.ps1
+```
+
+这一行会抓当前 WiFi 地址。服务没开时会启动，并把局域网地址复制到剪贴板，形如 `http://192.168.x.x:4310`。地址随这次联网变化，以终端打印的那一行为准。
 
 示范账号密码都是 `123456`。
 

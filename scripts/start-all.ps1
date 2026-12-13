@@ -24,7 +24,8 @@ if (-not $kernelUp) {
 
 $webUp = netstat -ano | Select-String "127.0.0.1:4310\s+.*LISTENING"
 if ($webUp) {
-  Write-Output "http://127.0.0.1:4310 已经在监听。若要改用本目录，先停掉原来的进程。"
+  & (Join-Path $PSScriptRoot "lan.ps1") -PrintOnly
+  Write-Output "服务已经在监听。若要改用本目录，先停掉原来的进程。"
   exit 0
 }
 

@@ -20,7 +20,7 @@ import { all, get, run } from "./db.ts";
 import { AppError, isAppError } from "./errors.ts";
 import { listSandbox, officeFile, rollbackSandbox, saveSandbox } from "./file-mirror.ts";
 import { createMirror, currentPointer, diffLines, readAuthorizedFile, restoreVersion, saveProposal, writeback } from "./files.ts";
-import { assertLoopbackHost } from "./host.ts";
+import { assertBindHost, isPrivateIpv4, lanIpv4 } from "./host.ts";
 import {
   decideKernelRequest,
   decideRequest,
@@ -70,7 +70,7 @@ function dummyPasswordHash(): string {
 }
 
 export function createApiServer(options: ServerOptions): http.Server {
-  assertLoopbackHost(options.host);
+  assertBindHost(options.host);
   return http.createServer((req, res) => {
     void handle(req, res, options).catch((error: unknown) => {
       if (isAppError(error)) {
@@ -83,11 +83,25 @@ export function createApiServer(options: ServerOptions): http.Server {
   });
 }
 
-export function listen(server: http.Server, host: string, port = 0): Promise<number> {
-  assertLoopbackHost(host);
+export async function listen(server: http.Server, host: string, port = 0): Promise<number> {
+  const bound = await bind(server, host, port);
+  if (host === "127.0.0.1" || host === "::1") {
+    const lan = lanIpv4();
+    if (lan) await bindLan(server, lan, bound);
+  }
+  return bound;
+}
+
+function bind(server: http.Server, host: string, port: number): Promise<number> {
+  assertBindHost(host);
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
+    const onError = (error: Error) => {
+      server.off("error", onError);
+      reject(error);
+    };
+    server.once("error", onError);
     server.listen(port, host, () => {
+      server.off("error", onError);
       const address = server.address();
       if (!address || typeof address === "string") {
         reject(new Error("端口绑定失败"));
@@ -96,6 +110,20 @@ export function listen(server: http.Server, host: string, port = 0): Promise<num
       resolve(address.port);
     });
   });
+}
+
+async function bindLan(server: http.Server, lan: string, port: number): Promise<void> {
+  const extra = http.createServer();
+  for (const listener of server.listeners("request")) {
+    extra.on("request", listener as (req: http.IncomingMessage, res: http.ServerResponse) => void);
+  }
+  try {
+    await bind(extra, lan, port);
+    console.log(`http://${lan}:${port}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "绑定失败";
+    console.error(`局域网 ${lan} 未监听：${message}`);
+  }
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, options: ServerOptions): Promise<void> {
@@ -150,7 +178,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     return;
   }
   if (url.pathname === "/api/sandbox/office" && req.method === "GET") {
-    if (!loopbackPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+    if (!localPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
     const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
     const packed = officeFile(mirrorRoot, String(url.searchParams.get("box") ?? ""), String(url.searchParams.get("id") ?? ""));
     res.writeHead(200, {
@@ -162,7 +190,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     return;
   }
   if (url.pathname === "/api/sandbox/mirror") {
-    if (!loopbackPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+    if (!localPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
     const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
     if (req.method === "GET") {
       send(res, 200, { files: listSandbox(mirrorRoot, String(url.searchParams.get("box") ?? "")) }, req, options);
@@ -789,9 +817,11 @@ function proxyKernel(req: http.IncomingMessage, res: http.ServerResponse): Promi
   });
 }
 
-function loopbackPeer(req: http.IncomingMessage): boolean {
+function localPeer(req: http.IncomingMessage): boolean {
   const address = req.socket.remoteAddress ?? "";
-  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+  if (address === "::1" || address === "127.0.0.1") return true;
+  const v4 = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
+  return v4 === "127.0.0.1" || isPrivateIpv4(v4);
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown, req: http.IncomingMessage, options: ServerOptions): void {

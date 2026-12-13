@@ -5,12 +5,12 @@ import { databasePath, migrate, openDatabase } from "./db.ts";
 import { createApiServer, listen } from "./http.ts";
 import { corsOrigins, findRepoRoot, loadPorts } from "./root.ts";
 import { seed } from "./seed.ts";
-import { assertLoopbackHost } from "./host.ts";
+import { assertBindHost } from "./host.ts";
 
 const root = findRepoRoot();
 const ports = loadPorts(root);
 const host = process.env.HOST ?? ports.host;
-assertLoopbackHost(host);
+assertBindHost(host);
 const port = Number(process.env.PORT ?? ports.port);
 const ttlSeconds = Number(process.env.SESSION_TTL_SECONDS ?? 28800);
 const file = databasePath(root);

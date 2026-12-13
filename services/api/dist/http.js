@@ -16,7 +16,7 @@ import { all, get, run } from "./db.js";
 import { AppError, isAppError } from "./errors.js";
 import { listSandbox, officeFile, rollbackSandbox, saveSandbox } from "./file-mirror.js";
 import { createMirror, currentPointer, diffLines, readAuthorizedFile, restoreVersion, saveProposal, writeback } from "./files.js";
-import { assertLoopbackHost } from "./host.js";
+import { assertBindHost, isPrivateIpv4, lanIpv4 } from "./host.js";
 import { decideKernelRequest, decideRequest, listGrants, listGrantsForAdmin, listQueue, listQueueForKernel, listSubjects, revokeGrant, revokeGrantForAdmin, submitCompanyIndex, submitGrantRequest, submitKernelCompanyIndex, submitKernelGrantRequest, } from "./access.js";
 import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./catalog.js";
 import { USER } from "./fixtures.js";
@@ -38,7 +38,7 @@ function dummyPasswordHash() {
     return dummyHash;
 }
 export function createApiServer(options) {
-    assertLoopbackHost(options.host);
+    assertBindHost(options.host);
     return http.createServer((req, res) => {
         void handle(req, res, options).catch((error) => {
             if (isAppError(error)) {
@@ -50,11 +50,25 @@ export function createApiServer(options) {
         });
     });
 }
-export function listen(server, host, port = 0) {
-    assertLoopbackHost(host);
+export async function listen(server, host, port = 0) {
+    const bound = await bind(server, host, port);
+    if (host === "127.0.0.1" || host === "::1") {
+        const lan = lanIpv4();
+        if (lan)
+            await bindLan(server, lan, bound);
+    }
+    return bound;
+}
+function bind(server, host, port) {
+    assertBindHost(host);
     return new Promise((resolve, reject) => {
-        server.once("error", reject);
+        const onError = (error) => {
+            server.off("error", onError);
+            reject(error);
+        };
+        server.once("error", onError);
         server.listen(port, host, () => {
+            server.off("error", onError);
             const address = server.address();
             if (!address || typeof address === "string") {
                 reject(new Error("端口绑定失败"));
@@ -63,6 +77,20 @@ export function listen(server, host, port = 0) {
             resolve(address.port);
         });
     });
+}
+async function bindLan(server, lan, port) {
+    const extra = http.createServer();
+    for (const listener of server.listeners("request")) {
+        extra.on("request", listener);
+    }
+    try {
+        await bind(extra, lan, port);
+        console.log(`http://${lan}:${port}`);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : "绑定失败";
+        console.error(`局域网 ${lan} 未监听：${message}`);
+    }
 }
 async function handle(req, res, options) {
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
@@ -116,8 +144,8 @@ async function handle(req, res, options) {
         return;
     }
     if (url.pathname === "/api/sandbox/office" && req.method === "GET") {
-        if (!loopbackPeer(req))
-            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+        if (!localPeer(req))
+            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
         const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
         const packed = officeFile(mirrorRoot, String(url.searchParams.get("box") ?? ""), String(url.searchParams.get("id") ?? ""));
         res.writeHead(200, {
@@ -129,8 +157,8 @@ async function handle(req, res, options) {
         return;
     }
     if (url.pathname === "/api/sandbox/mirror") {
-        if (!loopbackPeer(req))
-            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机");
+        if (!localPeer(req))
+            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
         const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
         if (req.method === "GET") {
             send(res, 200, { files: listSandbox(mirrorRoot, String(url.searchParams.get("box") ?? "")) }, req, options);
@@ -777,9 +805,12 @@ function proxyKernel(req, res) {
         req.pipe(proxy);
     });
 }
-function loopbackPeer(req) {
+function localPeer(req) {
     const address = req.socket.remoteAddress ?? "";
-    return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+    if (address === "::1" || address === "127.0.0.1")
+        return true;
+    const v4 = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
+    return v4 === "127.0.0.1" || isPrivateIpv4(v4);
 }
 function send(res, status, body, req, options) {
     applyCors(req, res, options.corsOrigins);
