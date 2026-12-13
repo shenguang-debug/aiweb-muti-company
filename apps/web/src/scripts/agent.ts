@@ -224,13 +224,16 @@ async function send() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
     const reply = data.reply || {};
+    const chips = [...(reply.chips || [])];
+    if (data.cache?.hit) chips.push(`缓存命中 · ${Math.round(data.latencyMs || 0)} ms`);
+    else if (data.knowledge?.queried) chips.push(data.knowledge.hits ? `知识库 ${data.knowledge.hits} 条` : '知识库未命中');
     const msg: Message = {
       id: uid('m'),
       agentId: id,
       role: 'agent',
       at: Date.now(),
-      text: reply.text || '（没有返回内容）',
-      chips: reply.chips,
+      text: reply.text || data.answer || '（没有返回内容）',
+      chips: chips.length ? chips : undefined,
       card: reply.card as Message['card'],
       orderId: reply.order_id,
     };

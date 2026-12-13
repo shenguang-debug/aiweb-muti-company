@@ -11,6 +11,8 @@ pub struct ChatOut {
     pub text: String,
     pub ms: f64,
     pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 pub fn resolve_key(cfg: &ProviderConfig) -> String {
@@ -41,7 +43,11 @@ pub fn chat(cfg: &ProviderConfig, system: &str, user: &str) -> Result<ChatOut, S
     }
     let started = Instant::now();
     let timeout = Duration::from_millis(cfg.timeout_ms.clamp(2000, 120_000));
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(timeout)
+        .timeout(timeout)
+        .build();
     let ollama = is_ollama(cfg);
     let (url, body) = if ollama {
         (
@@ -96,11 +102,31 @@ pub fn chat(cfg: &ProviderConfig, system: &str, user: &str) -> Result<ChatOut, S
     if text.is_empty() {
         return Err("供应商返回空内容".into());
     }
+    let (input_tokens, output_tokens) = if ollama {
+        (
+            json_u64(&v["prompt_eval_count"]),
+            json_u64(&v["eval_count"]),
+        )
+    } else {
+        (
+            json_u64(&v["usage"]["prompt_tokens"]),
+            json_u64(&v["usage"]["completion_tokens"]),
+        )
+    };
     Ok(ChatOut {
         text,
         ms: (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
         model: cfg.model.clone(),
+        input_tokens,
+        output_tokens,
     })
+}
+
+fn json_u64(value: &Value) -> u64 {
+    value
+        .as_u64()
+        .or_else(|| value.as_f64().map(|n| n.max(0.0) as u64))
+        .unwrap_or(0)
 }
 
 /// 按地址和密钥读取模型清单。Ollama 读 `/api/tags`，其余按 OpenAI 兼容的 `/models`。

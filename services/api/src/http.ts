@@ -41,7 +41,7 @@ import { baseline, kernelDepartmentId, listCatalog, setPluginEnabled } from "./c
 import { USER } from "./fixtures.ts";
 import { queryForActor, queryForDepartment } from "./retrieval.ts";
 import { libraryFor } from "./vector-library.ts";
-import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listPluginSandbox, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
+import { applyMemoryScreen, dialMcp, judgeFinal, kernelCaller, listOps, listPluginSandbox, listRounds, mergeDepartmentMemory, openFinalRound, publishPlugin, registerMcp, reviewDepartmentMemory, sandboxRoster, submitFeedback, testPluginSandbox, type OpsCaller } from "./ops.ts";
 import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall } from "./tool-route.ts";
 import { searchKnowledge } from "./knowledge.ts";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.ts";
@@ -141,6 +141,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     const handoff = /^\/api\/v1\/agents\/([^/]+)\/handoff$/.exec(pathname);
     if (req.method === "POST" && handoff) {
       await proxyGuardedHandoff(req, res, decodeURIComponent(handoff[1]));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/api/v1/studio/agents/it/chat") {
+      await proxyItChat(req, res, options);
       return;
     }
     await proxyKernel(req, res);
@@ -826,6 +830,97 @@ async function proxyGuardedHandoff(req: http.IncomingMessage, res: http.ServerRe
       resolve();
     });
     proxy.end(raw);
+  });
+}
+
+async function proxyItChat(req: http.IncomingMessage, res: http.ServerResponse, options: ServerOptions): Promise<void> {
+  const raw = await readRaw(req);
+  const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+  const who = await kernelRole(cookie);
+  let body = raw;
+  let copies: Array<{ copy: string; dept: string; plugin: string; executed: false; published: false }> = [];
+  if (who?.role === "owner") {
+    let parsed: { message?: unknown } | null = null;
+    try {
+      const value = JSON.parse(raw.toString("utf8")) as unknown;
+      if (value && typeof value === "object" && !Array.isArray(value)) parsed = value as { message?: unknown };
+    } catch {
+      parsed = null;
+    }
+    if (parsed) {
+      try {
+        const text = typeof parsed.message === "string" ? parsed.message : "";
+        const stripped = text.replace(/^IT 沙盒里的副本：[^\n]*\n?/, "");
+        const listed = listPluginSandbox(options.db, kernelCaller(true, "", "管理员"), options.dataRoot);
+        copies = listed.copies.map((copy) => ({
+          copy: copy.copy,
+          dept: copy.dept,
+          plugin: copy.plugin,
+          executed: false as const,
+          published: false as const,
+        }));
+        parsed.message = `${sandboxRoster(listed.copies)}\n${stripped}`;
+        body = Buffer.from(JSON.stringify(parsed));
+      } catch {
+        if (!res.headersSent) {
+          res.writeHead(503, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+          res.end(JSON.stringify({ error: "sandbox_roster", message: "沙盒名单没有读出来。这次没有调用 IT。" }));
+        }
+        return;
+      }
+    }
+  }
+  const upstream = await forwardKernel(req, body);
+  if (!upstream) {
+    if (!res.headersSent) {
+      res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+    }
+    return;
+  }
+  const type = String(upstream.headers["content-type"] ?? "");
+  if (type.includes("json")) {
+    try {
+      const payload = JSON.parse(upstream.body.toString("utf8")) as Record<string, unknown>;
+      payload.sandbox = { injected: who?.role === "owner", copies };
+      const out = Buffer.from(JSON.stringify(payload));
+      const headers = { ...upstream.headers, "content-length": String(out.length) };
+      delete headers["transfer-encoding"];
+      res.writeHead(upstream.status, headers);
+      res.end(out);
+      return;
+    } catch {
+      /* 内核没有返回 JSON 时原样送回。 */
+    }
+  }
+  res.writeHead(upstream.status, upstream.headers);
+  res.end(upstream.body);
+}
+
+function forwardKernel(
+  req: http.IncomingMessage,
+  body: Buffer,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer } | null> {
+  return new Promise((resolve) => {
+    const headers = { ...req.headers, "content-length": String(body.length) };
+    delete headers.connection;
+    delete headers["transfer-encoding"];
+    const proxy = http.request(
+      { host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers },
+      (upstream) => {
+        const chunks: Buffer[] = [];
+        upstream.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        upstream.on("end", () => {
+          resolve({
+            status: upstream.statusCode ?? 502,
+            headers: upstream.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    proxy.on("error", () => resolve(null));
+    proxy.end(body);
   });
 }
 

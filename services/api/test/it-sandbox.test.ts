@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { USER } from "../src/fixtures.ts";
-import { kernelCaller, listPluginSandbox, testPluginSandbox } from "../src/ops.ts";
+import { kernelCaller, listPluginSandbox, sandboxRoster, testPluginSandbox } from "../src/ops.ts";
 import { startHarness } from "./harness.ts";
 
 test("plugin sandbox keeps a copy and does not execute the plugin", async () => {
@@ -23,6 +23,9 @@ test("plugin sandbox keeps a copy and does not execute the plugin", async () => 
     const listed = listPluginSandbox(harness.db, owner, harness.dataRoot);
     assert.equal(listed.copies.some((copy) => copy.plugin === "text" && copy.dept === "cs" && copy.executed === false), true);
     assert.throws(() => listPluginSandbox(harness.db, staff, harness.dataRoot));
+    assert.match(sandboxRoster([]), /查询成功，结果为空/);
+    assert.match(sandboxRoster([saved]), /it-cs-text\.txt/);
+    assert.match(sandboxRoster([saved]), /未执行/);
   } finally {
     if (previous === undefined) delete process.env.SANDBOX_MIRROR_ENGINE;
     else process.env.SANDBOX_MIRROR_ENGINE = previous;

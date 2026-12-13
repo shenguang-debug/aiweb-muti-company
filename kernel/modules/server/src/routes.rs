@@ -973,6 +973,30 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
             );
         }
     }
+    if action == api::Action::Chat && req.header("authorization").is_none() {
+        let info = current_login(req, ctx).expect("上面已经确认过登录");
+        let role = match info.role {
+            LoginRole::Owner => "owner",
+            LoginRole::Employee => "employee",
+            LoginRole::Customer => "customer",
+        };
+        let response = agent_chat_as(
+            id,
+            req,
+            ctx,
+            Some(ChatActor {
+                role: role.into(),
+                name: info.name.clone(),
+                staff_id: info.staff_id.clone(),
+                customer_id: info.customer_id.clone(),
+                dept_id: info.dept_id.clone(),
+                dept_name: info.dept_name.clone(),
+            }),
+            true,
+            None,
+        );
+        return with_reply_alias(response);
+    }
     let auth = req.header("authorization");
     let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let result = api::api_response(store.state_mut(), id, action, &body, auth);
@@ -983,6 +1007,27 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
         }
     }
     Response::json(result.status, &result.body)
+}
+
+fn with_reply_alias(response: Response) -> Response {
+    if response.status != 200 {
+        return response;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(&response.body) else {
+        return response;
+    };
+    if value.get("reply").is_some() {
+        return response;
+    }
+    let answer = value.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    value["reply"] = json!({
+        "text": answer,
+        "chips": [],
+        "handoff": Value::Null,
+        "order_id": Value::Null,
+        "card": Value::Null,
+    });
+    Response::json(200, &value)
 }
 
 /// 部门当前能看到的订单：管理员看全部；员工只看流程当前阶段属于自己部门的订单。
@@ -1896,6 +1941,7 @@ struct PromptParts {
     memory: String,
     business: String,
     dropped_history: bool,
+    trimmed: bool,
 }
 
 fn pack_context(parts: &PromptParts) -> String {
@@ -1928,21 +1974,25 @@ fn shrink_context(parts: &mut PromptParts) -> bool {
         parts.history = lines[1..].join("\n");
         parts.history.push('\n');
         parts.dropped_history = true;
+        parts.trimmed = true;
         return true;
     }
     let knowledge = parts.knowledge.chars().count();
     if knowledge > 400 {
         parts.knowledge = clip(&parts.knowledge, knowledge * 2 / 3);
+        parts.trimmed = true;
         return true;
     }
     let memory = parts.memory.chars().count();
     if memory > 200 {
         parts.memory = clip(&parts.memory, memory / 2);
+        parts.trimmed = true;
         return true;
     }
     let business = parts.business.chars().count();
     if business > 400 {
         parts.business = clip(&parts.business, business * 2 / 3);
+        parts.trimmed = true;
         return true;
     }
     false
@@ -1983,12 +2033,42 @@ fn tool_result_empty(t: &tool_run::ToolRun) -> bool {
     false
 }
 
+fn explain_empty_tools(tools: &mut [tool_run::ToolRun]) {
+    for tool in tools {
+        if tool.ok && tool_result_empty(tool) {
+            tool.body = "查询成功，结果为空。".into();
+        }
+    }
+}
+
+fn spoken(out: prov::ChatOut, context_tokens: usize) -> (String, bool, String, u64, u64, &'static str) {
+    let output_tokens = if out.output_tokens > 0 {
+        out.output_tokens
+    } else {
+        crate::tokenizer::count(&out.text) as u64
+    };
+    let source = if out.input_tokens > 0 || out.output_tokens > 0 {
+        "provider"
+    } else {
+        "tokenizer"
+    };
+    let input_tokens = if out.input_tokens > 0 { out.input_tokens } else { context_tokens as u64 };
+    (out.text, true, String::new(), input_tokens, output_tokens, source)
+}
+
+fn skill_stop(message: &str) -> Response {
+    Response::json(
+        503,
+        &json!({"error":"skill_deploy","message": message}),
+    )
+}
+
 fn build_system(
     agent: &ma_studio::AgentSpec,
     context: &str,
     tools: &[tool_run::ToolRun],
     skills_dir: &Path,
-) -> String {
+) -> Result<String, String> {
     let mut s = String::new();
     s.push_str(agent.system_prompt.trim());
     if !agent.rules.is_empty() {
@@ -2000,14 +2080,7 @@ fn build_system(
     if !agent.skills.is_empty() {
         s.push_str("\n【技能】\n每个技能先读本地 SKILL.md，再按里面的步骤执行。\n");
         for k in agent.skills.iter().filter(|k| k.enabled) {
-            let body = if let Some(rel) = k.config.trim().strip_prefix("file:") {
-                match std::fs::read_to_string(skills_dir.join(rel.trim())) {
-                    Ok(text) => text,
-                    Err(_) => format!("（本地技能文件缺失：{}）", rel.trim()),
-                }
-            } else {
-                k.config.clone()
-            };
+            let body = crate::skills::read_config(skills_dir, &k.config)?;
             s.push_str(&format!("\n## 技能 {}\n{}\n", k.name, clip(&body, 12000)));
         }
     }
@@ -2023,8 +2096,8 @@ fn build_system(
             s.push_str(&format!("- {}：{}\n", t.name, clip(&t.body, 1200)));
         }
     }
-    s.push_str("\n回答要求：结论先行；只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。");
-    s
+    s.push_str("\n回答要求：结论先行，篇幅短一些，避免说到一半被截断。只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。知识库写明没有命中时，不要补参数。工具写明查询成功且结果为空时，就回答没有查到，不要补一条记录。");
+    Ok(s)
 }
 
 /// 对话发起人（留档用）：管理员自测 / 员工 / 访客。
@@ -2083,6 +2156,17 @@ pub(crate) fn fmt_day(ms: i64) -> String {
 }
 
 /// 把这个客户名下的订单压成几行，作为客户对话的业务数据。
+fn greeting_leaks_order(answer: &str) -> bool {
+    answer.contains('套') || answer.contains("交期") || answer.contains("待付款") || answer.contains("202")
+}
+
+fn asks_about_orders(message: &str) -> bool {
+    const MARKS: [&str; 12] = [
+        "订单", "交期", "进度", "付款", "金额", "账单", "套数", "尾款", "定金", "到货", "缺料", "发运",
+    ];
+    MARKS.iter().any(|mark| message.contains(mark))
+}
+
 fn customer_orders_block(ctx: &Ctx, customer: &str) -> String {
     let rows = ctx.appdb.bills(None).unwrap_or_default();
     if !rows.is_empty() {
@@ -2165,18 +2249,161 @@ fn agent_chat_as(
         (agent, kbs, st.dir().join("vector"))
     };
 
+    let skills_dir = ctx.var_dir.join("skills");
+    if let Err(message) = crate::skills::request_error(std::slice::from_ref(&agent), &skills_dir) {
+        return skill_stop(&message);
+    }
+
     let started = std::time::Instant::now();
+    let budget = crate::tokenizer::budget(&agent.provider.model);
+    let reserve = agent.provider.max_tokens.max(512) as usize;
+    let message_chars = message.chars().count();
+    // 字数已经超过 token 预算时不再做分词，避免超长消息把这一步拖死。
+    let message_tokens = if message_chars > budget {
+        message_chars
+    } else {
+        crate::tokenizer::count(&message)
+    };
+    if message_chars > budget || message_tokens.saturating_add(reserve) > budget {
+        let latency_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+        let (answer_hits, answer_misses) = {
+            let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+            stats.context_tokens = message_tokens as u64;
+            stats.context_limit = budget as u64;
+            stats.latency_ms = latency_ms.round() as u64;
+            (stats.answer_hits, stats.answer_misses)
+        };
+        let lookups = answer_hits + answer_misses;
+        let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+        let action = if message_chars > budget {
+            "这条消息的字数已经超过模型 token 预算。这次没有分词、没有检索，也没有调用模型。"
+        } else {
+            "这条消息本身就超过模型预算。这次没有检索，也没有调用模型。"
+        };
+        return Response::json(
+            200,
+            &json!({
+                "object": "agent.chat",
+                "agent": id,
+                "answer": action,
+                "provider": {
+                    "used": false,
+                    "vendor": agent.provider.vendor,
+                    "model": agent.provider.model,
+                    "error": action,
+                },
+                "sources": [],
+                "contextChars": 0,
+                "memory": { "longTermChars": 0, "historyChars": 0 },
+                "tools": [],
+                "routing": { "tools": [] },
+                "contextTokens": message_tokens,
+                "tokenBudget": budget,
+                "contextTrimmed": false,
+                "toolsDropped": false,
+                "contextOverflow": true,
+                "contextAction": action,
+                "usage": {
+                    "inputTokens": message_tokens,
+                    "outputTokens": 0,
+                    "source": if message_chars > budget { "chars" } else { "tokenizer" },
+                },
+                "cache": {
+                    "hit": false,
+                    "eligible": false,
+                    "answerHits": answer_hits,
+                    "answerMisses": answer_misses,
+                    "hitRate": hit_rate,
+                },
+                "latencyMs": latency_ms,
+            }),
+        );
+    }
+    let preview = crate::routing::plan(&message, &agent.tools, allow_orders);
+    let factual = preview.tools.iter().any(|tool| crate::answer_cache::factual_tool(tool));
+    if !crate::answer_cache::operational(&message) && !factual {
+        if let Some(hit) = ctx
+            .answer_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(id, &message)
+        {
+            let latency_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+            let (answer_hits, answer_misses) = {
+                let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+                stats.answer_hits += 1;
+                stats.latency_ms = latency_ms.round() as u64;
+                (stats.answer_hits, stats.answer_misses)
+            };
+            let lookups = answer_hits + answer_misses;
+            let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+            return Response::json(
+                200,
+                &json!({
+                    "object": "agent.chat",
+                    "agent": id,
+                    "answer": hit,
+                    "provider": {
+                        "used": true,
+                        "vendor": agent.provider.vendor,
+                        "model": agent.provider.model,
+                        "error": "",
+                    },
+                    "sources": [],
+                    "contextChars": 0,
+                    "memory": { "longTermChars": 0, "historyChars": 0 },
+                    "tools": [],
+                    "routing": preview,
+                    "contextTokens": 0,
+                    "tokenBudget": budget,
+                    "contextTrimmed": false,
+                    "toolsDropped": false,
+                    "contextOverflow": false,
+                    "contextAction": "命中答案缓存。",
+                    "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                    "cache": {
+                        "hit": true,
+                        "eligible": true,
+                        "answerHits": answer_hits,
+                        "answerMisses": answer_misses,
+                        "hitRate": hit_rate,
+                    },
+                    "knowledge": {
+                        "queried": false,
+                        "hits": 0,
+                        "unavailable": false,
+                        "note": "命中本部门刚才的同类回答，没有再次检索知识库，也没有调用模型。",
+                    },
+                    "latencyMs": latency_ms,
+                }),
+            );
+        }
+    }
     let store = ma_studio::VectorStore::new(vector_dir.clone());
     let mut hits = Vec::new();
+    let mut knowledge_unavailable = false;
     for kb in &kbs {
-        if let Ok(mut h) = store.search(kb, &message, agent.context.top_k, true) {
-            hits.append(&mut h);
+        match store.search(kb, &message, agent.context.top_k, true) {
+            Ok(mut found) => hits.append(&mut found),
+            Err(_) => knowledge_unavailable = true,
         }
     }
     hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     hits.retain(|h| h.score > 0.01);
     hits.truncate(agent.context.top_k.clamp(1, 8));
+    let knowledge_note = if hits.is_empty() && knowledge_unavailable {
+        "【知识库调取】向量没有在 2 秒内返回，这次不引用知识库。不要把没检索到的数字写成产品参数、成本、报价或验收标准。数值未确认。".to_string()
+    } else if hits.is_empty() {
+        "【知识库调取】没有命中。不要把没检索到的数字写成产品参数、成本、报价或验收标准。数值未确认。".to_string()
+    } else {
+        format!(
+            "【知识库调取】命中 {} 条。参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。",
+            hits.len()
+        )
+    };
     let mut context = String::new();
+    context.push_str(&knowledge_note);
+    context.push('\n');
     for h in &hits {
         if context.chars().count() >= agent.context.max_chars {
             break;
@@ -2188,7 +2415,7 @@ fn agent_chat_as(
     }
 
     let state = ctx.store.lock().unwrap_or_else(|e| e.into_inner()).state().clone();
-    let route = crate::routing::plan(&message, &agent.tools, allow_orders);
+    let route = preview;
     let mut tool_results = Vec::new();
     let mut http_tools = Vec::new();
     for tool in agent
@@ -2225,8 +2452,7 @@ fn agent_chat_as(
         }
     }
     tool_results.append(&mut http_runs);
-    // 没查到东西的工具结果不注入提示词，避免“空结果”干扰模型
-    tool_results.retain(|t| !tool_result_empty(t));
+    explain_empty_tools(&mut tool_results);
 
     let owner_key = actor.as_ref().and_then(owner_key_of);
     let mem_vec = if owner_key.is_some() {
@@ -2241,6 +2467,7 @@ fn agent_chat_as(
         memory: String::new(),
         business: String::new(),
         dropped_history: false,
+        trimmed: false,
     };
     let mut mem_chars = 0usize;
     let mut hist_chars = 0usize;
@@ -2260,16 +2487,21 @@ fn agent_chat_as(
 
     const CONTEXT_LIMIT_CHARS: usize = 256 * 1024;
     while pack_context(&parts).chars().count() > CONTEXT_LIMIT_CHARS && shrink_context(&mut parts) {}
-    let skills_dir = ctx.var_dir.join("skills");
-    let budget = crate::tokenizer::budget(&agent.provider.model);
-    let reserve = agent.provider.max_tokens.max(512) as usize;
     let mut prompt_tools: Vec<tool_run::ToolRun> = tool_results.clone();
     let mut context = pack_context(&parts);
-    let mut system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+    let mut system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+        Ok(text) => text,
+        Err(message) => return skill_stop(&message),
+    };
     let mut context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
+    let mut tools_dropped = false;
     if context_tokens + reserve > budget {
         prompt_tools.clear();
-        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+        tools_dropped = true;
+        system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+            Ok(text) => text,
+            Err(message) => return skill_stop(&message),
+        };
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
     for _ in 0..12 {
@@ -2280,13 +2512,38 @@ fn agent_chat_as(
             break;
         }
         context = pack_context(&parts);
-        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+        system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+            Ok(text) => text,
+            Err(message) => return skill_stop(&message),
+        };
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
-    let cacheable = !crate::answer_cache::operational(&message)
+    let overflow = context_tokens + reserve > budget;
+    let context_action = if overflow {
+        "上下文超过预算。已经去掉更早的对话，并缩短知识片段、记忆和业务数据，仍然放不下。这次没有调用模型。"
+    } else if parts.trimmed && tools_dropped {
+        "工具结果和更早的对话没有全部放进这次上下文，缩短后仍在预算内。"
+    } else if tools_dropped {
+        "工具结果没有放进这次上下文，加上它们会超过预算。"
+    } else if parts.trimmed {
+        "更早的对话或知识片段已缩短，缩短后仍在预算内。"
+    } else {
+        "上下文在预算内。"
+    };
+    let cacheable = !overflow
+        && !crate::answer_cache::operational(&message)
         && tool_results.iter().all(|tool| !crate::answer_cache::factual_tool(&tool.id));
     let mut from_cache = false;
-    let (answer, used, provider_error) = if cacheable {
+    let (answer, used, provider_error, input_tokens, output_tokens, usage_source) = if overflow {
+        (
+            context_action.to_string(),
+            false,
+            context_action.to_string(),
+            context_tokens as u64,
+            0,
+            "none",
+        )
+    } else if cacheable {
         if let Some(hit) = ctx
             .answer_cache
             .lock()
@@ -2295,23 +2552,23 @@ fn agent_chat_as(
         {
             ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_hits += 1;
             from_cache = true;
-            (hit, true, String::new())
+            (hit, true, String::new(), 0, 0, "none")
         } else {
             ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_misses += 1;
             match prov::chat(&agent.provider, &system, &message) {
-                Ok(out) => (out.text, true, String::new()),
+                Ok(out) => spoken(out, context_tokens),
                 Err(e) => {
                     let reply = ma_brain::agent_reply(&state, id, &message);
-                    (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+                    (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e, 0, 0, "none")
                 }
             }
         }
     } else {
         match prov::chat(&agent.provider, &system, &message) {
-            Ok(out) => (out.text, true, String::new()),
+            Ok(out) => spoken(out, context_tokens),
             Err(e) => {
                 let reply = ma_brain::agent_reply(&state, id, &message);
-                (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+                (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e, 0, 0, "none")
             }
         }
     };
@@ -2451,12 +2708,15 @@ fn agent_chat_as(
             .unwrap_or_else(|e| e.into_inner())
             .store(id, &message, &shown_answer);
     }
-    {
+    let (answer_hits, answer_misses) = {
         let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
         stats.context_tokens = context_tokens as u64;
         stats.context_limit = budget as u64;
         stats.latency_ms = latency_ms.round() as u64;
-    }
+        (stats.answer_hits, stats.answer_misses)
+    };
+    let lookups = answer_hits + answer_misses;
+    let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
     Response::json(
         200,
         &json!({
@@ -2479,6 +2739,28 @@ fn agent_chat_as(
             "routing": route,
             "contextTokens": context_tokens,
             "tokenBudget": budget,
+            "contextTrimmed": parts.trimmed,
+            "toolsDropped": tools_dropped,
+            "contextOverflow": overflow,
+            "contextAction": context_action,
+            "usage": {
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens,
+                "source": usage_source,
+            },
+            "cache": {
+                "hit": from_cache,
+                "eligible": cacheable || from_cache,
+                "answerHits": answer_hits,
+                "answerMisses": answer_misses,
+                "hitRate": hit_rate,
+            },
+            "knowledge": {
+                "queried": true,
+                "hits": hits.len(),
+                "unavailable": knowledge_unavailable && hits.is_empty(),
+                "note": knowledge_note,
+            },
             "latencyMs": latency_ms,
         }),
     )
@@ -3771,13 +4053,21 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"forbidden","message":"账号已停用，请联系销售"}),
             );
         };
+        let body = req.json().unwrap_or(Value::Null);
+        let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+        if message.is_empty() {
+            return bad("message 不能为空");
+        }
         let raw_orders = customer_orders_block(ctx, &company);
         let orders_block = if raw_orders.is_empty() {
-            String::new()
-        } else {
+            "这个客户名下没有可查订单。不要编订单号、套数、交期或金额。".to_string()
+        } else if asks_about_orders(&message) {
             format!(
-                "客户「{company}」名下订单（真实数据）：\n{raw_orders}\n客户问进度或交期时，先按上面订单回答：状态、阶段、交期；不要反问订单号。只谈这一家客户的订单。"
+                "客户「{company}」名下订单（真实数据）：\n{raw_orders}\n只在回答进度、交期、付款或到货时使用上面这些行。不要加库里没有的一笔，也不要改交期。"
             )
+        } else {
+            String::new()
         };
         let agent_id = doc
             .agents
@@ -3792,12 +4082,6 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
             );
         };
-        let body = req.json().unwrap_or(Value::Null);
-        let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
-        if message.is_empty() {
-            return bad("message 不能为空");
-        }
         if crate::inbox::is_human(ctx, &customer_id, channel) {
             crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &message);
             return Response::json(200, &json!({
@@ -3805,6 +4089,25 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 "agent": agent_id,
                 "answer": "",
                 "takenOver": true
+            }));
+        }
+        if let Some(reason) = crate::customer_gate::reject(&message) {
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, reason);
+            return Response::json(200, &json!({
+                "object": "agent.chat",
+                "agent": agent_id,
+                "answer": reason,
+                "rejected": true,
+                "provider": { "used": false, "vendor": "", "model": "", "error": "" },
+                "cache": { "hit": false, "eligible": false },
+                "knowledge": {
+                    "queried": false,
+                    "hits": 0,
+                    "unavailable": false,
+                    "note": "与产品无关，没有检索知识库。"
+                },
+                "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                "latencyMs": 0
             }));
         }
         let response = agent_chat_as(
@@ -3823,9 +4126,19 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
             Some(orders_block),
         );
         if response.status == 200 {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&response.body) {
-                let answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("");
-                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, answer);
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&response.body) {
+                let mut answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if crate::customer_gate::is_greeting(&message) && greeting_leaks_order(&answer) {
+                    answer = if message.contains('谢') {
+                        "不客气。选型、询价或订单进度，直接说就行。".to_string()
+                    } else {
+                        "在的。选型、询价或订单进度，直接说就行。".to_string()
+                    };
+                    parsed["answer"] = json!(answer);
+                    crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
+                    return Response::json(200, &parsed);
+                }
+                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
             }
         }
         return response;
@@ -4401,9 +4714,12 @@ mod tests {
             config: "file:sql/SKILL.md".into(),
             enabled: true,
         }];
-        let system = build_system(&agent, "", &[], &dir.join("skills"));
+        let system = build_system(&agent, "", &[], &dir.join("skills")).unwrap();
         assert!(system.contains("LOCAL_SKILL_MARKER"));
         let _ = std::fs::remove_dir_all(&dir);
+        let missing = build_system(&agent, "", &[], &dir.join("skills")).unwrap_err();
+        assert!(missing.contains("部署错误"));
+        assert!(!missing.contains("本地技能文件缺失"));
     }
 
     #[test]
@@ -5054,6 +5370,23 @@ mod tests {
             .map(|(_, v)| v.clone())
             .unwrap();
         assert!(!brief_cookie.contains("Max-Age="), "{brief_cookie}");
+    }
+
+    #[test]
+    fn empty_tool_result_stays_visible() {
+        let mut tools = vec![tool_run::ToolRun {
+            id: "bills.lookup".into(),
+            name: "账单".into(),
+            ok: true,
+            status: 200,
+            ms: 1.0,
+            body: r#"{"count":0,"bills":[]}"#.into(),
+            error: String::new(),
+            cached: false,
+        }];
+        explain_empty_tools(&mut tools);
+        assert_eq!(tools[0].body, "查询成功，结果为空。");
+        assert_eq!(tools.len(), 1);
     }
 
 }

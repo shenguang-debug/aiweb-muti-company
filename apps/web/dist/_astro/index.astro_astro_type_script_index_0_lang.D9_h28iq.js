@@ -1376,7 +1376,7 @@ displacement>0">${i(a.handoffAccept)}</textarea>
                       <div class="msg-body">${i(o.content)}</div>
                       ${l.sources?.length?`<div class="msg-meta">来源：${l.sources.map(d=>`<span class="chip">${i(d.title)} · ${Number(d.score).toFixed(3)}</span>`).join("")}</div>`:""}
                       ${l.tools?.length?`<div class="msg-meta">工具：${l.tools.map(d=>`<span class="chip ${d.ok?"":"bad"}">${i(d.name)} · ${d.ms} ms${d.cached?" · 缓存":""}</span>`).join("")}</div>`:""}
-                      ${l.provider?`<div class="msg-meta">${l.provider.used?"模型":"兜底"} · ${i(l.provider.model)} · ${l.latencyMs||0} ms · 上下文 ${l.contextChars||0} 字</div>`:""}
+                      ${l.provider?`<div class="msg-meta">${l.cache?.hit?`缓存命中 · ${l.latencyMs||0} ms`:`${l.provider.used?"模型":"兜底"} · ${i(l.provider.model)} · ${l.latencyMs||0} ms · 上下文 ${l.contextChars||0} 字`}${l.knowledge?.queried?l.knowledge.hits?` · 知识库 ${l.knowledge.hits} 条`:" · 知识库未命中":""}</div>`:""}
                     </div>`}).join(""):'<div class="empty">问一句试试：矿卡 10L 怎么选？</div>'}
           ${e.chat.loading?'<div class="msg bot"><div class="msg-body muted">思考中…</div></div>':""}
         </div>

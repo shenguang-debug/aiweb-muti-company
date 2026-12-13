@@ -348,15 +348,12 @@ import '../styles/workspace.css';
     input.value = "";
     lines.push({ who: "it", text });
     renderLog();
-    const names = picked.filter((row) => row.status === "ok").map((row) => `${row.name}（${row.detail || "副本"}）`).join("；") || "还没有副本";
     try {
       const response = await fetch("/api/v1/studio/agents/it/chat", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          message: `IT 沙盒里的副本：${names}。只讨论这些副本。插件进程没有启动，没有上传到主机。\n${text}`,
-        }),
+        body: JSON.stringify({ message: text }),
       });
       const data = (await response.json().catch(() => ({}))) as { message?: string; answer?: string; provider?: { used?: boolean } };
       if (!response.ok) throw new Error(data.message || "IT 没有返回");

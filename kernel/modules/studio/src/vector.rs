@@ -250,8 +250,24 @@ impl VectorStore {
         if base.is_empty() {
             return Err("未配置 embedding 地址".into());
         }
-        let timeout = Duration::from_secs(30);
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        self.embed_remote_within(kb, texts, Duration::from_secs(30))
+    }
+
+    fn embed_remote_within(
+        &self,
+        kb: &KnowledgeBase,
+        texts: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        let base = kb.base_url.trim().trim_end_matches('/');
+        if base.is_empty() {
+            return Err("未配置 embedding 地址".into());
+        }
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(2))
+            .timeout_read(timeout)
+            .timeout(timeout)
+            .build();
         let ollama = kb.api.eq_ignore_ascii_case("ollama") || base.contains("11434");
         let (url, body) = if ollama {
             (
@@ -345,7 +361,13 @@ impl VectorStore {
         allow_fallback: bool,
     ) -> Result<Vec<ChunkHit>, String> {
         let conn = self.open(kb)?;
-        let (qvec, _, _, _) = self.embed(kb, &[query.to_string()], allow_fallback)?;
+        let dim = kb.dim.clamp(64, 2048);
+        let qvec = match self.embed_remote_within(kb, &[query.to_string()], Duration::from_millis(2000)) {
+            Ok(vectors) if vectors.first().is_some_and(|v| !v.is_empty()) => vectors,
+            Err(_) if allow_fallback => vec![Self::local_embed(query, dim)],
+            Ok(_) => return Err("供应商返回空向量".into()),
+            Err(err) => return Err(err),
+        };
         let q = &qvec[0];
         let mut stmt = conn
             .prepare("SELECT doc_id,title,text,idx,embedding,dim,model FROM chunks")

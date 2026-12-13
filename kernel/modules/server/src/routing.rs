@@ -67,14 +67,20 @@ pub fn plan(message: &str, tools: &[ToolSpec], allow_orders: bool) -> RoutePlan 
 
     if has_any(
         &low,
-        &["零件", "配件", "料号", "滤芯", "传感器", "喷嘴", "混合器", "垫片", "卡箍", "多少钱", "成本", "报价"],
+        &[
+            "零件", "配件", "料号", "滤芯", "传感器", "喷嘴", "混合器", "垫片", "卡箍", "多少钱", "成本", "报价",
+            "到货", "缺料", "齐套", "替代料",
+        ],
     ) {
         push(70, "parts.lookup", "零件/价格相关");
         reason.push("零件".into());
     }
     if has_any(
         &low,
-        &["故障", "异响", "报警", "限扭", "再生", "堵塞", "故障码", "背压", "排放灯"],
+        &[
+            "故障", "异响", "报警", "限扭", "再生", "堵塞", "故障码", "背压", "排放灯", "质保", "售后", "维修",
+            "清洗", "积碳",
+        ],
     ) {
         push(65, "faults.lookup", "故障相关");
         reason.push("故障".into());
@@ -89,7 +95,10 @@ pub fn plan(message: &str, tools: &[ToolSpec], allow_orders: bool) -> RoutePlan 
     }
     if has_any(
         &low,
-        &["选型", "型号", "产品", "工况", "排量", "箱式", "筒式", "u型", "u 型", "矿卡", "农机"],
+        &[
+            "选型", "型号", "产品", "工况", "排量", "箱式", "筒式", "u型", "u 型", "矿卡", "农机", "手册",
+            "知识库", "原理", "怎么选", "清灰", "封装",
+        ],
     ) {
         push(40, "catalog.search", "产品/选型相关");
         reason.push("产品".into());
@@ -176,6 +185,14 @@ mod tests {
     fn small_talk_uses_no_tool() {
         let p = plan("你好，今天天气不错", &tools(), true);
         assert!(p.tools.is_empty());
+    }
+
+    #[test]
+    fn aftersales_shortage_and_manual_pick_a_tool() {
+        assert_eq!(plan("DPF 再生失败，售后怎么处理", &tools(), true).tools, vec!["faults.lookup"]);
+        assert_eq!(plan("这批滤芯缺料，到货了吗", &tools(), true).tools[0], "parts.lookup");
+        assert!(plan("手册里箱式侧抽怎么选", &tools(), true).tools.contains(&"catalog.search".into()));
+        assert!(plan("发运前交接有哪些项", &tools(), true).tools.is_empty());
     }
 
     #[test]
