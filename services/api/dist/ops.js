@@ -358,6 +358,13 @@ function pluginScope(db, pluginKey) {
     }
     return pluginKey;
 }
+export function sandboxRoster(copies) {
+    if (!copies.length) {
+        return "【当前 IT 沙盒名单】\n查询成功，结果为空。沙盒里没有有效副本。插件没有执行，也没有上传到主机。";
+    }
+    const lines = copies.map((copy) => `- ${copy.copy} · 部门 ${copy.dept} · 插件 ${copy.plugin} · ${copy.scope} · ${copy.network === "none" ? "容器写入，网络断开" : "本机脚本写入"} · 未执行 · 未上传`);
+    return `【当前 IT 沙盒名单】\n${lines.join("\n")}\n只讨论这份名单。插件没有执行，也没有上传到主机。`;
+}
 export function listPluginSandbox(db, caller, dataRoot) {
     assertOwner(caller);
     const best = new Map();

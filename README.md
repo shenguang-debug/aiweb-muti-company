@@ -109,7 +109,7 @@ SESSION_TTL_SECONDS=28800
 | 交付 | `dlv01` |
 | 客户 | `cust01`、`cust02`、`cust03` |
 
-建议按这个顺序点：管理员打开员工工位，看一个部门的 Agent 配置；客服用 `cs01` 打开订单和审批；客户用 `cust01` 看订单进度，再进在线客服。没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。2026-12-13 用真实接口跑过的记录在 [docs/quant-test-2026-12-13.md](docs/quant-test-2026-12-13.md)，密钥不在仓库里。
+建议按这个顺序点：管理员打开员工工位，看一个部门的 Agent 配置；客服用 `cs01` 打开订单和审批；客户用 `cust01` 看订单进度，再进在线客服。没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。2026-12-13 用真实接口跑过的记录在 [docs/quant-test-2026-12-13.md](docs/quant-test-2026-12-13.md)。同一天在 `fix/answer-boundaries` 上补测耗时、token、命中率和上下文超限，见 [docs/quant-test-2026-12-13-boundaries.md](docs/quant-test-2026-12-13-boundaries.md)。密钥不在仓库里。
 
 ## 开源仓库
 

@@ -24,6 +24,7 @@ pub mod summary;
 pub mod monitor;
 pub mod routes;
 pub mod session;
+pub mod skills;
 pub mod routing;
 pub mod web;
 
@@ -204,15 +205,19 @@ pub fn serve(config: Config) -> Result<(), String> {
         Some(path) => Store::open(path)?,
         None => Store::seeded(),
     };
+    let mut ctx = Ctx::new(store, config.web_root.clone(), config.var_dir.clone());
+    ctx.studio_root = config.studio_root.clone();
+    ctx.portal_root = config.portal_root.clone();
+    {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        skills::startup_error(&studio.doc().agents, &ctx.var_dir.join("skills"))?;
+    }
     let listener =
         TcpListener::bind(&config.bind).map_err(|e| format!("绑定 {} 失败：{e}", config.bind))?;
     let addr = listener
         .local_addr()
         .map(|a| a.to_string())
         .unwrap_or(config.bind.clone());
-    let mut ctx = Ctx::new(store, config.web_root.clone(), config.var_dir.clone());
-    ctx.studio_root = config.studio_root.clone();
-    ctx.portal_root = config.portal_root.clone();
     let ctx = Arc::new(ctx);
 
     // 管理员 agent 的后台工作：每 20 秒把新聊天/完成账单压进记忆

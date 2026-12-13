@@ -1896,6 +1896,7 @@ struct PromptParts {
     memory: String,
     business: String,
     dropped_history: bool,
+    trimmed: bool,
 }
 
 fn pack_context(parts: &PromptParts) -> String {
@@ -1928,21 +1929,25 @@ fn shrink_context(parts: &mut PromptParts) -> bool {
         parts.history = lines[1..].join("\n");
         parts.history.push('\n');
         parts.dropped_history = true;
+        parts.trimmed = true;
         return true;
     }
     let knowledge = parts.knowledge.chars().count();
     if knowledge > 400 {
         parts.knowledge = clip(&parts.knowledge, knowledge * 2 / 3);
+        parts.trimmed = true;
         return true;
     }
     let memory = parts.memory.chars().count();
     if memory > 200 {
         parts.memory = clip(&parts.memory, memory / 2);
+        parts.trimmed = true;
         return true;
     }
     let business = parts.business.chars().count();
     if business > 400 {
         parts.business = clip(&parts.business, business * 2 / 3);
+        parts.trimmed = true;
         return true;
     }
     false
@@ -1983,12 +1988,42 @@ fn tool_result_empty(t: &tool_run::ToolRun) -> bool {
     false
 }
 
+fn explain_empty_tools(tools: &mut [tool_run::ToolRun]) {
+    for tool in tools {
+        if tool.ok && tool_result_empty(tool) {
+            tool.body = "查询成功，结果为空。".into();
+        }
+    }
+}
+
+fn spoken(out: prov::ChatOut, context_tokens: usize) -> (String, bool, String, u64, u64, &'static str) {
+    let output_tokens = if out.output_tokens > 0 {
+        out.output_tokens
+    } else {
+        crate::tokenizer::count(&out.text) as u64
+    };
+    let source = if out.input_tokens > 0 || out.output_tokens > 0 {
+        "provider"
+    } else {
+        "tokenizer"
+    };
+    let input_tokens = if out.input_tokens > 0 { out.input_tokens } else { context_tokens as u64 };
+    (out.text, true, String::new(), input_tokens, output_tokens, source)
+}
+
+fn skill_stop(message: &str) -> Response {
+    Response::json(
+        503,
+        &json!({"error":"skill_deploy","message": message}),
+    )
+}
+
 fn build_system(
     agent: &ma_studio::AgentSpec,
     context: &str,
     tools: &[tool_run::ToolRun],
     skills_dir: &Path,
-) -> String {
+) -> Result<String, String> {
     let mut s = String::new();
     s.push_str(agent.system_prompt.trim());
     if !agent.rules.is_empty() {
@@ -2000,14 +2035,7 @@ fn build_system(
     if !agent.skills.is_empty() {
         s.push_str("\n【技能】\n每个技能先读本地 SKILL.md，再按里面的步骤执行。\n");
         for k in agent.skills.iter().filter(|k| k.enabled) {
-            let body = if let Some(rel) = k.config.trim().strip_prefix("file:") {
-                match std::fs::read_to_string(skills_dir.join(rel.trim())) {
-                    Ok(text) => text,
-                    Err(_) => format!("（本地技能文件缺失：{}）", rel.trim()),
-                }
-            } else {
-                k.config.clone()
-            };
+            let body = crate::skills::read_config(skills_dir, &k.config)?;
             s.push_str(&format!("\n## 技能 {}\n{}\n", k.name, clip(&body, 12000)));
         }
     }
@@ -2023,8 +2051,8 @@ fn build_system(
             s.push_str(&format!("- {}：{}\n", t.name, clip(&t.body, 1200)));
         }
     }
-    s.push_str("\n回答要求：结论先行；只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。");
-    s
+    s.push_str("\n回答要求：结论先行；只使用上面的事实；缺数据就说缺什么，不编造价格/交期/质保。工具写明查询成功且结果为空时，就回答没有查到，不要补一条记录。");
+    Ok(s)
 }
 
 /// 对话发起人（留档用）：管理员自测 / 员工 / 访客。
@@ -2165,7 +2193,76 @@ fn agent_chat_as(
         (agent, kbs, st.dir().join("vector"))
     };
 
+    let skills_dir = ctx.var_dir.join("skills");
+    if let Err(message) = crate::skills::request_error(std::slice::from_ref(&agent), &skills_dir) {
+        return skill_stop(&message);
+    }
+
     let started = std::time::Instant::now();
+    let budget = crate::tokenizer::budget(&agent.provider.model);
+    let reserve = agent.provider.max_tokens.max(512) as usize;
+    let message_chars = message.chars().count();
+    // 字数已经超过 token 预算时不再做分词，避免超长消息把这一步拖死。
+    let message_tokens = if message_chars > budget {
+        message_chars
+    } else {
+        crate::tokenizer::count(&message)
+    };
+    if message_chars > budget || message_tokens.saturating_add(reserve) > budget {
+        let latency_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+        let (answer_hits, answer_misses) = {
+            let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
+            stats.context_tokens = message_tokens as u64;
+            stats.context_limit = budget as u64;
+            stats.latency_ms = latency_ms.round() as u64;
+            (stats.answer_hits, stats.answer_misses)
+        };
+        let lookups = answer_hits + answer_misses;
+        let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+        let action = if message_chars > budget {
+            "这条消息的字数已经超过模型 token 预算。这次没有分词、没有检索，也没有调用模型。"
+        } else {
+            "这条消息本身就超过模型预算。这次没有检索，也没有调用模型。"
+        };
+        return Response::json(
+            200,
+            &json!({
+                "object": "agent.chat",
+                "agent": id,
+                "answer": action,
+                "provider": {
+                    "used": false,
+                    "vendor": agent.provider.vendor,
+                    "model": agent.provider.model,
+                    "error": action,
+                },
+                "sources": [],
+                "contextChars": 0,
+                "memory": { "longTermChars": 0, "historyChars": 0 },
+                "tools": [],
+                "routing": { "tools": [] },
+                "contextTokens": message_tokens,
+                "tokenBudget": budget,
+                "contextTrimmed": false,
+                "toolsDropped": false,
+                "contextOverflow": true,
+                "contextAction": action,
+                "usage": {
+                    "inputTokens": message_tokens,
+                    "outputTokens": 0,
+                    "source": if message_chars > budget { "chars" } else { "tokenizer" },
+                },
+                "cache": {
+                    "hit": false,
+                    "eligible": false,
+                    "answerHits": answer_hits,
+                    "answerMisses": answer_misses,
+                    "hitRate": hit_rate,
+                },
+                "latencyMs": latency_ms,
+            }),
+        );
+    }
     let store = ma_studio::VectorStore::new(vector_dir.clone());
     let mut hits = Vec::new();
     for kb in &kbs {
@@ -2225,8 +2322,7 @@ fn agent_chat_as(
         }
     }
     tool_results.append(&mut http_runs);
-    // 没查到东西的工具结果不注入提示词，避免“空结果”干扰模型
-    tool_results.retain(|t| !tool_result_empty(t));
+    explain_empty_tools(&mut tool_results);
 
     let owner_key = actor.as_ref().and_then(owner_key_of);
     let mem_vec = if owner_key.is_some() {
@@ -2241,6 +2337,7 @@ fn agent_chat_as(
         memory: String::new(),
         business: String::new(),
         dropped_history: false,
+        trimmed: false,
     };
     let mut mem_chars = 0usize;
     let mut hist_chars = 0usize;
@@ -2260,16 +2357,21 @@ fn agent_chat_as(
 
     const CONTEXT_LIMIT_CHARS: usize = 256 * 1024;
     while pack_context(&parts).chars().count() > CONTEXT_LIMIT_CHARS && shrink_context(&mut parts) {}
-    let skills_dir = ctx.var_dir.join("skills");
-    let budget = crate::tokenizer::budget(&agent.provider.model);
-    let reserve = agent.provider.max_tokens.max(512) as usize;
     let mut prompt_tools: Vec<tool_run::ToolRun> = tool_results.clone();
     let mut context = pack_context(&parts);
-    let mut system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+    let mut system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+        Ok(text) => text,
+        Err(message) => return skill_stop(&message),
+    };
     let mut context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
+    let mut tools_dropped = false;
     if context_tokens + reserve > budget {
         prompt_tools.clear();
-        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+        tools_dropped = true;
+        system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+            Ok(text) => text,
+            Err(message) => return skill_stop(&message),
+        };
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
     for _ in 0..12 {
@@ -2280,13 +2382,38 @@ fn agent_chat_as(
             break;
         }
         context = pack_context(&parts);
-        system = build_system(&agent, &context, &prompt_tools, &skills_dir);
+        system = match build_system(&agent, &context, &prompt_tools, &skills_dir) {
+            Ok(text) => text,
+            Err(message) => return skill_stop(&message),
+        };
         context_tokens = crate::tokenizer::count(&system) + crate::tokenizer::count(&message);
     }
-    let cacheable = !crate::answer_cache::operational(&message)
+    let overflow = context_tokens + reserve > budget;
+    let context_action = if overflow {
+        "上下文超过预算。已经去掉更早的对话，并缩短知识片段、记忆和业务数据，仍然放不下。这次没有调用模型。"
+    } else if parts.trimmed && tools_dropped {
+        "工具结果和更早的对话没有全部放进这次上下文，缩短后仍在预算内。"
+    } else if tools_dropped {
+        "工具结果没有放进这次上下文，加上它们会超过预算。"
+    } else if parts.trimmed {
+        "更早的对话或知识片段已缩短，缩短后仍在预算内。"
+    } else {
+        "上下文在预算内。"
+    };
+    let cacheable = !overflow
+        && !crate::answer_cache::operational(&message)
         && tool_results.iter().all(|tool| !crate::answer_cache::factual_tool(&tool.id));
     let mut from_cache = false;
-    let (answer, used, provider_error) = if cacheable {
+    let (answer, used, provider_error, input_tokens, output_tokens, usage_source) = if overflow {
+        (
+            context_action.to_string(),
+            false,
+            context_action.to_string(),
+            context_tokens as u64,
+            0,
+            "none",
+        )
+    } else if cacheable {
         if let Some(hit) = ctx
             .answer_cache
             .lock()
@@ -2295,23 +2422,23 @@ fn agent_chat_as(
         {
             ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_hits += 1;
             from_cache = true;
-            (hit, true, String::new())
+            (hit, true, String::new(), 0, 0, "none")
         } else {
             ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner()).answer_misses += 1;
             match prov::chat(&agent.provider, &system, &message) {
-                Ok(out) => (out.text, true, String::new()),
+                Ok(out) => spoken(out, context_tokens),
                 Err(e) => {
                     let reply = ma_brain::agent_reply(&state, id, &message);
-                    (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+                    (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e, 0, 0, "none")
                 }
             }
         }
     } else {
         match prov::chat(&agent.provider, &system, &message) {
-            Ok(out) => (out.text, true, String::new()),
+            Ok(out) => spoken(out, context_tokens),
             Err(e) => {
                 let reply = ma_brain::agent_reply(&state, id, &message);
-                (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e)
+                (format!("{}\n\n（未调用模型：{}）", reply.text, e), false, e, 0, 0, "none")
             }
         }
     };
@@ -2451,12 +2578,15 @@ fn agent_chat_as(
             .unwrap_or_else(|e| e.into_inner())
             .store(id, &message, &shown_answer);
     }
-    {
+    let (answer_hits, answer_misses) = {
         let mut stats = ctx.cache_stats.lock().unwrap_or_else(|e| e.into_inner());
         stats.context_tokens = context_tokens as u64;
         stats.context_limit = budget as u64;
         stats.latency_ms = latency_ms.round() as u64;
-    }
+        (stats.answer_hits, stats.answer_misses)
+    };
+    let lookups = answer_hits + answer_misses;
+    let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
     Response::json(
         200,
         &json!({
@@ -2479,6 +2609,22 @@ fn agent_chat_as(
             "routing": route,
             "contextTokens": context_tokens,
             "tokenBudget": budget,
+            "contextTrimmed": parts.trimmed,
+            "toolsDropped": tools_dropped,
+            "contextOverflow": overflow,
+            "contextAction": context_action,
+            "usage": {
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens,
+                "source": usage_source,
+            },
+            "cache": {
+                "hit": from_cache,
+                "eligible": cacheable || from_cache,
+                "answerHits": answer_hits,
+                "answerMisses": answer_misses,
+                "hitRate": hit_rate,
+            },
             "latencyMs": latency_ms,
         }),
     )
@@ -4401,9 +4547,12 @@ mod tests {
             config: "file:sql/SKILL.md".into(),
             enabled: true,
         }];
-        let system = build_system(&agent, "", &[], &dir.join("skills"));
+        let system = build_system(&agent, "", &[], &dir.join("skills")).unwrap();
         assert!(system.contains("LOCAL_SKILL_MARKER"));
         let _ = std::fs::remove_dir_all(&dir);
+        let missing = build_system(&agent, "", &[], &dir.join("skills")).unwrap_err();
+        assert!(missing.contains("部署错误"));
+        assert!(!missing.contains("本地技能文件缺失"));
     }
 
     #[test]
@@ -5054,6 +5203,23 @@ mod tests {
             .map(|(_, v)| v.clone())
             .unwrap();
         assert!(!brief_cookie.contains("Max-Age="), "{brief_cookie}");
+    }
+
+    #[test]
+    fn empty_tool_result_stays_visible() {
+        let mut tools = vec![tool_run::ToolRun {
+            id: "bills.lookup".into(),
+            name: "账单".into(),
+            ok: true,
+            status: 200,
+            ms: 1.0,
+            body: r#"{"count":0,"bills":[]}"#.into(),
+            error: String::new(),
+            cached: false,
+        }];
+        explain_empty_tools(&mut tools);
+        assert_eq!(tools[0].body, "查询成功，结果为空。");
+        assert_eq!(tools.len(), 1);
     }
 
 }
