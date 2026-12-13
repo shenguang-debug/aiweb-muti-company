@@ -124,6 +124,17 @@ SESSION_TTL_SECONDS=28800
 18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
 19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
 
+内核速度、缓存、记忆和上下文对照过的公开方案。构建调用的是上面 19 个。
+
+20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
+21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
+22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
+23. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
+24. [GPTCache](https://github.com/zilliztech/GPTCache)（MIT）
+25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
+26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
+27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
+
 ## 免责声明
 
 账号名称是虚构的。后处理相关内容来自已公开的资料，由 AI 从网页上收集；资料若有错误，请见谅。本网页只做演示。收集的资料如果触犯某家企业的权利，请联系 2038117934@qq.com 做删除处理。
