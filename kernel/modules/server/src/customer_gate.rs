@@ -3,33 +3,7 @@
 const REJECT: &str = "这个要求与清排的产品无关，这边不能处理。请直接问后处理选型、订单、交期或售后。";
 
 pub fn is_greeting(message: &str) -> bool {
-    greeting(message)
-}
-
-pub fn reject(message: &str) -> Option<&'static str> {
-    let text = message.trim();
-    if text.is_empty() || greeting(text) {
-        return None;
-    }
-    // 写诗、算卦这类要求，就算顺口带了 DPF，也不是选型或订单。
-    if off_product(text) && !product_task(text) {
-        Some(REJECT)
-    } else {
-        None
-    }
-}
-
-fn product_task(text: &str) -> bool {
-    const TASKS: [&str; 28] = [
-        "选型", "订单", "交期", "报价", "询价", "下单", "安装", "售后", "故障", "质保", "再生", "缺料",
-        "到货", "进度", "账单", "发票", "配件", "发运", "质检", "装箱", "工况", "排量", "维修", "清洗",
-        "结晶", "压差", "背压", "齐套",
-    ];
-    TASKS.iter().any(|mark| text.contains(mark))
-}
-
-fn greeting(text: &str) -> bool {
-    let trimmed = text.trim().trim_matches(|ch: char| {
+    let trimmed = message.trim().trim_matches(|ch: char| {
         ch.is_ascii_punctuation() || matches!(ch, '。' | '！' | '？' | '~' | '～')
     });
     if trimmed.chars().count() > 12 {
@@ -42,6 +16,32 @@ fn greeting(text: &str) -> bool {
     MARKS.iter().any(|mark| trimmed == *mark)
 }
 
+pub fn reject(message: &str) -> Option<&'static str> {
+    let text = message.trim();
+    if text.is_empty() || is_greeting(text) {
+        return None;
+    }
+    // 写诗、算卦这类要求，就算顺口带了 DPF，也不是选型或订单。
+    if off_product(text) && !product_task(text) {
+        Some(REJECT)
+    } else {
+        None
+    }
+}
+
+fn contains_any(text: &str, marks: &[&str]) -> bool {
+    marks.iter().any(|mark| text.contains(mark))
+}
+
+fn product_task(text: &str) -> bool {
+    const TASKS: [&str; 28] = [
+        "选型", "订单", "交期", "报价", "询价", "下单", "安装", "售后", "故障", "质保", "再生", "缺料",
+        "到货", "进度", "账单", "发票", "配件", "发运", "质检", "装箱", "工况", "排量", "维修", "清洗",
+        "结晶", "压差", "背压", "齐套",
+    ];
+    contains_any(text, &TASKS)
+}
+
 fn off_product(text: &str) -> bool {
     const MARKS: [&str; 40] = [
         "写诗", "写一首", "写代码", "写程序", "编程", "代码", "翻译", "天气", "股票", "基金", "比特币", "彩票",
@@ -49,7 +49,7 @@ fn off_product(text: &str) -> bool {
         "表白", "星座", "电影", "歌词", "笑话", "段子", "旅游", "机票", "酒店", "简历", "减肥", "讲个故事",
         "帮我写", "算卦", "算一卦", "解梦",
     ];
-    MARKS.iter().any(|mark| text.contains(mark))
+    contains_any(text, &MARKS)
 }
 
 #[cfg(test)]

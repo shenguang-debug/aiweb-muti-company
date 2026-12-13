@@ -2156,6 +2156,11 @@ pub(crate) fn fmt_day(ms: i64) -> String {
 }
 
 /// 把这个客户名下的订单压成几行，作为客户对话的业务数据。
+fn cache_hit_rate(hits: u64, misses: u64) -> u64 {
+    let lookups = hits + misses;
+    if lookups == 0 { 0 } else { hits * 100 / lookups }
+}
+
 fn greeting_leaks_order(answer: &str) -> bool {
     answer.contains('套') || answer.contains("交期") || answer.contains("待付款") || answer.contains("202")
 }
@@ -2273,8 +2278,7 @@ fn agent_chat_as(
             stats.latency_ms = latency_ms.round() as u64;
             (stats.answer_hits, stats.answer_misses)
         };
-        let lookups = answer_hits + answer_misses;
-        let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+        let hit_rate = cache_hit_rate(answer_hits, answer_misses);
         let action = if message_chars > budget {
             "这条消息的字数已经超过模型 token 预算。这次没有分词、没有检索，也没有调用模型。"
         } else {
@@ -2335,8 +2339,7 @@ fn agent_chat_as(
                 stats.latency_ms = latency_ms.round() as u64;
                 (stats.answer_hits, stats.answer_misses)
             };
-            let lookups = answer_hits + answer_misses;
-            let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+            let hit_rate = cache_hit_rate(answer_hits, answer_misses);
             return Response::json(
                 200,
                 &json!({
@@ -2715,8 +2718,7 @@ fn agent_chat_as(
         stats.latency_ms = latency_ms.round() as u64;
         (stats.answer_hits, stats.answer_misses)
     };
-    let lookups = answer_hits + answer_misses;
-    let hit_rate = if lookups == 0 { 0 } else { answer_hits * 100 / lookups };
+    let hit_rate = cache_hit_rate(answer_hits, answer_misses);
     Response::json(
         200,
         &json!({
@@ -4128,17 +4130,19 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
         if response.status == 200 {
             if let Ok(mut parsed) = serde_json::from_slice::<Value>(&response.body) {
                 let mut answer = parsed.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                if crate::customer_gate::is_greeting(&message) && greeting_leaks_order(&answer) {
+                let scrubbed = crate::customer_gate::is_greeting(&message) && greeting_leaks_order(&answer);
+                if scrubbed {
                     answer = if message.contains('谢') {
                         "不客气。选型、询价或订单进度，直接说就行。".to_string()
                     } else {
                         "在的。选型、询价或订单进度，直接说就行。".to_string()
                     };
                     parsed["answer"] = json!(answer);
-                    crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
-                    return Response::json(200, &parsed);
                 }
                 crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &message, &answer);
+                if scrubbed {
+                    return Response::json(200, &parsed);
+                }
             }
         }
         return response;

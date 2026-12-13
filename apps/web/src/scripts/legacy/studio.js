@@ -4050,6 +4050,16 @@ function renderModal() {
     if (ta) ta.addEventListener("input", () => (state.optimize.after = ta.value));
     return;
   }
+  function chatPace(meta) {
+    if (!meta.provider) return "";
+    const pace = meta.cache?.hit
+      ? `缓存命中 · ${meta.latencyMs || 0} ms`
+      : `${meta.provider.used ? "模型" : "兜底"} · ${esc(meta.provider.model)} · ${meta.latencyMs || 0} ms · 上下文 ${meta.contextChars || 0} 字`;
+    const knowledge = meta.knowledge?.queried
+      ? (meta.knowledge.hits ? ` · 知识库 ${meta.knowledge.hits} 条` : " · 知识库未命中")
+      : "";
+    return `<div class="msg-meta">${pace}${knowledge}</div>`;
+  }
   if (state.chat.open) {
     const a = currentAgent();
     modal.classList.remove("hidden");
@@ -4085,9 +4095,7 @@ function renderModal() {
                           : ""
                       }
                       ${
-                        meta.provider
-                          ? `<div class="msg-meta">${meta.cache?.hit ? `缓存命中 · ${meta.latencyMs || 0} ms` : `${meta.provider.used ? "模型" : "兜底"} · ${esc(meta.provider.model)} · ${meta.latencyMs || 0} ms · 上下文 ${meta.contextChars || 0} 字`}${meta.knowledge?.queried ? (meta.knowledge.hits ? ` · 知识库 ${meta.knowledge.hits} 条` : " · 知识库未命中") : ""}</div>`
-                          : ""
+                        chatPace(meta)
                       }
                     </div>`;
                   })
