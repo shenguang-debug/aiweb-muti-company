@@ -103,8 +103,6 @@ SESSION_TTL_SECONDS=28800
 
 ## 开源仓库
 
-构建直接调用的依赖：
-
 1. [astro](https://github.com/withastro/astro)（MIT）
 2. [marked](https://github.com/markedjs/marked)（MIT）
 3. [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）
@@ -124,9 +122,6 @@ SESSION_TTL_SECONDS=28800
 17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
 18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
 19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
-
-内核速度、缓存、记忆和上下文对照过的公开方案。构建调用的是上面 19 个。
-
 20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
 21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
 22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
