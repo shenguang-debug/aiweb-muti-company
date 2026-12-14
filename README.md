@@ -9,9 +9,9 @@
   <a href="https://github.com/shenguang-debug/aiweb-muti-company"><img alt="GitHub repository" src="https://img.shields.io/badge/GitHub-源代码-181717?logo=github"></a>
   <a href="https://github.com/shenguang-debug/aiweb-muti-company/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/shenguang-debug/aiweb-muti-company?style=flat"></a>
   <a href="https://github.com/shenguang-debug/aiweb-muti-company/blob/master/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <img alt="Node.js 24+" src="https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white">
-  <img alt="Astro 5" src="https://img.shields.io/badge/Astro-5-BC52EE?logo=astro&logoColor=white">
-  <img alt="Rust" src="https://img.shields.io/badge/Kernel-Rust-000000?logo=rust&logoColor=white">
+  <img alt="Node.js 24.19.0" src="https://img.shields.io/badge/Node.js-24.19.0-339933?logo=nodedotjs&logoColor=white">
+  <img alt="Astro 5.18.2" src="https://img.shields.io/badge/Astro-5.18.2-BC52EE?logo=astro&logoColor=white">
+  <img alt="Rust 1.100.0" src="https://img.shields.io/badge/Kernel-Rust%201.100.0-000000?logo=rust&logoColor=white">
 </p>
 
 **[GitHub 源码仓库](https://github.com/shenguang-debug/aiweb-muti-company)** · [快速开始](#快速开始) · [功能概览](#功能概览) · [安全与数据边界](#安全与数据边界) · [测试说明](#版本与测试说明)
