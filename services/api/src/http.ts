@@ -36,6 +36,7 @@ function kernelForwardHeaders(req: http.IncomingMessage): http.OutgoingHttpHeade
   delete headers.connection;
   delete headers["transfer-encoding"];
   headers.host = KERNEL_AUTHORITY;
+  if (req.socket.remoteAddress) headers["x-forwarded-for"] = normalizedRemoteAddress(req.socket.remoteAddress);
   const origin = req.headers.origin;
   if (typeof origin === "string" && origin) {
     try {
@@ -57,10 +58,10 @@ import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, 
 import { deskFor } from "./desk.ts";
 import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImage } from "./desk-mail.ts";
 import { hashPassword, isoNow, verifyPassword } from "./crypto.ts";
-import { all, get, run } from "./db.ts";
+import { all, get, run, withTransaction } from "./db.ts";
 import { AppError, isAppError } from "./errors.ts";
-import { listSandbox, officeFile, rollbackSandbox, saveSandbox } from "./file-mirror.ts";
-import { createMirror, currentPointer, diffLines, readAuthorizedFile, restoreVersion, saveProposal, writeback } from "./files.ts";
+import { listSandbox, officeFile, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.ts";
+import { createMirror, currentPointer, decideFileChangeReview, diffLines, readAuthorizedFile, requestFileChangeReview, restoreVersion, saveProposal, writeback } from "./files.ts";
 import { assertBindHost, isPrivateIpv4, lanIpv4 } from "./host.ts";
 import {
   decideKernelRequest,
@@ -90,6 +91,7 @@ import type { DevEntry } from "./root.ts";
 import { issueSession, readSession } from "./session.ts";
 import { tryServeStatic } from "./static-site.ts";
 import { requiredText, requireUuid } from "./validate.ts";
+import { classifyFile } from "./classification.ts";
 import { listWorkflow, publishWorkflow, saveWorkflowDraft } from "./workflow.ts";
 
 export type ServerOptions = {
@@ -104,6 +106,38 @@ export type ServerOptions = {
 };
 
 let dummyHash = "";
+const LOGIN_WINDOW_MS = 60_000;
+const LOGIN_MAX_ATTEMPTS = 12;
+type LoginLimiter = { check: (address: string) => { allowed: boolean; retryAfterSeconds: number }; clear: (address: string) => void };
+
+function normalizedRemoteAddress(address: string): string {
+  return address.startsWith("::ffff:") ? address.slice(7) : address;
+}
+
+function createLoginLimiter(): LoginLimiter {
+  const attempts = new Map<string, { windowStartedAt: number; attempts: number }>();
+  return {
+    check(address) {
+      const now = Date.now();
+      if (attempts.size > 10_000) {
+        for (const [key, item] of attempts) {
+          if (now - item.windowStartedAt >= LOGIN_WINDOW_MS) attempts.delete(key);
+        }
+      }
+      const entry = attempts.get(address);
+      if (!entry || now - entry.windowStartedAt >= LOGIN_WINDOW_MS) {
+        attempts.set(address, { windowStartedAt: now, attempts: 1 });
+        return { allowed: true, retryAfterSeconds: 0 };
+      }
+      if (entry.attempts >= LOGIN_MAX_ATTEMPTS) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - entry.windowStartedAt)) / 1000)) };
+      }
+      entry.attempts += 1;
+      return { allowed: true, retryAfterSeconds: 0 };
+    },
+    clear(address) { attempts.delete(address); },
+  };
+}
 
 function dummyPasswordHash(): string {
   if (!dummyHash) dummyHash = hashPassword("unused-demo-timing");
@@ -112,8 +146,9 @@ function dummyPasswordHash(): string {
 
 export function createApiServer(options: ServerOptions): http.Server {
   assertBindHost(options.host);
+  const sessionLoginLimiter = createLoginLimiter();
   return http.createServer((req, res) => {
-    void handle(req, res, options).catch((error: unknown) => {
+    void handle(req, res, options, sessionLoginLimiter).catch((error: unknown) => {
       if (isAppError(error)) {
         send(res, error.status, { error: error.code, message: error.message }, req, options);
         return;
@@ -201,9 +236,33 @@ async function bindLoopback6(server: http.Server, port: number): Promise<http.Se
   }
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, options: ServerOptions): Promise<void> {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, options: ServerOptions, sessionLoginLimiter: LoginLimiter): Promise<void> {
   const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
   if (pathname === "/api/v1" || pathname.startsWith("/api/v1/")) {
+    if (req.method === "POST" && pathname === "/api/v1/public/chat") {
+      const incoming = await readJson(req);
+      if (customerWriteIntent(incoming) || customerWriteIntent({ text: String(incoming.message ?? "") })) {
+        send(res, 403, { error: "customer_question_only", message: "客户 Agent 只回答问题，不能执行订单或文件变更。" }, req, options);
+        return;
+      }
+      const raw = Buffer.from(JSON.stringify(incoming));
+      const headers: http.OutgoingHttpHeaders = { ...req.headers, host: KERNEL_AUTHORITY, "content-length": String(raw.length) };
+      delete headers.connection;
+      delete headers["transfer-encoding"];
+      if (req.socket.remoteAddress) headers["x-forwarded-for"] = normalizedRemoteAddress(req.socket.remoteAddress);
+      if (typeof req.headers.origin === "string") {
+        try { headers.origin = `${new URL(req.headers.origin).protocol}//${KERNEL_AUTHORITY}`; } catch { delete headers.origin; }
+      }
+      const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "POST", path: req.url, headers }, (upstream) => {
+        res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+        upstream.pipe(res);
+      });
+      proxy.on("error", () => {
+        if (!res.headersSent) send(res, 502, { error: "kernel_offline", message: "清排内核没有响应。" }, req, options);
+      });
+      proxy.end(raw);
+      return;
+    }
     if (req.method === "GET" && pathname === "/api/v1/state") {
       await proxyScopedState(req, res);
       return;
@@ -241,7 +300,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/sessions") {
-    send(res, 200, login(options, body ?? {}), req, options);
+    const address = normalizedRemoteAddress(req.socket.remoteAddress ?? "unknown");
+    const limited = sessionLoginLimiter.check(address);
+    if (!limited.allowed) {
+      res.setHeader("retry-after", String(limited.retryAfterSeconds));
+      throw new AppError(429, "login_rate_limited", "登录尝试过多，请稍后再试");
+    }
+    const result = login(options, body ?? {});
+    if (result.ok) sessionLoginLimiter.clear(address);
+    send(res, 200, result, req, options);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/sessions/logout") {
@@ -253,13 +320,23 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/public/customer-service") {
+    if (customerWriteIntent(body ?? {})) {
+      send(res, 403, { error: "customer_question_only", message: "客户 Agent 只回答问题，不能执行订单或文件变更。" }, req, options);
+      return;
+    }
     send(res, 200, await publicCustomerReply(options.db, options.dataRoot, body ?? {}), req, options);
     return;
   }
   if (url.pathname === "/api/sandbox/office" && req.method === "GET") {
     if (!localPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
+    const actor = requireSandboxStaff(await sandboxActor(req, options));
+    assertSandboxBox(options.db, actor, String(url.searchParams.get("box") ?? ""), false);
     const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
-    const packed = officeFile(mirrorRoot, String(url.searchParams.get("box") ?? ""), String(url.searchParams.get("id") ?? ""));
+    const box = String(url.searchParams.get("box") ?? "");
+    const id = String(url.searchParams.get("id") ?? "");
+    const stored = listSandbox(mirrorRoot, box).find((item) => item.id === id);
+    if (!stored || ["sensitive", "secret"].includes(stored.classification ?? "internal")) throw new AppError(403, "sandbox_download_restricted", "敏感级别文件不允许从沙箱导出");
+    const packed = officeFile(mirrorRoot, box, id);
     res.writeHead(200, {
       "content-type": packed.type,
       "content-disposition": `attachment; filename="${encodeURIComponent(packed.name)}"`,
@@ -270,14 +347,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   }
   if (url.pathname === "/api/sandbox/mirror") {
     if (!localPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
+    const actor = requireSandboxStaff(await sandboxActor(req, options));
     const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
     if (req.method === "GET") {
-      send(res, 200, { files: listSandbox(mirrorRoot, String(url.searchParams.get("box") ?? "")) }, req, options);
+      const box = String(url.searchParams.get("box") ?? "");
+      assertSandboxBox(options.db, actor, box, false);
+      send(res, 200, { files: listSandbox(mirrorRoot, box) }, req, options);
       return;
     }
     if (req.method === "POST" && body) {
       const op = String(body.op ?? "");
       if (op === "save") {
+        assertSandboxBox(options.db, actor, String(body.box ?? ""), true);
         send(res, 200, await saveSandbox(mirrorRoot, {
           box: String(body.box ?? ""),
           id: typeof body.id === "string" ? body.id : undefined,
@@ -290,11 +371,24 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
         return;
       }
       if (op === "rollback") {
+        assertSandboxBox(options.db, actor, String(body.box ?? ""), false);
         send(res, 200, await rollbackSandbox(mirrorRoot, {
           box: String(body.box ?? ""),
           id: String(body.id ?? ""),
           version: Number(body.version),
         }), req, options);
+        return;
+      }
+      if (op === "classify") {
+        assertSandboxBox(options.db, actor, String(body.box ?? ""), false);
+        const box = String(body.box ?? "");
+        const id = String(body.id ?? "");
+        const currentFile = listSandbox(mirrorRoot, box).find((item) => item.id === id);
+        if (!currentFile) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+        const text = currentFile.versions.at(-1)?.text ?? "";
+        const result = await classifyFile(currentFile.name, "text/plain", Buffer.from(text, "utf8"), currentFile.classification ?? "internal");
+        setSandboxClassification(mirrorRoot, box, id, result);
+        send(res, 200, result, req, options);
         return;
       }
       throw new AppError(400, "unknown_action", "没有这个沙箱动作");
@@ -468,6 +562,39 @@ function actorFrom(req: http.IncomingMessage, options: ServerOptions): Actor | n
   return loadUserActor(options.db, userId);
 }
 
+function requireSandboxStaff(actor: Actor | null): Actor {
+  if (!actor || actor.agentId || !["employee", "super_admin"].includes(actor.principalClass)) {
+    throw new AppError(401, "sandbox_auth_required", "沙箱镜像需要员工登录");
+  }
+  return actor;
+}
+
+async function sandboxActor(req: http.IncomingMessage, options: ServerOptions): Promise<Actor | null> {
+  const bearer = actorFrom(req, options);
+  if (bearer) return bearer;
+  const staff = await deskWho(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined);
+  if (!staff) return null;
+  return {
+    userId: staff.staffId,
+    username: staff.name,
+    principalClass: staff.role === "owner" ? "super_admin" : "employee",
+  };
+}
+
+function assertSandboxBox(db: DatabaseSync, actor: Actor, box: string, create: boolean): void {
+  const id = requireUuid(box, "沙箱");
+  const owner = get<{ owner_user_id: string }>(db, "SELECT owner_user_id FROM sandbox_boxes WHERE box_id = ?", id);
+  if (!owner && create) {
+    run(db, "INSERT OR IGNORE INTO sandbox_boxes (box_id, owner_user_id) VALUES (?, ?)", id, actor.userId);
+    const inserted = get<{ owner_user_id: string }>(db, "SELECT owner_user_id FROM sandbox_boxes WHERE box_id = ?", id);
+    if (!inserted) throw new AppError(500, "sandbox_owner_missing", "沙箱归属未能保存");
+    if (actor.principalClass !== "super_admin" && inserted.owner_user_id !== actor.userId) throw new AppError(403, "sandbox_owner_mismatch", "这份沙箱属于其他员工");
+    return;
+  }
+  if (!owner) throw new AppError(404, "sandbox_missing", "沙箱不存在");
+  if (actor.principalClass !== "super_admin" && owner.owner_user_id !== actor.userId) throw new AppError(403, "sandbox_owner_mismatch", "这份沙箱属于其他员工");
+}
+
 async function dispatch(options: ServerOptions, actor: Actor, method: string, url: URL, body: Record<string, unknown>, cookie = ""): Promise<{ status: number; body?: unknown; raw?: Buffer; contentType?: string; disposition?: string }> {
   const db = options.db;
   if (method === "GET" && url.pathname === "/api/catalog") return { status: 200, body: listCatalog(db) };
@@ -486,6 +613,26 @@ async function dispatch(options: ServerOptions, actor: Actor, method: string, ur
     return { status: 200, body: profile };
   }
   if (method === "POST" && url.pathname === "/api/authorize") return { status: 200, body: authorizeRequest(db, actor, body) };
+  if (method === "POST" && url.pathname === "/api/files/classify") {
+    if (actor.agentId || !["employee", "super_admin"].includes(actor.principalClass)) throw new AppError(403, "classification_forbidden", "仅员工可以发起文件分类");
+    const assetId = requireUuid(body.assetId, "文件");
+    const versionId = requireUuid(body.versionId, "版本");
+    const file = readAuthorizedFile(db, options.dataRoot, actor, assetId, versionId);
+    const current = get<{ classification: string; media_type: string }>(db, "SELECT classification, media_type FROM file_assets WHERE id = ?", assetId);
+    if (!current) throw new AppError(404, "file_not_found", "文件不存在");
+    const result = await classifyFile(file.name, current.media_type, file.bytes, current.classification);
+    withTransaction(db, () => {
+      run(db, "UPDATE file_assets SET classification = ? WHERE id = ?", result.classification, assetId);
+      run(db, "UPDATE knowledge_documents SET classification = ? WHERE file_asset_id = ?", result.classification, assetId);
+      run(
+        db,
+        "UPDATE knowledge_chunks SET classification = ? WHERE knowledge_document_id IN (SELECT id FROM knowledge_documents WHERE file_asset_id = ?)",
+        result.classification,
+        assetId,
+      );
+    });
+    return { status: 200, body: result };
+  }
   if (method === "GET" && url.pathname === "/api/tasks") return { status: 200, body: { canCreateIntake: canCreateIntake(db, actor), cases: listCases(db, actor) } };
   if (method === "POST" && url.pathname === "/api/intakes") {
     return { status: 201, body: createIntake(db, actor, { customerLabel: body.customerLabel, requirementText: body.requirementText }) };
@@ -589,6 +736,27 @@ async function dispatch(options: ServerOptions, actor: Actor, method: string, ur
   }
   const lifeMatch = /^\/api\/files\/([^/]+)\/lifecycle$/.exec(url.pathname);
   if (lifeMatch && method === "POST") return { status: 200, body: fileLifecycle(db, options.dataRoot, actor, requireUuid(lifeMatch[1], "文件"), body) };
+  const fileReviewsMatch = /^\/api\/files\/([^/]+)\/reviews$/.exec(url.pathname);
+  if (fileReviewsMatch && method === "GET") {
+    const assetId = requireUuid(fileReviewsMatch[1], "文件");
+    assertCan(db, actor, { action: "read", resourceType: "file_asset", resourceId: assetId });
+    return {
+      status: 200,
+      body: {
+        reviews: all<Record<string, unknown>>(
+          db,
+          `SELECT id, proposal_version_id AS versionId, expected_source_version_id AS expectedSourceVersionId,
+                  change_kind AS changeKind, requested_by AS requestedBy, requested_at AS requestedAt,
+                  status, decided_by AS decidedBy, decided_at AS decidedAt, decision_note AS decisionNote
+           FROM file_change_approvals WHERE file_asset_id = ? ORDER BY requested_at DESC`,
+          assetId,
+        ),
+      },
+    };
+  }
+  if (method === "POST" && url.pathname === "/api/sessions/logout") {
+    return { status: 200, body: { ok: true } };
+  }
   const downloadMatch = /^\/api\/files\/([^/]+)\/versions\/([^/]+)$/.exec(url.pathname);
   if (downloadMatch && method === "GET") {
     const file = readAuthorizedFile(db, options.dataRoot, actor, requireUuid(downloadMatch[1], "文件"), requireUuid(downloadMatch[2], "版本"));
@@ -739,7 +907,29 @@ function fileLifecycle(db: DatabaseSync, dataRoot: string, actor: Actor, assetId
   if (op === "mirror") return { versionId: createMirror(db, dataRoot, actor, assetId, requireUuid(body.taskId, "任务")) };
   if (op === "proposal") return { versionId: saveProposal(db, dataRoot, actor, assetId, requireUuid(body.taskId, "任务"), requiredText(body.text, "提案正文", 20000)) };
   if (op === "writeback") return { versionId: writeback(db, dataRoot, actor, assetId, requireUuid(body.proposalVersionId, "提案"), requireUuid(body.expectedSourceVersionId, "源版本")) };
-  if (op === "restore") return { versionId: restoreVersion(db, dataRoot, actor, assetId, requireUuid(body.versionId, "版本")) };
+  if (op === "restore") return { versionId: restoreVersion(db, dataRoot, actor, assetId, requireUuid(body.versionId, "版本"), requireUuid(body.expectedSourceVersionId, "源版本")) };
+  if (op === "request-review") {
+    const changeKind = body.changeKind === "writeback" || body.changeKind === "restore" ? body.changeKind : "";
+    if (!changeKind) throw new AppError(400, "invalid_review_kind", "审核类型无效");
+    const approvalId = requestFileChangeReview(
+      db,
+      actor,
+      assetId,
+      requireUuid(body.versionId, "版本"),
+      requireUuid(body.expectedSourceVersionId, "源版本"),
+      changeKind,
+    );
+    return { approvalId };
+  }
+  if (op === "decide-review") {
+    const decision = body.decision === "approve" || body.decision === "reject" ? body.decision : "";
+    if (!decision) throw new AppError(400, "invalid_review_decision", "审核决定无效");
+    const approvalId = requireUuid(body.approvalId, "审核");
+    const review = get<{ file_asset_id: string }>(db, "SELECT file_asset_id FROM file_change_approvals WHERE id = ?", approvalId);
+    if (!review || review.file_asset_id !== assetId) throw new AppError(404, "file_review_missing", "审核申请不存在");
+    decideFileChangeReview(db, actor, approvalId, decision, String(body.note ?? ""));
+    return { ok: true };
+  }
   if (op === "pointer") {
     assertCan(db, actor, { action: "read", resourceType: "file_asset", resourceId: assetId });
     return { versionId: currentPointer(db, assetId) };
@@ -1031,6 +1221,13 @@ function localPeer(req: http.IncomingMessage): boolean {
   return v4 === "127.0.0.1" || isPrivateIpv4(v4);
 }
 
+function customerWriteIntent(body: Record<string, unknown>): boolean {
+  const text = String(body.message ?? body.text ?? "");
+  if (text.trimStart().startsWith("{")) return true;
+  if (/\b(bills\.write|orders\.(create|update|write)|file\.(write|save|delete)|writeback|execute|run\s+code)\b/i.test(text)) return true;
+  return /(改文件|修改文件|写入文件|删除文件|执行代码|运行代码|创建订单|修改订单|下单|批准|审批|写回)/i.test(text);
+}
+
 function send(res: http.ServerResponse, status: number, body: unknown, req: http.IncomingMessage, options: ServerOptions): void {
   applyCors(req, res, options.corsOrigins);
   const payload = body === null ? "" : JSON.stringify(body);
@@ -1057,16 +1254,22 @@ function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on("data", (chunk: Buffer) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > 1_000_000) {
-        reject(new AppError(413, "payload_too_large", "请求体过大"));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) {
+        reject(new AppError(413, "payload_too_large", "请求体过大"));
+        return;
+      }
       const text = Buffer.concat(chunks).toString("utf8");
       if (!text) {
         resolve({});

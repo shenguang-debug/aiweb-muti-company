@@ -406,6 +406,8 @@ function buildGrants(): GrantSeed[] {
     ...work(USER.sales, DEPT.sales, "seed:sales-work"),
     ...work(USER.tech, DEPT.technology, "seed:tech-work"),
     ...work(USER.techMember, DEPT.technology, "seed:tech-member-work"),
+    { subjectType: "user", subjectId: USER.techMember, resourceType: "file_asset", resourceId: FILE_SHARED, action: "read", reason: "seed:tech-review-file-read" },
+    { subjectType: "user", subjectId: USER.techMember, resourceType: "file_asset", resourceId: FILE_SHARED, action: "approve", reason: "seed:tech-review-file-approve" },
     ...work(USER.finance, DEPT.finance, "seed:finance-work"),
     ...work(AGENT.cs, DEPT.customer_service, "seed:agent-cs"),
     ...work(AGENT.sales, DEPT.sales, "seed:agent-sales"),

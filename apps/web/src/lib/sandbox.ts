@@ -21,6 +21,8 @@ export type Proposal = {
   folder: FolderId;
   orderId: string;
   sourceName: string;
+  classification?: "public" | "internal" | "sensitive" | "secret";
+  classificationSuggestion?: "public" | "internal" | "sensitive" | "secret";
   versions: { at: number; text: string; engine?: MirrorEngine; label?: string }[];
 };
 

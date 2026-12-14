@@ -6,7 +6,7 @@ import { recordAudit } from "./audit.ts";
 import type { Actor } from "./authz.ts";
 import { assertCan, authorize } from "./authz.ts";
 import { sha256 } from "./crypto.ts";
-import { get, run, withTransaction } from "./db.ts";
+import { all, get, run, withTransaction } from "./db.ts";
 import { AppError } from "./errors.ts";
 import { isoNow } from "./crypto.ts";
 
@@ -63,6 +63,8 @@ export function storeNewSource(db: DatabaseSync, dataRoot: string, input: {
   actor: Actor;
   summary: string;
 }): { assetId: string; versionId: string; checksum: string } {
+  if (input.bytes.length > 20_000_000) throw new AppError(413, "file_too_large", "单个文件不能超过 20 MB");
+  if (input.bytes.length === 0) throw new AppError(400, "empty_file", "不能保存空文件");
   const assetId = randomUUID();
   const versionId = randomUUID();
   const checksum = sha256(input.bytes);
@@ -257,7 +259,7 @@ export function saveProposal(db: DatabaseSync, dataRoot: string, actor: Actor, a
 
 export function writeback(db: DatabaseSync, dataRoot: string, actor: Actor, assetId: string, proposalVersionId: string, expectedSourceVersionId: string): string {
   if (actor.agentId) throw new AppError(403, "agent_cannot_finalize", "拒绝访问");
-  assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId, operation: "delivery.review", workflowPrerequisiteSatisfied: true });
+  assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
   const preview = requireAsset(db, assetId);
   if (preview.current_source_version_id !== expectedSourceVersionId) {
     recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.conflict_detected", resourceType: "file_asset", resourceId: assetId, decision: "failed", metadata: { expectedSourceVersionId, current: preview.current_source_version_id } });
@@ -270,6 +272,14 @@ export function writeback(db: DatabaseSync, dataRoot: string, actor: Actor, asse
     }
     const proposal = requireVersion(db, assetId, proposalVersionId);
     if (proposal.content_role !== "proposal") throw new AppError(409, "invalid_proposal", "只能写回提案版本");
+    const approval = get<{ id: string }>(db,
+      `SELECT id FROM file_change_approvals
+       WHERE file_asset_id = ? AND proposal_version_id = ? AND expected_source_version_id = ?
+         AND change_kind = 'writeback' AND status = 'approved' AND decided_by != ?
+       ORDER BY decided_at DESC LIMIT 1`,
+      assetId, proposalVersionId, expectedSourceVersionId, actor.userId,
+    );
+    if (!approval) throw new AppError(403, "file_review_required", "写回必须先由另一名员工批准这份提案和源版本");
     const source = requireVersion(db, assetId, expectedSourceVersionId);
     const sourceBytes = readStored(dataRoot, source.storage_ref);
     const proposalBytes = readStored(dataRoot, proposal.storage_ref);
@@ -318,20 +328,30 @@ export function writeback(db: DatabaseSync, dataRoot: string, actor: Actor, asse
       sha256(proposalBytes),
       assetId,
     );
+    run(db, "UPDATE file_change_approvals SET status = 'consumed' WHERE id = ? AND status = 'approved'", approval.id);
     recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.writeback_completed", resourceType: "file_asset", resourceId: assetId, decision: "completed", taskId: proposal.task_id, metadata: { backupId, writtenId, expectedSourceVersionId } });
     return writtenId;
   });
 }
 
-export function restoreVersion(db: DatabaseSync, dataRoot: string, actor: Actor, assetId: string, versionId: string): string {
+export function restoreVersion(db: DatabaseSync, dataRoot: string, actor: Actor, assetId: string, versionId: string, expectedSourceVersionId: string): string {
   if (actor.agentId) throw new AppError(403, "agent_cannot_finalize", "拒绝访问");
   assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
   return withTransaction(db, () => {
     const asset = requireAsset(db, assetId);
+    if (asset.current_source_version_id !== expectedSourceVersionId) throw new AppError(409, "conflict_detected", "源版本已变化，恢复已取消");
     const source = requireVersion(db, assetId, versionId);
     if (!["source", "writeback", "restore"].includes(source.content_role) || source.task_id) {
       throw new AppError(409, "restore_rejected", "只能恢复无任务绑定的源版本");
     }
+    const approval = get<{ id: string }>(db,
+      `SELECT id FROM file_change_approvals
+       WHERE file_asset_id = ? AND proposal_version_id = ? AND expected_source_version_id = ?
+         AND change_kind = 'restore' AND status = 'approved' AND decided_by != ?
+       ORDER BY decided_at DESC LIMIT 1`,
+      assetId, versionId, expectedSourceVersionId, actor.userId,
+    );
+    if (!approval) throw new AppError(403, "file_review_required", "恢复版本必须先由另一名员工批准目标版本和当前源版本");
     const bytes = readStored(dataRoot, source.storage_ref);
     const restoredId = randomUUID();
     const ref = storageRef(assetId, restoredId);
@@ -359,8 +379,47 @@ export function restoreVersion(db: DatabaseSync, dataRoot: string, actor: Actor,
       sha256(bytes),
       assetId,
     );
+    run(db, "UPDATE file_change_approvals SET status = 'consumed' WHERE id = ? AND status = 'approved'", approval.id);
     recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.restored", resourceType: "file_asset", resourceId: assetId, decision: "completed", metadata: { restoredId, fromVersionId: versionId } });
     return restoredId;
+  });
+}
+
+export function requestFileChangeReview(db: DatabaseSync, actor: Actor, assetId: string, versionId: string, expectedSourceVersionId: string, changeKind: "writeback" | "restore"): string {
+  if (actor.agentId || !["employee", "super_admin"].includes(actor.principalClass)) throw new AppError(403, "file_review_employee_required", "只能由员工提交文件变更审核");
+  assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+  const asset = requireAsset(db, assetId);
+  if (asset.current_source_version_id !== expectedSourceVersionId) throw new AppError(409, "conflict_detected", "源版本已变化，请重新生成提案");
+  const version = requireVersion(db, assetId, versionId);
+  if ((changeKind === "writeback" && (version.content_role !== "proposal" || !version.task_id)) || (changeKind === "restore" && !["source", "writeback", "restore"].includes(version.content_role))) {
+    throw new AppError(409, "invalid_review_target", "审核目标不是有效的文件版本");
+  }
+  const id = randomUUID();
+  run(db,
+    `INSERT INTO file_change_approvals (id, file_asset_id, proposal_version_id, expected_source_version_id, change_kind, requested_by, status)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+    id, assetId, versionId, expectedSourceVersionId, changeKind, actor.userId,
+  );
+  recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: "file.review_requested", resourceType: "file_asset", resourceId: assetId, decision: "approval_required", taskId: version.task_id, metadata: { approvalId: id, versionId, expectedSourceVersionId, changeKind } });
+  return id;
+}
+
+export function decideFileChangeReview(db: DatabaseSync, actor: Actor, approvalId: string, decision: "approve" | "reject", note: string): void {
+  if (actor.agentId || !["employee", "super_admin"].includes(actor.principalClass)) throw new AppError(403, "file_review_employee_required", "只能由员工审批文件变更");
+  withTransaction(db, () => {
+    const approval = get<{ id: string; file_asset_id: string; requested_by: string; status: string; proposal_version_id: string; expected_source_version_id: string }>(
+      db, "SELECT id, file_asset_id, requested_by, status, proposal_version_id, expected_source_version_id FROM file_change_approvals WHERE id = ?", approvalId,
+    );
+    if (!approval || approval.status !== "pending") throw new AppError(409, "file_review_closed", "审核申请不存在或已处理");
+    if (approval.requested_by === actor.userId) throw new AppError(403, "file_review_self_approval", "提交人不能批准自己的文件变更");
+    assertCan(db, actor, { action: "approve", resourceType: "file_asset", resourceId: approval.file_asset_id });
+    const asset = requireAsset(db, approval.file_asset_id);
+    if (asset.current_source_version_id !== approval.expected_source_version_id) throw new AppError(409, "conflict_detected", "源版本已变化，审核申请已失效");
+    run(db,
+      `UPDATE file_change_approvals SET status = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ? AND status = 'pending'`,
+      decision === "approve" ? "approved" : "rejected", actor.userId, isoNow(), note.slice(0, 500), approvalId,
+    );
+    recordAudit(db, { actorType: "user", actorUserId: actor.userId, action: decision === "approve" ? "file.review_approved" : "file.review_rejected", resourceType: "file_asset", resourceId: approval.file_asset_id, decision: decision === "approve" ? "completed" : "denied", metadata: { approvalId, versionId: approval.proposal_version_id, expectedSourceVersionId: approval.expected_source_version_id } });
   });
 }
 
@@ -400,6 +459,18 @@ export function diffLines(before: string, after: string): Array<{ op: "same" | "
 
 export function currentPointer(db: DatabaseSync, assetId: string): string | null {
   return get<{ current_source_version_id: string | null }>(db, "SELECT current_source_version_id FROM file_assets WHERE id = ?", assetId)?.current_source_version_id ?? null;
+}
+
+export function listFileChangeReviews(db: DatabaseSync, actor: Actor, assetId: string): Array<Record<string, unknown>> {
+  assertCan(db, actor, { action: "read", resourceType: "file_asset", resourceId: assetId });
+  return all<Record<string, unknown>>(
+    db,
+    `SELECT id, proposal_version_id AS versionId, expected_source_version_id AS expectedSourceVersionId,
+            change_kind AS changeKind, requested_by AS requestedBy, requested_at AS requestedAt,
+            status, decided_by AS decidedBy, decided_at AS decidedAt, decision_note AS decisionNote
+     FROM file_change_approvals WHERE file_asset_id = ? ORDER BY requested_at DESC`,
+    assetId,
+  );
 }
 
 export { isoNow };

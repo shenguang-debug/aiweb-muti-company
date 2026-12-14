@@ -48,3 +48,24 @@ pub fn budget(model: &str) -> usize {
         64_000
     }
 }
+
+pub fn principal_budget(model: &str, is_employee: bool) -> usize {
+    cap_budget(budget(model), is_employee)
+}
+
+fn cap_budget(configured: usize, is_employee: bool) -> usize {
+    let hard_cap = if is_employee { 256 * 1024 } else { 64 * 1024 };
+    configured.min(hard_cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_context_cannot_raise_identity_caps() {
+        assert_eq!(cap_budget(999_999, false), 64 * 1024);
+        assert_eq!(cap_budget(999_999, true), 256 * 1024);
+        assert_eq!(cap_budget(8_000, true), 8_000);
+    }
+}

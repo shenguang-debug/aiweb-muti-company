@@ -104,6 +104,11 @@ Browser
 - **部门隔离**：员工 API 默认限制在本人部门；客户只能访问本人账号范围内的门户数据；管理角色按授权查看跨部门信息。
 - **人类审批**：Agent 的输出是草稿或辅助建议。订单状态推进、报价确认、审批、发运等关键动作不能由 Agent 自动代替人员确认。
 - **文件处理**：可编辑文件优先在沙箱副本中处理。容器不可用时，某些本机回退路径的隔离强度较低；不要把它当作对抗恶意文件的强安全边界。
+- **沙箱归属**：沙箱镜像绑定首次创建它的员工，其他账号不能凭 UUID 读取或导出；敏感级别文件不允许从沙箱导出。
+- **文件分类**：分类服务只在本机运行，输出仅作为建议，由服务端校验后落库；高敏分类会同步到知识文档与分块，检索端不返回敏感或机密内容。
+- **文件变更审核**：敏感文件的写回与版本恢复需要另一名员工针对具体提案和源版本批准；审批记录落库，不能由前端开关、请求参数或 Agent 代替，同一条审批不能重放。
+- **上下文上限**：客户会话上限 64K、员工上限 256K，按真实 token 计量并在网关执行，不能被模型名称或请求参数抬高。
+- **客户通道**：客户会话只回答授权范围内的问题，不执行工具、代码、文件修改或写回；该限制由服务端执行，不依赖提示词。
 - **网络暴露**：局域网模式用于可信网络中的演示。项目不应被直接暴露到公网；使用前应结合部署环境配置网络隔离、访问控制、备份和密钥管理。
 - **凭据**：仓库提供的是演示身份和本地开发数据，不提供生产身份管理。初始化后修改默认口令，并自行管理模型提供方密钥。
 
@@ -124,6 +129,40 @@ Browser
 ## 版本与测试说明
 
 仓库包含多个时间点的量化测试记录。记录中的样本、阈值和结果属于各自报告当时的测试，不应被解释成当前版本的统一正确率、生产 SLA 或持续安全证明。执行最新代码请以本机实际运行的测试命令和输出为准。
+
+## 依赖与参考方案
+
+1. [astro](https://github.com/withastro/astro)（MIT）
+2. [marked](https://github.com/markedjs/marked)（MIT）
+3. [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）
+4. [serde](https://github.com/serde-rs/serde)（MIT OR Apache-2.0）
+5. [serde_json](https://github.com/serde-rs/json)（MIT OR Apache-2.0）
+6. [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)（MIT）
+7. [zip](https://github.com/zip-rs/zip2)（MIT）
+8. [image](https://github.com/image-rs/image)（MIT OR Apache-2.0）
+9. [roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT OR Apache-2.0）
+10. [calamine](https://github.com/tafia/calamine)（MIT）
+11. [ocrs](https://github.com/robertknight/ocrs)（MIT OR Apache-2.0）
+12. [rten](https://github.com/robertknight/rten)（MIT OR Apache-2.0）
+13. [sha2](https://github.com/RustCrypto/hashes)（MIT OR Apache-2.0）
+14. [argon2](https://github.com/RustCrypto/password-hashes)（MIT OR Apache-2.0）
+15. [aes-gcm](https://github.com/RustCrypto/AEADs)（Apache-2.0 OR MIT）
+16. [base64](https://github.com/marshallpierce/rust-base64)（MIT OR Apache-2.0）
+17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
+18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
+19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
+20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
+21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
+22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
+23. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
+24. [GPTCache](https://github.com/zilliztech/GPTCache)（MIT）
+25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
+26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
+27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
+28. [Codex](https://github.com/openai/codex)（Apache-2.0）
+29. [sandbox-runtime](https://github.com/anthropics/sandbox-runtime)（Apache-2.0）
+
+前 19 项是程序直接使用或打包的依赖；后 10 项是实现时对照过的公开方案，不随仓库分发。
 
 ## 参与贡献
 

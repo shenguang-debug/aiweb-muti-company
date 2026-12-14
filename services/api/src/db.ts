@@ -59,13 +59,14 @@ function applySql(db: DatabaseSync, root: string, file: string, expected: number
 
 export function migrate(db: DatabaseSync, root = findRepoRoot()): void {
   const version = userVersion(db);
-  if (version >= 3) return;
-  if (version !== 0 && version !== 1 && version !== 2) {
+  if (version === 4) return;
+  if (version !== 0 && version !== 1 && version !== 2 && version !== 3) {
     throw new AppError(500, "schema_version", "无法识别的 SQLite user_version");
   }
   if (version === 0) applySql(db, root, "0001_init.sql", 1);
   if (userVersion(db) === 1) applySql(db, root, "0002_catalog.sql", 2);
   if (userVersion(db) === 2) applySql(db, root, "0003_access.sql", 3);
+  if (userVersion(db) === 3) applySql(db, root, "0004_sandbox_reviews.sql", 4);
 }
 
 export function databasePath(root = findRepoRoot()): string {

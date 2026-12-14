@@ -3,10 +3,6 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Live = $env:QINGPAI_LIVE
 if (-not $Live) {
-  $guess = Join-Path (Split-Path $Root -Parent) "新建文件夹 (3)\GitHub\qingpai"
-  if (Test-Path (Join-Path $guess "kernel\Cargo.toml")) { $Live = $guess }
-}
-if (-not $Live) {
   throw "请设置 QINGPAI_LIVE，指向正在运行的 qingpai 目录。"
 }
 if (-not (Test-Path (Join-Path $Live "kernel\Cargo.toml"))) {

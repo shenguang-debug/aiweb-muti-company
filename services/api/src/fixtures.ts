@@ -66,6 +66,8 @@ export const OPTIONAL_TABLES = [
   "retrieval_vectors",
   "approval_requests",
   "tool_gateway_replays",
+  "sandbox_boxes",
+  "file_change_approvals",
 ] as const;
 
 export const DEMO_PASSWORD = "synthetic-demo-only";

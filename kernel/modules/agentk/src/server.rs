@@ -8,6 +8,9 @@ use std::sync::Arc;
 use crate::kernel::Kernel;
 
 pub fn serve(kernel: Arc<Kernel>, bind: &str) -> Result<(), String> {
+    if std::env::var("AGENTK_TOKEN").map(|token| token.len() < 32).unwrap_or(true) {
+        return Err("AGENTK_TOKEN 必须设置为至少 32 个字符；A2A 服务不会匿名启动".into());
+    }
     let listener = TcpListener::bind(bind).map_err(|e| format!("绑定 {bind} 失败：{e}"))?;
     println!("agentk A2A 已启动：http://{bind}/  （{} 个 agent）", kernel.agents.len());
     for stream in listener.incoming().flatten() {
@@ -22,6 +25,7 @@ pub fn serve(kernel: Arc<Kernel>, bind: &str) -> Result<(), String> {
 struct Req {
     method: String,
     path: String,
+    authorization: String,
     body: Vec<u8>,
 }
 
@@ -50,12 +54,19 @@ fn read_req(mut s: &TcpStream) -> Result<Req, String> {
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
     let mut len = 0usize;
+    let mut authorization = String::new();
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
                 len = v.trim().parse().unwrap_or(0);
             }
+            if k.eq_ignore_ascii_case("authorization") {
+                authorization = v.trim().to_string();
+            }
         }
+    }
+    if len > 1_000_000 {
+        return Err("请求体过大".into());
     }
     while buf.len() < head_end + len {
         let n = s.read(&mut tmp).map_err(|e| e.to_string())?;
@@ -67,6 +78,7 @@ fn read_req(mut s: &TcpStream) -> Result<Req, String> {
     Ok(Req {
         method,
         path: path.split('?').next().unwrap_or("/").to_string(),
+        authorization,
         body: buf[head_end..(head_end + len).min(buf.len())].to_vec(),
     })
 }
@@ -77,18 +89,37 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn handle(mut s: TcpStream, k: &Kernel) -> Result<(), String> {
     let req = read_req(&s)?;
+    if !authorized(&req.authorization) {
+        let text = "{\"error\":\"unauthorized\"}";
+        let response = format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", text.len(), text);
+        s.write_all(response.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let seg: Vec<&str> = req.path.trim_matches('/').split('/').filter(|x| !x.is_empty()).collect();
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
     let (status, out) = route(k, &req.method, &seg, &body);
     let text = serde_json::to_string_pretty(&out).unwrap_or_default();
+    let status_text = match status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 413 => "Payload Too Large", _ => "Error" };
     let resp = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        if status == 200 { "OK" } else { "Error" },
+        status_text,
         text.len(),
         text
     );
     s.write_all(resp.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn authorized(header: &str) -> bool {
+    let expected = std::env::var("AGENTK_TOKEN").ok();
+    authorize_from(expected.as_deref(), header)
+}
+
+fn authorize_from(env_token: Option<&str>, header: &str) -> bool {
+    let Some(provided) = header.strip_prefix("Bearer ") else { return false };
+    let Some(expected) = env_token else { return false };
+    if expected.len() < 32 || provided.len() != expected.len() { return false; }
+    provided.as_bytes().iter().zip(expected.as_bytes()).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
 fn route(k: &Kernel, method: &str, seg: &[&str], body: &Value) -> (u16, Value) {
@@ -140,6 +171,20 @@ fn route(k: &Kernel, method: &str, seg: &[&str], body: &Value) -> (u16, Value) {
         }
         ("POST", ["a2a"]) => a2a(k, body),
         _ => (404, json!({"error": "not_found", "path": seg.join("/")})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a2a_requires_configured_bearer_token() {
+        let token = "0123456789abcdef0123456789abcdef";
+        assert!(authorize_from(Some(token), &format!("Bearer {token}")));
+        assert!(!authorize_from(Some(token), "Bearer short"));
+        assert!(!authorize_from(Some(token), ""));
+        assert!(!authorize_from(None, &format!("Bearer {token}")));
     }
 }
 

@@ -64,7 +64,7 @@ pub fn chat(cfg: &ProviderConfig, system: &str, user: &str) -> Result<String, St
             "stream": false,
             "think": false,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "options": {"temperature": 0.2}
+            "options": {"temperature": 0.2, "num_predict": 800}
         })
     } else {
         json!({

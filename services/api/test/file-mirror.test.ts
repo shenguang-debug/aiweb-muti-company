@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { saveSandbox } from "../src/file-mirror.ts";
 import { packOffice } from "../src/office-pack.ts";
-import { request, startHarness } from "./harness.ts";
+import { login, request, startHarness } from "./harness.ts";
 
 process.env.SANDBOX_MIRROR_ENGINE = "node";
 
@@ -41,11 +41,15 @@ test("mirror script writes only a version inside the sandbox tree", () => {
 test("sandbox save and rollback stay on the copy", async () => {
   const harness = await startHarness();
   try {
+    const tech = await login(harness.base, "demo-tech");
+    const sales = await login(harness.base, "demo-sales");
     const box = randomUUID();
     const id = randomUUID();
     const source = path.join(harness.dataRoot, "source.md");
     fs.writeFileSync(source, "源文件不要动");
-    const saved = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+    const anonymous = await request(harness.base, null, "POST", "/api/sandbox/mirror", { op: "save", box, folder: "user", name: "x.md", text: "anonymous" });
+    assert.equal(anonymous.status, 401);
+    const saved = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,
       id,
@@ -56,7 +60,11 @@ test("sandbox save and rollback stay on the copy", async () => {
       text: "第一版",
     });
     assert.equal(saved.status, 200, saved.text);
-    const again = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+    const oversized = await request(harness.base, tech, "POST", "/api/sandbox/mirror", { op: "save", box, id: randomUUID(), folder: "user", name: "large.txt", text: "x".repeat(1_000_001) });
+    assert.equal(oversized.status, 413);
+    const crossBox = await request(harness.base, sales, "GET", `/api/sandbox/mirror?box=${box}`);
+    assert.equal(crossBox.status, 403);
+    const again = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,
       id,
@@ -67,7 +75,7 @@ test("sandbox save and rollback stay on the copy", async () => {
       text: "第二版",
     });
     assert.equal(again.status, 200, again.text);
-    const rolled = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+    const rolled = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "rollback",
       box,
       id,
@@ -79,7 +87,7 @@ test("sandbox save and rollback stay on the copy", async () => {
     assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001", "客户需求.sandbox.md.002", "客户需求.sandbox.md.003"]);
     assert.equal(file.versions.every((item) => item.engine === "node"), true);
     assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
-    const outside = await request(harness.base, null, "POST", "/api/sandbox/mirror", {
+    const outside = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,
       folder: "user",
@@ -88,6 +96,15 @@ test("sandbox save and rollback stay on the copy", async () => {
     });
     assert.equal(outside.status, 400);
     assert.equal(fs.existsSync(path.join(harness.dataRoot, "session.key")), false);
+    const classified = await request(harness.base, tech, "POST", "/api/sandbox/mirror", { op: "classify", box, id });
+    assert.equal(classified.status, 200, classified.text);
+    assert.equal((classified.json as { classification: string; suggestion: string }).classification, "internal");
+    const secretId = randomUUID();
+    const secretFile = await request(harness.base, tech, "POST", "/api/sandbox/mirror", { op: "save", box, id: secretId, folder: "user", name: "notes.txt", text: "password=NOT-A-REAL-PASSWORD" });
+    assert.equal(secretFile.status, 200, secretFile.text);
+    const secretClass = await request(harness.base, tech, "POST", "/api/sandbox/mirror", { op: "classify", box, id: secretId });
+    assert.equal((secretClass.json as { classification: string; suggestion: string }).classification, "secret");
+    assert.equal((secretClass.json as { suggestion: string }).suggestion, "secret");
   } finally {
     await harness.close();
   }

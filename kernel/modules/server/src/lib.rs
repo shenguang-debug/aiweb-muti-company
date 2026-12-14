@@ -200,10 +200,20 @@ impl Ctx {
 }
 
 fn fault_doc_path() -> PathBuf {
+    const REL: &str = "柴油/ops/故障诊断词库.md";
     if let Ok(root) = std::env::var("CHONGPAI_KB_ROOT") {
-        return PathBuf::from(root).join("柴油/ops/故障诊断词库.md");
+        return PathBuf::from(root).join(REL);
     }
-    PathBuf::from(r"E:\Users\admin\Desktop\project\kb\柴油\ops\故障诊断词库.md")
+    for root in [
+        "infrastructure/knowledge/diesel-reference",
+        "../infrastructure/knowledge/diesel-reference",
+    ] {
+        let path = PathBuf::from(root).join(REL);
+        if path.exists() {
+            return path;
+        }
+    }
+    PathBuf::from("../infrastructure/knowledge/diesel-reference").join(REL)
 }
 
 pub fn serve(config: Config) -> Result<(), String> {

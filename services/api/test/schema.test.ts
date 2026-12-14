@@ -21,10 +21,10 @@ test("schema keeps the 32 MVP tables plus the persistence tables and rejects wri
     }
     const version = harness.db.prepare("PRAGMA user_version").get() as { user_version: number };
     const foreignKeys = harness.db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number };
-    assert.equal(version.user_version, 3);
+    assert.equal(version.user_version, 4);
     assert.equal(foreignKeys.foreign_keys, 1);
     migrate(harness.db, findRepoRoot());
-    assert.equal((harness.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+    assert.equal((harness.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
 
     assert.throws(() => harness.db.exec(`INSERT INTO workflow_tasks (id, run_id, step_id, owner_department_id) VALUES ('${randomUUID()}', '${randomUUID()}', '${randomUUID()}', '${randomUUID()}')`));
     assert.throws(() => harness.db.exec("DELETE FROM permission_grants"), /revoked, not deleted/);

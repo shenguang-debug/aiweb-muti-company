@@ -248,6 +248,7 @@ function engineLabel(engine: Proposal["versions"][number]["engine"]): string {
 async function mirrorCall(body: Record<string, unknown>): Promise<{ engine: "docker" | "node"; file: Proposal }> {
   const response = await fetch("/api/sandbox/mirror", {
     method: "POST",
+    credentials: "same-origin",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...body, box: sandboxBox() }),
   });
@@ -263,7 +264,7 @@ function remember(file: Proposal) {
 
 async function refreshMirrors() {
   try {
-    const response = await fetch(`/api/sandbox/mirror?box=${encodeURIComponent(sandboxBox())}`);
+    const response = await fetch(`/api/sandbox/mirror?box=${encodeURIComponent(sandboxBox())}`, { credentials: "same-origin" });
     const json = (await response.json()) as { files?: Proposal[] };
     if (!response.ok || !json.files) return;
     const localOnly = proposals.filter((row) => !json.files?.some((item) => item.id === row.id));
@@ -306,6 +307,7 @@ async function copySource() {
       sourceName: name,
       text: mirrorText(name),
     });
+    await classifyMirror(saved.file);
     writing = false;
     remember(saved.file);
     openKey(`proposal:${saved.file.id}`);
@@ -344,6 +346,7 @@ async function saveProposal() {
       sourceName: row.sourceName,
       text: editor.value,
     });
+    await classifyMirror(saved.file);
     writing = false;
     remember(saved.file);
     openKey(selectedKey);
@@ -352,6 +355,23 @@ async function saveProposal() {
   } catch (error) {
     writing = false;
     toast((error as Error).message, "bad");
+  }
+}
+
+async function classifyMirror(file: Proposal) {
+  try {
+    const response = await fetch("/api/sandbox/mirror", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "classify", box: sandboxBox(), id: file.id }),
+    });
+    const result = await response.json() as { classification?: Proposal["classification"]; suggestion?: Proposal["classificationSuggestion"] };
+    if (!response.ok) return;
+    file.classification = result.classification;
+    file.classificationSuggestion = result.suggestion;
+  } catch {
+    /* 分类失败不影响副本保存，服务端仍按 internal 保护。 */
   }
 }
 

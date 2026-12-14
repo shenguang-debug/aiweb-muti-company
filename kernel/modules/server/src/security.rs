@@ -17,6 +17,9 @@ impl RateLimiter {
     fn allow(&self, key: &str, limit: u32, window_secs: i64) -> bool {
         let now = ma_model::now_ms() / 1000;
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 20_000 {
+            map.retain(|_, (started, _)| now - *started < window_secs);
+        }
         let entry = map.entry(key.to_string()).or_insert((now, 0));
         if now - entry.0 >= window_secs {
             *entry = (now, 0);
@@ -67,7 +70,7 @@ pub fn guard(req: &Request, rate: &RateLimiter) -> Option<Response> {
     }
     let ip = client_ip(req);
     let (limit, window) = if req.path.ends_with("/auth/login") {
-        (30, 60)
+        (12, 60)
     } else if req.path.contains("/public/") {
         (60, 60)
     } else {

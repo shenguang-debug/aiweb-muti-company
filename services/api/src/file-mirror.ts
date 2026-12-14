@@ -9,6 +9,9 @@ import { findRepoRoot } from "./root.ts";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TEXT = new Set(["md", "txt", "json", "csv", "docx", "xlsx", "pptx", "pdf"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
+const MAX_VERSIONS = 100;
+const MAX_VERSION_BYTES = 1_000_000;
+const MAX_INDEX_BYTES = 10_000_000;
 
 export type MirrorEngine = "docker" | "node";
 
@@ -20,11 +23,14 @@ export type MirrorFile = {
   name: string;
   orderId: string;
   sourceName: string;
+  classification?: "public" | "internal" | "sensitive" | "secret";
+  classificationSuggestion?: "public" | "internal" | "sensitive" | "secret";
+  classificationEngine?: string;
   versions: MirrorVersion[];
 };
 
 type StoredVersion = { at: number; engine: MirrorEngine; file: string };
-type StoredFile = { id: string; folder: "user" | "project"; name: string; orderId: string; sourceName: string; versions: StoredVersion[] };
+type StoredFile = { id: string; folder: "user" | "project"; name: string; orderId: string; sourceName: string; classification?: MirrorFile["classification"]; classificationSuggestion?: MirrorFile["classificationSuggestion"]; classificationEngine?: string; versions: StoredVersion[] };
 
 let dockerProbe: { at: number; ok: boolean } | null = null;
 
@@ -47,7 +53,18 @@ export function listSandbox(root: string, box: string): MirrorFile[] {
   return readIndex(root, box).map((row) => withText(treeOf(root, box), row));
 }
 
+export function setSandboxClassification(root: string, box: string, id: string, result: { classification: NonNullable<MirrorFile["classification"]>; suggestion: NonNullable<MirrorFile["classificationSuggestion"]>; engine: string }): void {
+  const index = readIndex(root, box);
+  const row = index.find((item) => item.id === requireBox(id));
+  if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+  row.classification = result.classification;
+  row.classificationSuggestion = result.suggestion;
+  row.classificationEngine = result.engine;
+  writeIndex(root, box, index);
+}
+
 export async function saveSandbox(root: string, input: { box: string; id?: string; folder: string; name: string; orderId?: string; sourceName?: string; text: string }): Promise<{ engine: MirrorEngine; file: MirrorFile }> {
+  if (Buffer.byteLength(input.text, "utf8") > MAX_VERSION_BYTES) throw new AppError(413, "mirror_text_too_large", "单个镜像版本不能超过 1 MB");
   const box = requireBox(input.box);
   const folder = requireFolder(input.folder);
   const name = requireName(input.name);
@@ -85,7 +102,7 @@ export async function rollbackSandbox(root: string, input: { box: string; id: st
 }
 
 async function appendVersion(tree: string, row: StoredFile, text: string): Promise<MirrorEngine> {
-  if (row.versions.length >= 100) throw new AppError(409, "mirror_full", "修改记录已经有 100 版");
+  if (row.versions.length >= MAX_VERSIONS) throw new AppError(409, "mirror_full", "修改记录已经有 100 版");
   const file = `${row.name}.${String(row.versions.length + 1).padStart(3, "0")}`;
   const rel = `${row.folder}/${row.id}/${file}`;
   const engine = await writeInSandbox(tree, rel, text);
@@ -189,9 +206,11 @@ function readIndex(root: string, box: string): StoredFile[] {
   const file = indexPath(root, requireBox(box));
   if (!fs.existsSync(file)) return [];
   try {
+    if (fs.statSync(file).size > MAX_INDEX_BYTES) throw new AppError(413, "mirror_index_too_large", "沙箱索引过大");
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { files?: StoredFile[] };
     return Array.isArray(parsed.files) ? parsed.files : [];
-  } catch {
+  } catch (error) {
+    if (error instanceof AppError) throw error;
     throw new AppError(500, "mirror_index", "沙箱记录读不出来");
   }
 }
@@ -211,6 +230,9 @@ function withText(tree: string, row: StoredFile): MirrorFile {
     name: row.name,
     orderId: row.orderId,
     sourceName: row.sourceName,
+    classification: row.classification ?? "internal",
+    classificationSuggestion: row.classificationSuggestion,
+    classificationEngine: row.classificationEngine,
     versions: row.versions.map((version, index) => ({
       at: version.at,
       engine: version.engine,

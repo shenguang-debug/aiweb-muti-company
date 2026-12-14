@@ -246,6 +246,7 @@ test("file writeback stops on conflict and knowledge search does not reveal hidd
   const harness = await startHarness();
   try {
     const tech = await login(harness.base, "demo-tech");
+    const techMember = await login(harness.base, "demo-tech-member");
     const sales = await login(harness.base, "demo-sales");
     const finance = await login(harness.base, "demo-finance");
     const cs = await login(harness.base, "demo-cs");
@@ -281,14 +282,60 @@ test("file writeback stops on conflict and knowledge search does not reveal hidd
       proposalVersionId: proposalId,
       expectedSourceVersionId: (before.json as { versionId: string }).versionId,
     });
-    assert.equal(written.status, 200, written.text);
+    assert.equal(written.status, 403);
+    const requestReview = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, {
+      op: "request-review", changeKind: "writeback", versionId: proposalId,
+      expectedSourceVersionId: (before.json as { versionId: string }).versionId,
+    });
+    assert.equal(requestReview.status, 200, requestReview.text);
+    const approvalId = (requestReview.json as { approvalId: string }).approvalId;
+    const selfApprove = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "decide-review", approvalId, decision: "approve" });
+    assert.equal(selfApprove.status, 403);
+    const approve = await request(harness.base, techMember, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "decide-review", approvalId, decision: "approve", note: "合成样例复核" });
+    assert.equal(approve.status, 200, approve.text);
+    const replayApprove = await request(harness.base, techMember, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "decide-review", approvalId, decision: "approve", note: "重复提交" });
+    assert.equal(replayApprove.status, 409);
+    const writtenAfterReview = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, {
+      op: "writeback", proposalVersionId: proposalId,
+      expectedSourceVersionId: (before.json as { versionId: string }).versionId,
+    });
+    assert.equal(writtenAfterReview.status, 200, writtenAfterReview.text);
     const diff = await request(harness.base, tech, "GET", `/api/files/${FILE_SHARED}/diff?from=${VERSION_SHARED}&to=${proposalId}`);
     assert.equal(diff.status, 200);
     assert.ok((diff.json as { diff: Array<{ op: string }> }).diff.some((line) => line.op === "add"));
-    const restored = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "restore", versionId: VERSION_SHARED });
+    const afterWrite = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "pointer" });
+    const restoredDirect = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "restore", versionId: VERSION_SHARED, expectedSourceVersionId: (afterWrite.json as { versionId: string }).versionId });
+    assert.equal(restoredDirect.status, 403);
+    const restoreRequest = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "request-review", changeKind: "restore", versionId: VERSION_SHARED, expectedSourceVersionId: (afterWrite.json as { versionId: string }).versionId });
+    assert.equal(restoreRequest.status, 200, restoreRequest.text);
+    const restoreApprovalId = (restoreRequest.json as { approvalId: string }).approvalId;
+    const approveRestore = await request(harness.base, techMember, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "decide-review", approvalId: restoreApprovalId, decision: "approve", note: "合成恢复检查" });
+    assert.equal(approveRestore.status, 200, approveRestore.text);
+    const restored = await request(harness.base, tech, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "restore", versionId: VERSION_SHARED, expectedSourceVersionId: (afterWrite.json as { versionId: string }).versionId });
     assert.equal(restored.status, 200, restored.text);
     const salesWrite = await request(harness.base, sales, "POST", `/api/files/${FILE_SHARED}/lifecycle`, { op: "proposal", taskId: task.id, text: "不允许" });
     assert.equal(salesWrite.status, 403);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("classification raises protection on chunks as well as parent records", async () => {
+  const harness = await startHarness();
+  try {
+    const tech = await login(harness.base, "demo-tech");
+    harness.db.prepare("UPDATE file_assets SET classification = 'sensitive' WHERE id = ?").run(FILE_SHARED);
+    harness.db.prepare("UPDATE knowledge_documents SET classification = 'internal' WHERE file_asset_id = ?").run(FILE_SHARED);
+    harness.db.prepare("UPDATE knowledge_chunks SET classification = 'internal' WHERE knowledge_document_id IN (SELECT id FROM knowledge_documents WHERE file_asset_id = ?)").run(FILE_SHARED);
+    const classified = await request(harness.base, tech, "POST", "/api/files/classify", { assetId: FILE_SHARED, versionId: VERSION_SHARED });
+    assert.equal(classified.status, 200, classified.text);
+    assert.equal((classified.json as { classification: string }).classification, "sensitive");
+    const document = harness.db.prepare("SELECT classification FROM knowledge_documents WHERE file_asset_id = ?").get(FILE_SHARED) as { classification: string };
+    const chunks = harness.db.prepare("SELECT DISTINCT classification FROM knowledge_chunks WHERE knowledge_document_id IN (SELECT id FROM knowledge_documents WHERE file_asset_id = ?)").all(FILE_SHARED) as Array<{ classification: string }>;
+    assert.equal(document.classification, "sensitive");
+    assert.ok(chunks.length > 0 && chunks.every((row) => row.classification === "sensitive"));
+    const hiddenSearch = await request(harness.base, tech, "GET", "/api/knowledge/search?q=SYNTHETIC-BOUNDARY-MARKER");
+    assert.equal((hiddenSearch.json as { count: number }).count, 0);
   } finally {
     await harness.close();
   }

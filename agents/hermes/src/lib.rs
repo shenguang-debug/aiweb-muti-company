@@ -5,6 +5,8 @@ use provider::{chat, from_env, validate, ProviderConfig};
 use sandbox::{check_draft, docker_args};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::OnceLock;
+use tiktoken_rs::{cl100k_base, CoreBPE};
 
 const DRAFTS: &[&str] = &[
     "structure_requirement",
@@ -78,6 +80,10 @@ pub struct TurnIn {
     pub sandbox_script: String,
     #[serde(default = "default_true")]
     pub read_env: bool,
+    #[serde(default)]
+    pub audience: String,
+    #[serde(default)]
+    pub context_limit_tokens: usize,
 }
 
 fn default_true() -> bool { true }
@@ -169,6 +175,11 @@ fn complete(spec: &Spec, input: &TurnIn, cfg: &ProviderConfig) -> Result<TurnOut
         )
     };
     let user = format!("{}\n\n{}", input.text, excerpt_block(&input.excerpts));
+    let token_cap = context_cap(input.audience.as_str(), input.context_limit_tokens);
+    let input_tokens = count_tokens(&system).saturating_add(count_tokens(&user)).saturating_add(8);
+    if input_tokens.saturating_add(800) > token_cap {
+        return Err(format!("输入上下文超过身份硬限制 {token_cap} tokens；未调用模型"));
+    }
     let text = chat(cfg, &system, &user)?;
     let parsed = parse_model_json(&text)?;
     let kept = check_draft(&input.sandbox_script, department, &allowed, &parsed)?;
@@ -185,6 +196,28 @@ fn complete(spec: &Spec, input: &TurnIn, cfg: &ProviderConfig) -> Result<TurnOut
         reply: format!("{}已起草，使用模型 {}。请在案例页核对后亲自提交。\n{}\n{}", spec.label, cfg.model, field_lines(spec, &kept), excerpt_block(&input.excerpts)),
         draft: Some(DraftOut { action: spec.action.into(), step: input.step.clone(), fields }),
     })
+}
+
+fn count_tokens(text: &str) -> usize {
+    static BPE: OnceLock<Option<CoreBPE>> = OnceLock::new();
+    if let Some(bpe) = BPE.get_or_init(|| cl100k_base().ok()).as_ref() {
+        return bpe.encode_with_special_tokens(text).len();
+    }
+    let mut non_latin = 0usize;
+    let mut latin = 0usize;
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch.is_ascii_whitespace() || ch.is_ascii_punctuation() {
+            latin += 1;
+        } else {
+            non_latin += 1;
+        }
+    }
+    non_latin.saturating_add(latin.div_ceil(4)).saturating_add(1)
+}
+
+fn context_cap(audience: &str, requested: usize) -> usize {
+    let hard_cap = if audience == "employee" { 262_144 } else { 65_536 };
+    if requested == 0 { hard_cap } else { requested.min(hard_cap) }
 }
 
 fn empty_draft(spec: &Spec, step: &str) -> DraftOut {
@@ -274,6 +307,14 @@ mod tests {
     }
 
     #[test]
+    fn context_caps_are_identity_bound_and_count_tokens() {
+        assert_eq!(context_cap("customer", usize::MAX), 65_536);
+        assert_eq!(context_cap("employee", usize::MAX), 262_144);
+        assert_eq!(context_cap("employee", 8_000), 8_000);
+        assert!(count_tokens(&"中文内容".repeat(200)) < "中文内容".repeat(200).len());
+    }
+
+    #[test]
     fn money_fields_never_call_the_model() {
         let out = run_turn(TurnIn {
             text: "请按目录写一个报价".into(),
@@ -281,6 +322,8 @@ mod tests {
             excerpts: vec![ExcerptIn { name: "手册".into(), excerpt: "参考价 100".into() }],
             sandbox_script: String::new(),
             read_env: false,
+            audience: "employee".into(),
+            context_limit_tokens: 262_144,
         });
         assert!(out.reply.contains("由人填写"));
         assert!(out.reply.contains("未调用模型"));
@@ -295,6 +338,8 @@ mod tests {
             excerpts: vec![],
             sandbox_script: String::new(),
             read_env: false,
+            audience: "employee".into(),
+            context_limit_tokens: 262_144,
         });
         assert!(out.reply.contains("未配置供应商"));
         assert!(out.draft.unwrap().fields.iter().all(|field| field.value.is_empty()));

@@ -57,23 +57,28 @@ impl Sandbox {
             return Err(format!("沙盒只允许访问 {:?}，拒绝：{rel}", self.allow));
         }
         let joined = self.root.join(p);
-        // 已存在的文件再用 canonicalize 校验一次，防符号链接逃逸
-        if joined.exists() {
-            let canon = joined
-                .canonicalize()
-                .map_err(|e| format!("解析路径失败：{e}"))?;
-            if !canon.starts_with(&self.root) {
-                return Err(format!("沙盒拒绝越界路径：{rel}"));
-            }
-            return Ok(canon);
+        let mut ancestor = joined.as_path();
+        let mut missing = Vec::new();
+        while !ancestor.exists() {
+            let name = ancestor.file_name().ok_or_else(|| format!("沙盒拒绝越界路径：{rel}"))?;
+            missing.push(name.to_os_string());
+            ancestor = ancestor.parent().ok_or_else(|| format!("沙盒拒绝越界路径：{rel}"))?;
         }
-        Ok(joined)
+        let canon = ancestor.canonicalize().map_err(|e| format!("解析路径失败：{e}"))?;
+        if !canon.starts_with(&self.root) {
+            return Err(format!("沙盒拒绝越界路径：{rel}"));
+        }
+        let mut resolved = canon;
+        for component in missing.into_iter().rev() {
+            resolved.push(component);
+        }
+        Ok(resolved)
     }
 
     fn allowed(&self, first: &str) -> bool {
         self.allow
             .iter()
-            .any(|a| a == "*" || a == first || a.trim_end_matches('/') == first)
+            .any(|a| a != "*" && (a == first || a.trim_end_matches('/') == first))
     }
 
     pub fn read(&self, rel: &str) -> Result<String, String> {
@@ -103,5 +108,21 @@ mod tests {
         assert!(sb.resolve("../secret").is_err());
         assert!(sb.resolve("/etc/passwd").is_err());
         assert!(sb.resolve("prompt.md").is_err());
+        let outside = std::env::temp_dir().join(format!("agentk-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(dir.join("memory")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, dir.join("memory/link")).unwrap();
+            assert!(sb.resolve("memory/link/new.txt").is_err());
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&outside, dir.join("memory/link")).is_ok() {
+            assert!(sb.resolve("memory/link/new.txt").is_err());
+        }
+        assert!(Sandbox::new(&dir, vec!["*".into()]).unwrap().resolve("prompt.md").is_err());
+        let _ = std::fs::remove_dir_all(&outside);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

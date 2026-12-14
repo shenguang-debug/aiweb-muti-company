@@ -22,13 +22,13 @@ kernel/
 │  ├─ studio/                 工作台：Agent/规则/技能/工作流 + SQLite 运行器 + 结构编辑
 │  ├─ api/                    /api/v1 信封
 │  └─ server/                 HTTP + 静态托管 + /studio/ + CLI
-└─ bin/multi-agents-kernel.exe  预编译 Windows 可执行（release）
+└─ bin/ma-server.exe  预编译 Windows 可执行（release，启动脚本的后备）
 ```
 
 ## 构建与测试
 
 ```bash
-cargo test                 # 76 tests
+cargo test                 # 144 tests
 cargo build --release
 cargo run --release --bin ma-server -- selftest
 ```

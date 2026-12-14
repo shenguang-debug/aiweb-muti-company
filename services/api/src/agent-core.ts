@@ -6,13 +6,15 @@ import { findRepoRoot } from "./root.ts";
 
 export type AgentDraft = { action: string; step: string; fields: Array<{ key: string; label: string; value: string; source: "model" | "human" | "empty" }> };
 
-export function runAgentCore(input: { text: string; step: string; excerpts: Array<{ name: string; excerpt: string }> }): Promise<{ reply: string; draft: AgentDraft | null }> {
+export function runAgentCore(input: { text: string; step: string; excerpts: Array<{ name: string; excerpt: string }>; audience: "customer" | "employee" }): Promise<{ reply: string; draft: AgentDraft | null }> {
   const root = findRepoRoot();
   const executable = hermesExecutable(root);
   const payload = JSON.stringify({
     text: input.text,
     step: input.step,
     excerpts: input.excerpts,
+    audience: input.audience,
+    contextLimitTokens: input.audience === "customer" ? 65_536 : 262_144,
     sandboxScript: path.join(root, "infrastructure", "sandbox", "check-draft.mjs"),
     readEnv: true,
   });
