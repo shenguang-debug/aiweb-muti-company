@@ -9,7 +9,7 @@ SHA-256：`10b3fbd98aa1773045f5b349acc22ce8a124f05b6410647187410c88c56a6c1f`
 在 `kernel` 目录可以单独看内核是否起来：
 
 ```powershell
-.\bin\ma-server.exe serve --port 4310 --bind [::1]:4310 --web ..\apps\web\dist --state var/state.json
+.\bin\ma-server.exe serve --port 4316 --bind 127.0.0.1:4316 --web ..\apps\web\dist --state var/state.json
 ```
 
 平时从仓库根目录执行 `scripts\start-all.ps1`。它会拉起内核和网页，网页在 `http://127.0.0.1:4310`。

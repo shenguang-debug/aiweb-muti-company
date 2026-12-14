@@ -51,7 +51,6 @@ pub fn api_response(
     agent_id: &str,
     action: Action,
     body: &Value,
-    auth_header: Option<&str>,
 ) -> ApiResult {
     let started = Instant::now();
     let finish = |status: u16, payload: Value, started: Instant| ApiResult {
@@ -66,21 +65,6 @@ pub fn api_response(
             json!({"error":"agent_not_found","message": format!("没有 {agent_id} 这个部门 Agent")}),
             started,
         );
-    }
-
-    let expect = format!("Bearer {}", brain::api_token(agent_id));
-    if let Some(given) = auth_header {
-        if given != expect {
-            return finish(
-                401,
-                json!({
-                    "error": "unauthorized",
-                    "message": "Authorization 需要是部门自己的 Bearer token",
-                    "expect": expect
-                }),
-                started,
-            );
-        }
     }
 
     match action {
@@ -245,7 +229,6 @@ pub fn agents_index() -> Value {
                 "role": a.role,
                 "dept": a.dept,
                 "base": format!("/api/v1/agents/{}", a.id),
-                "token": a.token,
                 "actions": a.actions,
                 "topics": a.topics,
                 "sla": a.sla,
@@ -256,7 +239,7 @@ pub fn agents_index() -> Value {
     json!({"object":"list","count": data.len(),"data": data})
 }
 
-/// `GET /api/v1/agents/{id}`：单部门详情 + 接入参数。
+/// `GET /api/v1/agents/{id}`：单部门公开说明，不包含认证凭据。
 pub fn agent_detail(id: &str) -> Option<Value> {
     let a = agent_by_id(id)?;
     Some(json!({
@@ -274,7 +257,6 @@ pub fn agent_detail(id: &str) -> Option<Value> {
         "topics": a.topics,
         "sla": a.sla,
         "actions": a.actions,
-        "token": a.token,
         "sample": a.sample,
         "endpoints": {
             "chat": "POST /api/v1/agents/{id}/chat",
@@ -322,56 +304,22 @@ mod tests {
     use super::*;
     use ma_state::seed::fresh;
 
-    fn call(
-        state: &mut AppState,
-        agent: &str,
-        action: Action,
-        body: Value,
-        auth: Option<&str>,
-    ) -> ApiResult {
-        api_response(state, agent, action, &body, auth)
+    fn call(state: &mut AppState, agent: &str, action: Action, body: Value) -> ApiResult {
+        api_response(state, agent, action, &body)
     }
 
     #[test]
     fn unknown_agent_is_404() {
         let mut s = fresh();
-        let r = call(
-            &mut s,
-            "nobody",
-            Action::Chat,
-            json!({"message":"hi"}),
-            None,
-        );
+        let r = call(&mut s, "nobody", Action::Chat, json!({"message":"hi"}));
         assert_eq!(r.status, 404);
         assert_eq!(r.body["error"], "agent_not_found");
     }
 
     #[test]
-    fn wrong_token_is_401_with_expect() {
-        let mut s = fresh();
-        let r = call(
-            &mut s,
-            "cs",
-            Action::Chat,
-            json!({"message":"hi"}),
-            Some("Bearer nope"),
-        );
-        assert_eq!(r.status, 401);
-        assert_eq!(r.body["expect"], "Bearer qp_cs_7f3c2a");
-        let ok = call(
-            &mut s,
-            "cs",
-            Action::Chat,
-            json!({"message":"hi"}),
-            Some("Bearer qp_cs_7f3c2a"),
-        );
-        assert_eq!(ok.status, 200);
-    }
-
-    #[test]
     fn empty_message_is_422() {
         let mut s = fresh();
-        let r = call(&mut s, "cs", Action::Chat, json!({"message":"   "}), None);
+        let r = call(&mut s, "cs", Action::Chat, json!({"message":"   "}));
         assert_eq!(r.status, 422);
         assert_eq!(r.body["field"], "message");
     }
@@ -379,13 +327,7 @@ mod tests {
     #[test]
     fn chat_envelope_is_complete() {
         let mut s = fresh();
-        let r = call(
-            &mut s,
-            "manufacturing",
-            Action::Chat,
-            json!({"message":"台架结果怎么样"}),
-            None,
-        );
+        let r = call(&mut s, "manufacturing", Action::Chat, json!({"message":"台架结果怎么样"}));
         assert_eq!(r.status, 200);
         assert_eq!(r.body["object"], "agent.reply");
         assert_eq!(r.body["agent"], "manufacturing");
@@ -403,7 +345,7 @@ mod tests {
     #[test]
     fn orders_are_scoped_by_owner() {
         let mut s = fresh();
-        let r = call(&mut s, "finance", Action::Orders, json!({}), None);
+        let r = call(&mut s, "finance", Action::Orders, json!({}));
         assert_eq!(r.status, 200);
         assert_eq!(r.body["count"], 1);
         assert_eq!(r.body["data"][0]["order_id"], "P20261126003");
@@ -414,7 +356,7 @@ mod tests {
     fn handoff_requires_fields_and_appends_event() {
         let mut s = fresh();
         let before = s.events.len();
-        let bad = call(&mut s, "cs", Action::Handoff, json!({"to":"finance"}), None);
+        let bad = call(&mut s, "cs", Action::Handoff, json!({"to":"finance"}));
         assert_eq!(bad.status, 422);
         assert_eq!(s.events.len(), before);
 
@@ -423,7 +365,6 @@ mod tests {
             "cs",
             Action::Handoff,
             json!({"to":"finance","topic":"quote.request","order_id":"P20261126102000","summary":"请核价"}),
-            None,
         );
         assert_eq!(ok.status, 202);
         assert_eq!(ok.body["target_name"], "财务");
@@ -435,9 +376,9 @@ mod tests {
     #[test]
     fn agent_docs_and_mechanisms_expose_real_values() {
         let index = agents_index();
-        assert_eq!(index["count"], 5);
+        assert_eq!(index["count"], 9);
         let one = agent_detail("cs").expect("客服详情");
-        assert_eq!(one["token"], "qp_cs_7f3c2a");
+        assert!(one.get("token").is_none());
         assert!(agent_detail("nobody").is_none());
         let m = mechanisms();
         assert_eq!(m["limits"]["edit_file_max_chars"], 150_000);

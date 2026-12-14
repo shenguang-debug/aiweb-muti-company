@@ -45,7 +45,7 @@ Windows 上 `cc` 会通过 vswhere 找到 VS 的 `cl.exe`；找不到就会报�
 ## 命令
 
 ```bash
-ma-server serve [--port 4310] [--bind [::1]:4310] [--web ../apps/web/dist] [--studio ../studio]
+ma-server serve [--port 4316] [--bind 127.0.0.1:4316] [--web ../apps/web/dist] [--studio ../studio]
                 [--var var] [--state var/state.json]
 ma-server chat --agent cs "矿卡 10L，40 套怎么选？"
 ma-server bench [--iters 2000]

@@ -171,7 +171,7 @@ export type MemoryReviewItem = {
   knowledgeId: string;
 };
 
-const KERNEL_ORIGIN = "http://[::1]:4310";
+const KERNEL_ORIGIN = "http://127.0.0.1:4316";
 
 export function parseMemoryJudgment(
   reply: string,

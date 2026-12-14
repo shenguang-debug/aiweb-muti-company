@@ -1,10 +1,50 @@
 import http from "node:http";
 
-const KERNEL_HOST = "::1";
-const KERNEL_PORT = 4310;
+const KERNEL_HOST = "127.0.0.1";
+const KERNEL_PORT = 4316;
+const KERNEL_AUTHORITY = `${KERNEL_HOST}:${KERNEL_PORT}`;
 
-function kernelUrl(path: string): string {
-  return `http://[${KERNEL_HOST}]:${KERNEL_PORT}${path}`;
+// 内网回环请求走 http.request，绕开 NODE_USE_ENV_PROXY 注入的系统代理。
+// 代理软件常把 [::1] 也交给 7890，导致 /api/v1/state 等内部校验被误判为未登录。
+function kernelJson<T>(path: string, cookie: string, timeoutMs = 2000): Promise<T | null> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "GET", path, headers: cookie ? { cookie } : {} },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on("end", () => {
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) return resolve(null);
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T);
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("kernel_timeout")));
+    req.on("error", () => resolve(null));
+    req.end();
+  });
+}
+
+// Node 24 requires the forwarded Host header to match the request authority,
+// so rewrite Host (and Origin) to the kernel address before proxying.
+function kernelForwardHeaders(req: http.IncomingMessage): http.OutgoingHttpHeaders {
+  const headers: http.OutgoingHttpHeaders = { ...req.headers };
+  delete headers.connection;
+  delete headers["transfer-encoding"];
+  headers.host = KERNEL_AUTHORITY;
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin) {
+    try {
+      headers.origin = `${new URL(origin).protocol}//${KERNEL_AUTHORITY}`;
+    } catch {
+      delete headers.origin;
+    }
+  }
+  return headers;
 }
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -86,9 +126,24 @@ export function createApiServer(options: ServerOptions): http.Server {
 
 export async function listen(server: http.Server, host: string, port = 0): Promise<number> {
   const bound = await bind(server, host, port);
+  const extras: http.Server[] = [];
   if (host === "127.0.0.1" || host === "::1") {
     const lan = lanIpv4();
-    if (lan) await bindLan(server, lan, bound);
+    if (lan) {
+      const extra = await bindLan(server, lan, bound);
+      if (extra) extras.push(extra);
+    }
+    if (host === "127.0.0.1") {
+      const extra = await bindLoopback6(server, bound);
+      if (extra) extras.push(extra);
+    }
+  }
+  if (extras.length > 0) {
+    const originalClose = server.close.bind(server);
+    server.close = ((callback?: (error?: Error) => void) => {
+      for (const extra of extras) extra.close();
+      return originalClose(callback);
+    }) as typeof server.close;
   }
   return bound;
 }
@@ -113,7 +168,7 @@ function bind(server: http.Server, host: string, port: number): Promise<number> 
   });
 }
 
-async function bindLan(server: http.Server, lan: string, port: number): Promise<void> {
+async function bindLan(server: http.Server, lan: string, port: number): Promise<http.Server | null> {
   const extra = http.createServer();
   for (const listener of server.listeners("request")) {
     extra.on("request", listener as (req: http.IncomingMessage, res: http.ServerResponse) => void);
@@ -121,9 +176,28 @@ async function bindLan(server: http.Server, lan: string, port: number): Promise<
   try {
     await bind(extra, lan, port);
     console.log(`http://${lan}:${port}`);
+    return extra;
   } catch (error) {
     const message = error instanceof Error ? error.message : "绑定失败";
     console.error(`局域网 ${lan} 未监听：${message}`);
+    return null;
+  }
+}
+
+// localhost 常解析到 ::1，这个监听让 localhost:4310 与 127.0.0.1:4310 指向同一前端。
+async function bindLoopback6(server: http.Server, port: number): Promise<http.Server | null> {
+  const extra = http.createServer();
+  for (const listener of server.listeners("request")) {
+    extra.on("request", listener as (req: http.IncomingMessage, res: http.ServerResponse) => void);
+  }
+  try {
+    await bind(extra, "::1", port);
+    console.log(`http://[::1]:${port}`);
+    return extra;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "绑定失败";
+    console.error(`IPv6 回环 [::1] 未监听：${message}`);
+    return null;
   }
 }
 
@@ -348,21 +422,16 @@ function isStaffSurface(method: string, pathname: string): boolean {
 
 async function kernelEmployee(cookie: string | undefined): Promise<KernelStaff | null> {
   if (!cookie?.includes("ma_sid=")) return null;
-  try {
-    const response = await fetch(kernelUrl("/api/v1/auth/me"), {
-      headers: { cookie },
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { user?: { role?: string; deptId?: string; name?: string; deptName?: string } };
-    const user = body.user;
-    const role = String(user?.role ?? "").toLowerCase();
-    if (!user || (role !== "employee" && role !== "owner")) return null;
-    const origin = `${user.name || "员工"} · ${user.deptName || user.deptId || ""}`.slice(0, 80);
-    return { role, deptId: user.deptId || "", origin };
-  } catch {
-    return null;
-  }
+  const body = await kernelJson<{ user?: { role?: string; deptId?: string; name?: string; deptName?: string } }>(
+    "/api/v1/auth/me",
+    cookie,
+    2000,
+  );
+  const user = body?.user;
+  const role = String(user?.role ?? "").toLowerCase();
+  if (!user || (role !== "employee" && role !== "owner")) return null;
+  const origin = `${user.name || "员工"} · ${user.deptName || user.deptId || ""}`.slice(0, 80);
+  return { role, deptId: user.deptId || "", origin };
 }
 
 async function dispatchKernel(
@@ -754,17 +823,9 @@ async function readRaw(req: http.IncomingMessage): Promise<Buffer> {
 
 async function kernelRole(cookie: string | undefined): Promise<{ role: string; deptId: string } | null> {
   if (!cookie) return null;
-  try {
-    const response = await fetch(kernelUrl("/api/v1/auth/me"), {
-      headers: { cookie },
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { user?: { role?: string; deptId?: string } };
-    return { role: String(body.user?.role ?? "").toLowerCase(), deptId: String(body.user?.deptId ?? "") };
-  } catch {
-    return null;
-  }
+  const body = await kernelJson<{ user?: { role?: string; deptId?: string } }>("/api/v1/auth/me", cookie, 2000);
+  if (!body) return null;
+  return { role: String(body.user?.role ?? "").toLowerCase(), deptId: String(body.user?.deptId ?? "") };
 }
 
 async function proxyScopedState(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -780,10 +841,14 @@ async function proxyScopedState(req: http.IncomingMessage, res: http.ServerRespo
     res.end(JSON.stringify({ error: "forbidden", message: "客户不能读取内部交接" }));
     return;
   }
-  const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
-  const state = (await upstream.json().catch(() => null)) as { events?: Array<{ from?: string; to?: string }> } | null;
-  const events = (state?.events ?? []).filter((event) => who.role === "owner" || event.from === who.deptId || event.to === who.deptId);
-  res.writeHead(upstream.ok ? 200 : upstream.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  const state = await kernelJson<{ events?: Array<{ from?: string; to?: string }> }>("/api/v1/state", cookie, 3000);
+  if (!state) {
+    res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify({ error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
+    return;
+  }
+  const events = (state.events ?? []).filter((event) => who.role === "owner" || event.from === who.deptId || event.to === who.deptId);
+  res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify({ events }));
 }
 
@@ -816,8 +881,7 @@ async function proxyGuardedHandoff(req: http.IncomingMessage, res: http.ServerRe
   if (body.topic === "task.accept") {
     const target = String(body.summary ?? "").match(/^\[accept:([^\]]+)\]/)?.[1] ?? "";
     const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
-    const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
-    const state = (await upstream.json().catch(() => null)) as { events?: Array<{ id?: string; to?: string; topic?: string }> } | null;
+    const state = await kernelJson<{ events?: Array<{ id?: string; to?: string; topic?: string }> }>("/api/v1/state", cookie, 3000);
     const event = (state?.events ?? []).find((item) => item.id === target && item.topic === "task.handoff");
     if (!event || event.to !== agentId) {
       res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -826,11 +890,10 @@ async function proxyGuardedHandoff(req: http.IncomingMessage, res: http.ServerRe
     }
   }
   await new Promise<void>((resolve) => {
-    const headers = { ...req.headers, "content-length": String(raw.length) };
-    delete headers.connection;
-    delete headers["transfer-encoding"];
+    const headers = kernelForwardHeaders(req);
+    headers["content-length"] = String(raw.length);
     const proxy = http.request(
-      { host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers },
+      { host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "POST", path: req.url, headers },
       (upstream) => {
         res.writeHead(upstream.statusCode ?? 502, upstream.headers);
         upstream.pipe(res);
@@ -840,7 +903,7 @@ async function proxyGuardedHandoff(req: http.IncomingMessage, res: http.ServerRe
     proxy.on("error", () => {
       if (!res.headersSent) {
         res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-        res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+        res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
       }
       resolve();
     });
@@ -889,7 +952,7 @@ async function proxyItChat(req: http.IncomingMessage, res: http.ServerResponse, 
   if (!upstream) {
     if (!res.headersSent) {
       res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+      res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
     }
     return;
   }
@@ -921,7 +984,7 @@ function forwardKernel(
     delete headers.connection;
     delete headers["transfer-encoding"];
     const proxy = http.request(
-      { host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers },
+      { host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "POST", path: req.url, headers },
       (upstream) => {
         const chunks: Buffer[] = [];
         upstream.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
@@ -941,11 +1004,9 @@ function forwardKernel(
 
 function proxyKernel(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   return new Promise((resolve) => {
-    const headers = { ...req.headers };
-    delete headers.connection;
-    delete headers["transfer-encoding"];
+    const headers = kernelForwardHeaders(req);
     const proxy = http.request(
-      { host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: req.method, path: req.url, headers },
+      { host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: req.method, path: req.url, headers },
       (upstream) => {
         res.writeHead(upstream.statusCode ?? 502, upstream.headers);
         upstream.pipe(res);
@@ -955,7 +1016,7 @@ function proxyKernel(req: http.IncomingMessage, res: http.ServerResponse): Promi
     proxy.on("error", () => {
       if (!res.headersSent) {
         res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-        res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+        res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
       }
       resolve();
     });

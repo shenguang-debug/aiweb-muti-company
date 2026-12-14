@@ -357,17 +357,17 @@ mod tests {
     }
 
     #[test]
-    fn post_chat_with_bearer_works() {
+    fn post_chat_without_session_is_rejected() {
         let body = r#"{"message":"台架结果怎么样"}"#;
         let raw = format!(
-            "POST /api/v1/agents/manufacturing/chat HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer qp_mfg_2d7a91\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            "POST /api/v1/agents/manufacturing/chat HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
             body.len(),
             body
         );
         let addr = one_shot();
         let res = call(&addr, &raw);
-        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-        assert!(res.contains("16.2 kPa"), "{res}");
+        assert!(res.starts_with("HTTP/1.1 401"), "{res}");
+        assert!(res.contains("请先登录员工账号"), "{res}");
     }
 
     #[test]

@@ -163,7 +163,6 @@ fn cmd_chat(args: &[String]) -> i32 {
         &agent,
         ma_api::Action::Chat,
         &json!({ "message": message }),
-        None,
     );
     if result.status != 200 {
         eprintln!("{} {}", result.status, result.body);

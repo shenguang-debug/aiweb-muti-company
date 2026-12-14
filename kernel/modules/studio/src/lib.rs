@@ -2093,7 +2093,7 @@ mod tests {
     fn seed_has_agents_rules_skills_workflows_and_sql() {
         let s = store("seed");
         let doc = s.doc();
-        assert_eq!(doc.agents.len(), 5);
+        assert_eq!(doc.agents.len(), 9);
         assert!(doc.agents[0].rules.len() >= 3);
         assert!(doc.agents[0].skills.len() >= 3);
         assert_eq!(doc.workflows.len(), 2);

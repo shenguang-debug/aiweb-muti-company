@@ -1,0 +1,1 @@
+async function r(a,n){const t=await fetch("/api/v1"+a,{credentials:"same-origin",headers:{"content-type":"application/json"},...n});if(t.status===401)throw new Error("登录状态已失效，请重新登录");const e=await t.json().catch(()=>({}));if(!t.ok)throw new Error(e.message||`HTTP ${t.status}`);return e}export{r as k};

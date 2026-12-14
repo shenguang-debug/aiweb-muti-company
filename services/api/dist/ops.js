@@ -54,7 +54,7 @@ function meta(row) {
 export function listOps(db, caller) {
     const rows = all(db, `SELECT occurred_at, action, metadata_redacted FROM audit_events
      WHERE action IN ('feedback.report', 'memory.merge', 'plugin.publish', 'plugin.sandbox', 'mcp.register', 'mcp.dial', 'workflow.final', 'workflow.judge')
-     ORDER BY occurred_at DESC LIMIT 80`);
+     ORDER BY occurred_at DESC LIMIT 400`);
     const visible = rows.filter((row) => {
         if (caller.owner)
             return true;
@@ -84,7 +84,8 @@ export function submitFeedback(db, caller, title, detail) {
         throw new AppError(400, "invalid_field", "标题用几个字写清问题。");
     if (body.length < 4 || body.length > 400)
         throw new AppError(400, "invalid_field", "说明写具体一点，不超过一段。");
-    if (!caller.dept)
+    const dept = caller.dept || (caller.owner ? "admin" : "");
+    if (!dept)
         throw new AppError(403, "memory_scope", "反馈要挂在部门上。");
     const id = recordAudit(db, {
         actorType: "user",
@@ -92,7 +93,7 @@ export function submitFeedback(db, caller, title, detail) {
         action: "feedback.report",
         resourceType: "audit_event",
         decision: "completed",
-        metadata: { dept: caller.dept, title: name, detail: body, message: `${name}：${body}`, installs: false },
+        metadata: { dept, title: name, detail: body, message: `${name}：${body}`, installs: false, to: "it" },
     });
     return { id };
 }
@@ -141,7 +142,7 @@ const DEPT_LABEL = {
     manufacturing: "制造",
     delivery: "交付",
 };
-const KERNEL_ORIGIN = "http://[::1]:4310";
+const KERNEL_ORIGIN = "http://127.0.0.1:4316";
 export function parseMemoryJudgment(reply, ids, libraries) {
     const known = new Set(ids);
     const byName = new Map(libraries.filter((item) => item.name.trim()).map((item) => [item.name.trim(), item.id]));

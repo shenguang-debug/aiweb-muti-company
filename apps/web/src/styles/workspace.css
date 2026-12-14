@@ -1633,7 +1633,136 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
 .chat-grid > .stack {
   min-height: 0;
   height: 100%;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(120px, 1fr) auto;
+  overflow-y: auto;
+}
+.chat-grid > .stack > .dept-desk-card {
+  grid-row: 1;
+}
+.chat-grid > .stack > .order-card {
+  grid-row: 2;
+}
+.chat-grid > .stack > .review-card {
+  grid-row: 3;
+}
+
+/* ---------- 本门台（工作台右栏） ---------- */
+.dept-desk-card .sc-head {
+  gap: 8px;
+}
+.dept-desk-card .sc-head > span {
+  white-space: nowrap;
+}
+.dept-desk-card .dept-desk-scroll {
+  max-height: 210px;
+  overflow-y: auto;
+}
+.dept-tabs {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.dept-tabs button {
+  height: 22px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+}
+.dept-tabs button:hover {
+  color: var(--ink);
+  border-color: #cdd4c8;
+}
+.dept-tabs button.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.dept-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dept-metric {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fbfcf9;
+}
+.dept-metric span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dept-metric b {
+  display: block;
+  margin-top: 3px;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.dept-list-head {
+  margin-top: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.dept-list {
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.dept-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.dept-list li b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.dept-list li i {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-style: normal;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.dept-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--faint);
+}
+.dept-full {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 12px;
+  border-top: 1px solid #f0f2ec;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.dept-full:hover {
+  color: var(--ink);
 }
 .order-card {
   min-height: 0;
@@ -2825,6 +2954,11 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
   gap: 8px;
   position: sticky;
   top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+.desk-rail a[data-desk="query"] + a[data-dept] {
+  margin-top: 4px;
 }
 .desk-rail a,
 .desk-rail button {
@@ -3479,6 +3613,8 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
   .desk-rail {
     flex-direction: row;
     position: static;
+    max-height: none;
+    overflow: visible;
   }
   .desk-rail a,
   .desk-rail button {

@@ -1,5 +1,4 @@
 import { STATUSES, timeAgo } from '../data/types';
-import { sendToLogin } from '../lib/api';
 import { qs, esc } from '../lib/ui';
 
 /**
@@ -46,10 +45,6 @@ function publicNote(note: string): string {
 
 async function load<T>(url: string): Promise<T> {
   const res = await fetch(url, { credentials: 'same-origin' });
-  if (res.status === 401) {
-    sendToLogin();
-    return new Promise(() => {});
-  }
   if (!res.ok) throw new Error(`${url} ${res.status}`);
   return (await res.json()) as T;
 }

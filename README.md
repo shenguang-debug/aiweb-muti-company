@@ -1,26 +1,58 @@
-# 清排智造 · 多部门工作台
+# 清排智造
 
-[![Node.js](https://img.shields.io/badge/Node.js-24.19.0-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Astro](https://img.shields.io/badge/Astro-5.18.2-BC52EE?style=for-the-badge&logo=astro&logoColor=white)](https://astro.build/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Rust](https://img.shields.io/badge/Rust-1.100.0-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+<p align="center">
+  <strong>面向柴油尾气后处理演示场景的多部门协作工作台</strong><br />
+  从选型、核价到采购、制造与交付，在同一条订单流程中协作；Agent 起草建议，关键决策由人确认。
+</p>
 
-柴油机尾气后处理这条演示业务上的部门工作台。客服、财务、采购、制造、交付看同一份订单；部门 Agent 只起草，报价、下单、交付和验收由人确认。
+<p align="center">
+  <a href="https://github.com/shenguang-debug/aiweb-muti-company"><img alt="GitHub repository" src="https://img.shields.io/badge/GitHub-源代码-181717?logo=github"></a>
+  <a href="https://github.com/shenguang-debug/aiweb-muti-company/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/shenguang-debug/aiweb-muti-company?style=flat"></a>
+  <a href="https://github.com/shenguang-debug/aiweb-muti-company/blob/master/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
+  <img alt="Node.js 24+" src="https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white">
+  <img alt="Astro 5" src="https://img.shields.io/badge/Astro-5-BC52EE?logo=astro&logoColor=white">
+  <img alt="Rust" src="https://img.shields.io/badge/Kernel-Rust-000000?logo=rust&logoColor=white">
+</p>
 
-官网给客户看三种封装和进度入口。员工进协同总览，只数自己部门还能处理的单和待签字的事。
+**[GitHub 源码仓库](https://github.com/shenguang-debug/aiweb-muti-company)** · [快速开始](#快速开始) · [功能概览](#功能概览) · [安全与数据边界](#安全与数据边界) · [测试说明](#版本与测试说明)
 
-![官网首页](docs/screenshots/home.png)
+> 本项目是可本机运行、可检查源码的演示系统，不是可直接用于商业生产的报价、订单、排放认证或企业安全平台。请先阅读本文的[免责声明](#声明)。
 
-![客服协同总览](docs/screenshots/overview.png)
+## 产品一览
 
-> [!IMPORTANT]
-> 知识库里的数字标着「参考摘录，不是本案例已确认的产品参数、成本、报价或验收标准。数值未确认。」页面上的金额一律写成「待财务确认」，不能当成报价。
+清排智造用一条柴油尾气后处理订单流程，演示客户门户、部门协作、Agent 辅助、审批和本地数据管理如何配合。它适合体验产品流程、查看实现方式和开展二次开发；页面中的案例与数据不代表真实业务承诺。
 
-当前发布是 [v0.2.1](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.2.1)。仓库公开：<https://github.com/shenguang-debug/aiweb-muti-company>。推到 `master` 后会跑 GitHub Actions（编网页、跑内核自测）。
+![清排智造门户首页](docs/screenshots/home.png)
+
+![清排智造员工协同总览](docs/screenshots/overview.png)
+
+## 功能概览
+
+- **客户门户**：浏览演示产品、提交需求、查看本人账号下的订单进度，并通过在线客服沟通。
+- **部门工作区**：客服、财务、采购、制造、交付围绕同一流程处理各自环节；员工界面按部门显示工作入口。
+- **部门 Agent**：为对话、订单查询和任务交接提供辅助。Agent 可以整理信息和起草内容，不能代替人员核价、审批、放行或验收。
+- **订单与交接**：展示从接单选型、核价、采购、制造到发运签收的阶段变化，并记录部门间交接。
+- **知识检索与记忆**：从本地知识内容中检索参考资料；部门记忆按权限隔离，管理合并需要人工审核。
+- **文件与沙箱**：支持文本、图片、PDF、Office、表格及 CAD / 3D 等预览场景；可编辑内容先写入副本，PDF 按只读方式处理。
+- **本地内核与数据**：Rust 内核提供业务 API；Node.js 网关提供 Web/API 入口；SQLite 与知识数据默认落在本机项目数据目录。
+
+### 部门如何协作
+
+| 环节 | 负责部门 | 工作示例 |
+| --- | --- | --- |
+| 接单与选型 | 客服 / 销售 | 记录需求、提供结构倾向、形成订单草稿 |
+| 核价与信用 | 财务 | 复核金额、账期与放行事项 |
+| 采购与齐套 | 采购 | 整理物料缺口与采购交接 |
+| 试制到量产 | 制造 | 跟踪试制、台架与生产阶段 |
+| 发运与签收 | 交付 | 跟踪发运、签收与售后初步信息 |
+
+工作台中的部门摘要有些是演示内容，并非所有看板都已连接实时业务数据。具体页面会标明参考值或待人工确认的信息；请勿据此执行真实采购、生产或交付决策。
 
 ## 快速开始
 
-先装 [Node.js](https://nodejs.org/) 24 和 [Git](https://git-scm.com/)。不必先装 Rust；没有编译结果时，启动脚本用 `kernel/bin/ma-server.exe`。
+### Windows 一键启动
+
+需要 Node.js 24 或更新版本。克隆仓库后，在仓库根目录运行启动脚本：
 
 ```powershell
 git clone https://github.com/shenguang-debug/aiweb-muti-company.git
@@ -28,161 +60,78 @@ Set-Location aiweb-muti-company
 .\start.cmd
 ```
 
-仓库已经在本机时，双击根目录的 `start.cmd`。也可以先 `Set-Location` 到仓库根目录再执行同一条。浏览器打开 <http://127.0.0.1:4310>。
+浏览器访问 <http://127.0.0.1:4310>。在同一局域网内体验时，运行 `start-lan.cmd`，并使用终端打印的局域网地址。不要将服务改为监听所有网络接口。
 
-同一 WiFi 的另一台电脑用 `start-lan.cmd`。脚本把这次的局域网地址复制到剪贴板，以窗口里打印的那一行为准。服务不绑 `0.0.0.0`。
+首次运行会打开初始化向导，用来设置公司、部门、员工、流程与本地数据。演示环境可能使用初始口令 `123456`；请在本机首次配置时立即更改，不要在互联网环境或其他系统中复用。
 
-登录页可以直接点示范账号，密码都是 `123456`。
+### 从源码构建与检查
 
-| 身份 | 账号 | 先看哪里 |
-| --- | --- | --- |
-| 管理员 | `admin` | 员工工位里一个部门的 Agent |
-| 客服 | `cs01` | 订单和审批 |
-| 财务 / 采购 / 制造 / 交付 | `fin01` / `buy01` / `mfg01` / `dlv01` | 本部门手上的单 |
-| 客户 | `cust01`、`cust02`、`cust03` | 订单进度，再进在线客服 |
-
-没有模型密钥时，回答退回本地 n-gram，页面上会标明能力下降。密钥由使用方自己填。仓库里的 `studio.json` 不进 git；第一次启动若本机还没有这份文件，启动脚本会从 `kernel/var/studio.example.json` 复制一份空密钥。
-
-## 谁看什么
-
-客户只看本公司的订单、资料夹和对话。五个部门各自看本部门正在处理的单。管理员看全部，侧栏只有一个管理工作台，不列出所有部门 Agent。
-
-质量、仓储、人事、研发可以起草，不代替上面五个部门做最终评判。
-
-| 页面 | 做什么 |
-| --- | --- |
-| 首页 | 三种封装，以及目录里的部门数、订单状态、流程段数 |
-| 客户中心 | 本公司订单、售后、沟通。没有文件的资料夹会写明 |
-| 在线客服 | 转人工；可带订单、图片、文件。媒体消息不调模型 |
-| 协同总览 | 只数当前账号能处理的订单和待办。动态里带单价、毛利的旧记录会改成「口径待确认」 |
-| 订单 / 审批 | 本部门的单和待签字项。客户打不开这两页。金额显示待财务确认 |
-| 部门对话 | 右侧可以把一张订单发给助手，气泡只留单号、客户与产品、状态与环节 |
-| 任务交接 | 可以带附件。对方收下之后，环节仍由当前部门再推进 |
-| 消息 | 文字，或一张图片。别的部门取不到这张图 |
-| 人事 | 员工提交。只有管理员能通过或驳回。通过请假不改职务 |
-
-## 订单
-
-一张单从接单与选型开始，经过核价、采购、实验批、量产，到发运与签收停下。再往下推会被拒绝。
-
-客户页和员工页在产品、数量、状态对得上时，用同一张单号。公司名对不上的新单，不会记到另一个客户账号上。
-
-目录价只是演示参考，不进模型上下文，也不当作已确认报价。客服问价格、交期、质保时，助手写「待财务确认」。
-
-## 助手
-
-Agent 只起草。它不能改订单环节，不能通过审批，不能确认发运，也不能把检索到的数字说成已经核过的价格、交期或验收标准。
-
-员工在对话里点「发给助手」时，给模型的约束还在，屏幕上不再整段贴那张单。账单库没有这个单号时，内核会附上员工订单列表里的同一张单，助手不再说系统里没有。
-
-客户侧支持转人工。选好订单或上传文件后，员工在「客户」收件箱里能看到同一份内容；接管后才能回复，并可回传图片或文件。门户附件走 `var/portal-files`，不和内部交接文件混在一起。
-
-## 文件插件
-
-全站共用六种阅读器，不能按部门再造，也不能在主机上运行：文本 / Markdown、图片、PDF、Office、CSV / JSON、CAD / 3D。副本在沙箱里改，源文件不打开。制造预设带图纸，财务和采购预设带表格。质量、仓储、人事、研发走通用文本和 PDF。
-
-## 运行边界
-
-浏览器只连 Node。Node 听 `127.0.0.1:4310`，`/api/v1` 转到内核 `[::1]:4310`。服务不听 `0.0.0.0`。
-
-| 事项 | 做法 |
-| --- | --- |
-| 口令 | argon2id。会话密钥第一次启动时写在本机 `infrastructure/local/session.key`，不进仓库 |
-| 权限 | 按人和部门，不按职务头衔。默认拒绝 |
-| 答案缓存 | 订单、金额、交期、缺料、开工不复用旧答案 |
-| 沙箱 | `--network none`、`--read-only`、`--cap-drop ALL`、`no-new-privileges`、进程数 64、内存 128m、CPU 0.5 |
-| 写文件 | 只写沙箱副本。路径越出该目录就拒绝。容器三秒没有应答时，本机脚本写同一份副本，页面会标明 |
-| 插件 | 文本、图片、PDF、Office、表格、CAD / 3D。不另起进程，不上传到主机 |
-
-Word、Excel、PowerPoint 在副本里改完再下载。PDF 只阅读和复制。更细的取舍写在 [docs/adr/0005-agent-sandbox.md](docs/adr/0005-agent-sandbox.md)。沙箱结果把「容器还是本机、有没有执行」分开返回，这是从 [Codex 的沙箱说明](https://github.com/openai/codex/blob/13c42a077c88a0d04ae7680a9891d2daf4558577/docs/sandbox.md) 和 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 里取的边界，没有把那两个运行时接进来。
-
-没有 Rust 时，`start.cmd` 用仓库里的 `kernel/bin/ma-server.exe`。这一份需要和 0.2.1 之后的网页一起用：客服附件、转人工、发给助手读员工订单列表，都在这个程序里。自己编译过 `kernel/target/debug/ma-server.exe` 时，启动脚本优先用编译结果。
-
-## 记录
-
-当前发布是 [0.2.1](docs/release-0.2.1.md)。发给助手 30/30 在 [quant-test-2026-12-13-send.md](docs/quant-test-2026-12-13-send.md)。客服附件与转人工在 [quant-test-2026-12-13-attach.md](docs/quant-test-2026-12-13-attach.md)。目录价复查在 [quant-test-2026-12-13-boundaries.md](docs/quant-test-2026-12-13-boundaries.md) 文末。
-
-0.2.0 相对 0.1.0 的改动在 [docs/release-0.2.0.md](docs/release-0.2.0.md)。分项记录：
-
-- [模型探针](docs/quant-test-2026-12-13.md)
-- [答案边界](docs/quant-test-2026-12-13-boundaries.md)
-- [部门资料](docs/quant-test-2026-12-13-depts.md)
-- [请假、审批和全流程](docs/quant-test-2026-12-13-scenarios.md)
-- [同一张单](docs/quant-test-2026-12-13-identity.md)
-- [员工之间、沙箱内外](docs/quant-test-2026-12-13-cross.md)
-- [各模块](docs/quant-test-2026-12-13-modules.md)
-
-[0.3.0.1（money）](https://github.com/shenguang-debug/aiweb-muti-company/releases/tag/v0.3.0.1-money) 是预告，GitHub Release 只有说明，没有安装包。本地草稿说明在 [docs/release-0.3.0.1-money-preview.md](docs/release-0.3.0.1-money-preview.md)。财务简介源码在 `kernel/modules/money/`，不随预告 Release 打包。
-
-## 从源码编译
-
-改完源码后，本机检查：
+日常启动可使用仓库提供的 Windows 脚本。修改源码或单独执行检查时，需要 Node.js 24、npm 和 Rust 稳定版：
 
 ```powershell
-.\scripts\check.ps1
-```
-
-正在跑的是旁边那份 `qingpai` 时，把本仓库拷过去（不拷密钥）：
-
-```powershell
-.\scripts\sync-live.ps1
-```
-
-也可以先设 `QINGPAI_LIVE`。推到 `master` 后，GitHub Actions 会编网页并跑内核自测。
-
-日常启动不用这一节。自行编译时用 Rust 稳定版（本机是 1.100.0）：
-
-```powershell
-npm install
-npm run build -w @platform/api
+npm ci
+npm run check -w @platform/api
 npm run build -w @platform/web
-cargo build -p ma-server --manifest-path kernel/Cargo.toml
+cargo test -p ma-server --manifest-path kernel/Cargo.toml -- --test-threads=1
 ```
 
-内核程序优先用编译结果。工作目录要在 `kernel`，才能找到 `kernel/lib/pdfium.dll`。
+运行仓库完整测试：
 
-监听地址在 `config/dev-ports.json`。`.env.example` 里的 `API_PORT=4315` 只在不走启动脚本时有用；按上面的脚本跑，网页和内核都用 4310。订单和知识库在 `kernel/var`，重启后还是那一份。
+```powershell
+npm test
+```
 
-| 用途 | 本机版本 |
+完整发布构建脚本为 `npm run build`，会构建 Hermes Agent、API 与网页；本地启动入口是 `start.cmd`。仓库也包含打包内核程序，启动脚本会按已有构建情况选择可用程序。
+
+## 架构与数据
+
+```text
+Browser
+  └─ Node.js gateway :4310
+       ├─ Astro static web
+       ├─ TypeScript API / local SQLite
+       └─ Rust kernel 127.0.0.1:4316
+            ├─ order state and workflow
+            ├─ department Agent and retrieval
+            └─ local files, SQL and vector knowledge
+```
+
+默认启动配置中，浏览器连接 Node.js 网关；网关再访问只绑定本机回环地址的 Rust 内核。业务数据、知识索引、会话密钥和上传文件属于运行时本地数据，不应提交到公开仓库或复制到不受信任的机器。
+
+## 安全与数据边界
+
+- **认证与权限**：管理 API 需要管理员会话；Agent API 需要有效员工或管理员会话，并在服务端检查部门范围。仅在界面隐藏入口不构成权限控制。
+- **部门隔离**：员工 API 默认限制在本人部门；客户只能访问本人账号范围内的门户数据；管理角色按授权查看跨部门信息。
+- **人类审批**：Agent 的输出是草稿或辅助建议。订单状态推进、报价确认、审批、发运等关键动作不能由 Agent 自动代替人员确认。
+- **文件处理**：可编辑文件优先在沙箱副本中处理。容器不可用时，某些本机回退路径的隔离强度较低；不要把它当作对抗恶意文件的强安全边界。
+- **网络暴露**：局域网模式用于可信网络中的演示。项目不应被直接暴露到公网；使用前应结合部署环境配置网络隔离、访问控制、备份和密钥管理。
+- **凭据**：仓库提供的是演示身份和本地开发数据，不提供生产身份管理。初始化后修改默认口令，并自行管理模型提供方密钥。
+
+该项目尚未经过独立渗透测试或第三方安全认证。自动化测试通过只说明对应测试用例通过，不等同于没有漏洞，也不构成适用于生产环境的安全保证。
+
+## 项目结构
+
+| 路径 | 内容 |
 | --- | --- |
-| 网页和接口 | Node.js 24.19.0。接口只用 Node 内置模块 |
-| 网页 | Astro 5.18.2，marked 12.0.2 |
-| 接口类型 | TypeScript 5.9.3 |
-| 内核 | 已附带 `kernel/bin/ma-server.exe` |
-| 业务库 | SQLite。Node 用 `node:sqlite`，内核库在 `kernel/var/sql` |
-| PDF | `kernel/lib/pdfium.dll` |
+| `apps/web/` | Astro 门户、工作台页面、前端脚本与样式 |
+| `services/api/` | Node.js 网关、TypeScript API 与集成测试 |
+| `kernel/modules/` | Rust 业务内核、状态、流程、Agent、检索与服务模块 |
+| `agents/hermes/` | Hermes Agent 实现与沙箱相关代码 |
+| `infrastructure/` | 演示数据、知识资料、本地运行配置与规则 |
+| `migrations/` | 数据库迁移脚本 |
+| `docs/` | 架构、测试记录、发布记录与现有截图 |
 
-## 依赖
+## 版本与测试说明
 
-1. [astro](https://github.com/withastro/astro)（MIT）
-2. [marked](https://github.com/markedjs/marked)（MIT）
-3. [rusqlite](https://github.com/rusqlite/rusqlite)（MIT）
-4. [serde](https://github.com/serde-rs/serde)（MIT OR Apache-2.0）
-5. [serde_json](https://github.com/serde-rs/json)（MIT OR Apache-2.0）
-6. [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs)（MIT）
-7. [zip](https://github.com/zip-rs/zip2)（MIT）
-8. [image](https://github.com/image-rs/image)（MIT OR Apache-2.0）
-9. [roxmltree](https://github.com/RazrFalcon/roxmltree)（MIT OR Apache-2.0）
-10. [calamine](https://github.com/tafia/calamine)（MIT）
-11. [ocrs](https://github.com/robertknight/ocrs)（MIT OR Apache-2.0）
-12. [rten](https://github.com/robertknight/rten)（MIT OR Apache-2.0）
-13. [sha2](https://github.com/RustCrypto/hashes)（MIT OR Apache-2.0）
-14. [argon2](https://github.com/RustCrypto/password-hashes)（MIT OR Apache-2.0）
-15. [aes-gcm](https://github.com/RustCrypto/AEADs)（Apache-2.0 OR MIT）
-16. [base64](https://github.com/marshallpierce/rust-base64)（MIT OR Apache-2.0）
-17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
-18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
-19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
-20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
-21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
-22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
-23. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
-24. [GPTCache](https://github.com/zilliztech/GPTCache)（MIT）
-25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
-26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
-27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
-28. [Codex](https://github.com/openai/codex)（Apache-2.0）
-29. [sandbox-runtime](https://github.com/anthropics/sandbox-runtime)（Apache-2.0）
+仓库包含多个时间点的量化测试记录。记录中的样本、阈值和结果属于各自报告当时的测试，不应被解释成当前版本的统一正确率、生产 SLA 或持续安全证明。执行最新代码请以本机实际运行的测试命令和输出为准。
+
+## 参与贡献
+
+开始修改前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。涉及权限、数据范围、Agent 工具或沙箱行为时，请同时补充对应测试；不要将本地数据库、密钥、会话令牌或客户文件提交到仓库。
+
+## 开源许可
+
+本项目按仓库根目录 [`LICENSE`](LICENSE) 中的 MIT License 授权。第三方依赖和随附组件可能有各自的版权与许可要求，请以其项目内的许可文件为准。
 
 ## 声明
 

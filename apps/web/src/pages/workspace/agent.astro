@@ -10,6 +10,10 @@ import Workspace from '../../layouts/Workspace.astro';
       <a data-desk="plugins" href="/workspace/agent/?pane=plugins">插件</a>
       <a data-desk="memory" href="/workspace/agent/?pane=memory">记忆</a>
       <a data-desk="query" href="/workspace/agent/?pane=query">向量查询</a>
+      <a class="rail-dept" data-dept="finance" href="/workspace/finance/">财务台</a>
+      <a class="rail-dept" data-dept="procurement" href="/workspace/procurement/">采购台</a>
+      <a class="rail-dept" data-dept="manufacturing" href="/workspace/manufacturing/">制造台</a>
+      <a class="rail-dept" data-dept="delivery" href="/workspace/delivery/">交付台</a>
       <a data-desk="customers" href="/workspace/agent/?pane=customers">客户</a>
       <a data-desk="duty" href="/workspace/agent/?pane=duty" hidden>本职</a>
     </nav>
@@ -247,7 +251,7 @@ import Workspace from '../../layouts/Workspace.astro';
 </Workspace>
 
 <script>
-  import '../../scripts/agent.ts';
+import '../../scripts/agent.ts';
   import '../../scripts/desk.ts';
   import '../../scripts/duty.ts';
   import '../../scripts/inbox.ts';

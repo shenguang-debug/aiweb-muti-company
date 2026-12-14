@@ -7,7 +7,7 @@
 - `agent_reply(state, agent_id, text)` — cs / finance / procurement / manufacturing / delivery 五套规则，
   返回 `text + chips + card + handoff + order_id`；价格转财务（`quote.request`）、故障转交付（`service.request`）。
 - `portal_reply(state, session, channel, text)` — 门户售前/售后两套口径；订单号必须属于当前客户。
-- `api_token(id)` — 内置五部门用原 token，自定义部门用 `qp_{id}_{hash6}`。
+- Agent API 通过内核员工会话与部门权限校验；不使用可公开推导的固定 Bearer token。
 - `find_order` 用 C 的订单号扫描；`text_metrics` 用 C 数 UTF-8 码点。
 
 验证：`cargo test -p ma-brain`（8 个测试：选型四档、客服转交、财务核价卡、BOM/台架/发运、门户售前售后、token、位图容量）。

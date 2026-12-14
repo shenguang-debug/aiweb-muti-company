@@ -787,196 +787,6 @@
     }
   ],
   "messages": {
-    "cs": [
-      {
-        "id": "c1",
-        "agentId": "cs",
-        "role": "staff",
-        "at": 1795655100000,
-        "text": "华北矿运的 40 套箱式，客户在问能不能提前到 12 月 12 号。"
-      },
-      {
-        "id": "c2",
-        "agentId": "cs",
-        "role": "agent",
-        "at": 1795655160000,
-        "text": "结论：整批最早 12 月 16 日；提前一周需要拆两批发运。\n首批 18 套可走 12 月 12 日，剩余 22 套 12 月 16 日。",
-        "chips": [
-          "skill · 会话摘要",
-          "data · 物流台账"
-        ]
-      },
-      {
-        "id": "c3",
-        "agentId": "cs",
-        "role": "staff",
-        "at": 1795655280000,
-        "text": "先按两批回客户，顺便把变更同步给交付。"
-      },
-      {
-        "id": "c4",
-        "agentId": "cs",
-        "role": "agent",
-        "at": 1795655340000,
-        "text": "已把分两批写进订单 P20261124001，交接给交付排运。\n客户门户会同步显示「分两批发运」。",
-        "handoff": {
-          "from": "cs",
-          "to": "delivery",
-          "topic": "ship.plan",
-          "orderId": "P20261124001",
-          "summary": "分两批发运：12-12 首批 18 套，12-16 余 22 套"
-        }
-      },
-      {
-        "id": "c5",
-        "agentId": "cs",
-        "role": "staff",
-        "at": 1795660320000,
-        "text": "鲁南农机那单为什么卡在财务？"
-      },
-      {
-        "id": "c6",
-        "agentId": "cs",
-        "role": "agent",
-        "at": 1795660380000,
-        "text": "结论：客户首单额度 20 万，订单 26.88 万，超出 6.88 万。\n财务已挂信用复核 AP-1042；接受 30% 定金即可放行。",
-        "chips": [
-          "skill · 对客 FAQ",
-          "data · 信用额度表"
-        ],
-        "approvalId": "AP-1042"
-      },
-      {
-        "id": "c7",
-        "agentId": "cs",
-        "role": "agent",
-        "at": 1795662720000,
-        "text": "客户门户收到新咨询：东岭工程机械 8 套箱式已自助建单，等待定金。\n选型理由已回在门户，核价由财务跟进。",
-        "chips": [
-          "skill · 选型速查",
-          "data · catalog.json"
-        ],
-        "orderId": "P20261126102000"
-      }
-    ],
-    "finance": [
-      {
-        "id": "f1",
-        "agentId": "finance",
-        "role": "agent",
-        "at": 1795656600000,
-        "text": "P20261126003 核价完成：单价 22,400，成本 17,600，毛利 21.4%。\n超出客户首单额度 6.88 万，已挂信用复核。",
-        "chips": [
-          "skill · 核价单",
-          "data · 成本卡"
-        ],
-        "card": {
-          "kind": "quote",
-          "rows": [
-            {
-              "label": "单价（含税）",
-              "value": "¥22,400"
-            },
-            {
-              "label": "成本 / 运费",
-              "value": "¥17,600 / ¥680"
-            },
-            {
-              "label": "毛利",
-              "value": "21.4%"
-            },
-            {
-              "label": "订单金额",
-              "value": "¥268,800"
-            }
-          ]
-        }
-      },
-      {
-        "id": "f2",
-        "agentId": "finance",
-        "role": "staff",
-        "at": 1795657440000,
-        "text": "能不能让客户先付 30% 定金？"
-      },
-      {
-        "id": "f3",
-        "agentId": "finance",
-        "role": "agent",
-        "at": 1795657500000,
-        "text": "可以。30% 定金 8.06 万后，额度占用降到 18.82 万，审批可自动通过。\n我已把付款条件写进 AP-1042 备注。",
-        "chips": [
-          "skill · 信用复核"
-        ]
-      },
-      {
-        "id": "f4",
-        "agentId": "finance",
-        "role": "staff",
-        "at": 1795661400000,
-        "text": "AP-1043 的采购付款为什么比上次贵？"
-      },
-      {
-        "id": "f5",
-        "agentId": "finance",
-        "role": "agent",
-        "at": 1795661460000,
-        "text": "结论：载体涨价 6.2%，三家比价后宜兴仍最低。\n金额从 17.2 万到 18.6 万，其中 1.4 万是 40 支售后备件。",
-        "chips": [
-          "skill · 供应商比价",
-          "data · PO 台账"
-        ],
-        "approvalId": "AP-1043"
-      }
-    ],
-    "delivery": [
-      {
-        "id": "d1",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795650000000,
-        "text": "P20261120004 已发运：德邦 DB88213047，15 套直筒，预计 11 月 28 日到西安。\n客户门户已可查在途。",
-        "chips": [
-          "skill · 发运跟踪"
-        ],
-        "orderId": "P20261120004"
-      },
-      {
-        "id": "d2",
-        "agentId": "delivery",
-        "role": "staff",
-        "at": 1795651320000,
-        "text": "客户要求现场安装指导。"
-      },
-      {
-        "id": "d3",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795651380000,
-        "text": "已排周工 11 月 29 日到场，安装 checklist 已发客户门户。\n同时把「分两批发运」的变更记到 P20261124001。",
-        "chips": [
-          "skill · 安装指导"
-        ]
-      },
-      {
-        "id": "d4",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795663800000,
-        "text": "售后收到新报修：鲁南农机反馈再生灯常亮、动力发闷。\n初判 DPF 碳载高，已按规范问客户是否创建维修工单。",
-        "chips": [
-          "skill · 售后工单",
-          "data · 症状剧本"
-        ],
-        "handoff": {
-          "from": "delivery",
-          "to": "cs",
-          "topic": "service.ticket",
-          "orderId": "P20261112006",
-          "summary": "报修初判：DPF 碳载高，待客户确认建单"
-        }
-      }
-    ],
     "procurement": [
       {
         "id": "p1",
@@ -1058,6 +868,148 @@
         "approvalId": "AP-1043"
       }
     ],
+    "finance": [
+      {
+        "id": "f1",
+        "agentId": "finance",
+        "role": "agent",
+        "at": 1795656600000,
+        "text": "P20261126003 核价完成：单价 22,400，成本 17,600，毛利 21.4%。\n超出客户首单额度 6.88 万，已挂信用复核。",
+        "chips": [
+          "skill · 核价单",
+          "data · 成本卡"
+        ],
+        "card": {
+          "kind": "quote",
+          "rows": [
+            {
+              "label": "单价（含税）",
+              "value": "¥22,400"
+            },
+            {
+              "label": "成本 / 运费",
+              "value": "¥17,600 / ¥680"
+            },
+            {
+              "label": "毛利",
+              "value": "21.4%"
+            },
+            {
+              "label": "订单金额",
+              "value": "¥268,800"
+            }
+          ]
+        }
+      },
+      {
+        "id": "f2",
+        "agentId": "finance",
+        "role": "staff",
+        "at": 1795657440000,
+        "text": "能不能让客户先付 30% 定金？"
+      },
+      {
+        "id": "f3",
+        "agentId": "finance",
+        "role": "agent",
+        "at": 1795657500000,
+        "text": "可以。30% 定金 8.06 万后，额度占用降到 18.82 万，审批可自动通过。\n我已把付款条件写进 AP-1042 备注。",
+        "chips": [
+          "skill · 信用复核"
+        ]
+      },
+      {
+        "id": "f4",
+        "agentId": "finance",
+        "role": "staff",
+        "at": 1795661400000,
+        "text": "AP-1043 的采购付款为什么比上次贵？"
+      },
+      {
+        "id": "f5",
+        "agentId": "finance",
+        "role": "agent",
+        "at": 1795661460000,
+        "text": "结论：载体涨价 6.2%，三家比价后宜兴仍最低。\n金额从 17.2 万到 18.6 万，其中 1.4 万是 40 支售后备件。",
+        "chips": [
+          "skill · 供应商比价",
+          "data · PO 台账"
+        ],
+        "approvalId": "AP-1043"
+      }
+    ],
+    "cs": [
+      {
+        "id": "c1",
+        "agentId": "cs",
+        "role": "staff",
+        "at": 1795655100000,
+        "text": "华北矿运的 40 套箱式，客户在问能不能提前到 12 月 12 号。"
+      },
+      {
+        "id": "c2",
+        "agentId": "cs",
+        "role": "agent",
+        "at": 1795655160000,
+        "text": "结论：整批最早 12 月 16 日；提前一周需要拆两批发运。\n首批 18 套可走 12 月 12 日，剩余 22 套 12 月 16 日。",
+        "chips": [
+          "skill · 会话摘要",
+          "data · 物流台账"
+        ]
+      },
+      {
+        "id": "c3",
+        "agentId": "cs",
+        "role": "staff",
+        "at": 1795655280000,
+        "text": "先按两批回客户，顺便把变更同步给交付。"
+      },
+      {
+        "id": "c4",
+        "agentId": "cs",
+        "role": "agent",
+        "at": 1795655340000,
+        "text": "已把分两批写进订单 P20261124001，交接给交付排运。\n客户门户会同步显示「分两批发运」。",
+        "handoff": {
+          "from": "cs",
+          "to": "delivery",
+          "topic": "ship.plan",
+          "orderId": "P20261124001",
+          "summary": "分两批发运：12-12 首批 18 套，12-16 余 22 套"
+        }
+      },
+      {
+        "id": "c5",
+        "agentId": "cs",
+        "role": "staff",
+        "at": 1795660320000,
+        "text": "鲁南农机那单为什么卡在财务？"
+      },
+      {
+        "id": "c6",
+        "agentId": "cs",
+        "role": "agent",
+        "at": 1795660380000,
+        "text": "结论：客户首单额度 20 万，订单 26.88 万，超出 6.88 万。\n财务已挂信用复核 AP-1042；接受 30% 定金即可放行。",
+        "chips": [
+          "skill · 对客 FAQ",
+          "data · 信用额度表"
+        ],
+        "approvalId": "AP-1042"
+      },
+      {
+        "id": "c7",
+        "agentId": "cs",
+        "role": "agent",
+        "at": 1795662720000,
+        "text": "客户门户收到新咨询：东岭工程机械 8 套箱式已自助建单，等待定金。\n选型理由已回在门户，核价由财务跟进。",
+        "chips": [
+          "skill · 选型速查",
+          "data · catalog.json"
+        ],
+        "orderId": "P20261126102000"
+      }
+    ],
     "manufacturing": [
       {
         "id": "m1",
@@ -1126,6 +1078,54 @@
         "role": "agent",
         "at": 1795663620000,
         "text": "已排两班并预留 2 套样件，PEMS 复核定在 12 月 3 日。\n等你批准 AP-1044 后开线。"
+      }
+    ],
+    "delivery": [
+      {
+        "id": "d1",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795650000000,
+        "text": "P20261120004 已发运：德邦 DB88213047，15 套直筒，预计 11 月 28 日到西安。\n客户门户已可查在途。",
+        "chips": [
+          "skill · 发运跟踪"
+        ],
+        "orderId": "P20261120004"
+      },
+      {
+        "id": "d2",
+        "agentId": "delivery",
+        "role": "staff",
+        "at": 1795651320000,
+        "text": "客户要求现场安装指导。"
+      },
+      {
+        "id": "d3",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795651380000,
+        "text": "已排周工 11 月 29 日到场，安装 checklist 已发客户门户。\n同时把「分两批发运」的变更记到 P20261124001。",
+        "chips": [
+          "skill · 安装指导"
+        ]
+      },
+      {
+        "id": "d4",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795663800000,
+        "text": "售后收到新报修：鲁南农机反馈再生灯常亮、动力发闷。\n初判 DPF 碳载高，已按规范问客户是否创建维修工单。",
+        "chips": [
+          "skill · 售后工单",
+          "data · 症状剧本"
+        ],
+        "handoff": {
+          "from": "delivery",
+          "to": "cs",
+          "topic": "service.ticket",
+          "orderId": "P20261112006",
+          "summary": "报修初判：DPF 碳载高，待客户确认建单"
+        }
       }
     ]
   },

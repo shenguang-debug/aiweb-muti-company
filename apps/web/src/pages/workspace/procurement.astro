@@ -1,0 +1,180 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="采购" active="procurement">
+  <div class="page-head" data-dept-guard="procurement">
+    <div>
+      <div class="page-kicker kicker">PROCUREMENT DESK · 齐套 / 物料 / 交期</div>
+      <h1>采购台</h1>
+      <p class="sub">齐套看板：物料名、缺口、建议到货均由人填写。助手只起草，不下单、不过账、不改出库；金额、比价、毛利均写「待财务确认」。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head"><h3>齐套汇总</h3><span class="small faint">订单 / 缺项 / 建议到货</span></div>
+        <div class="stats">
+          <div class="stat">
+            <div class="lab"><span>待齐套订单</span><i>物料齐全才能开线</i></div>
+            <b data-pur-kit-pending>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>缺项物料</span><i>待采购补齐</i></div>
+            <b data-pur-kit-missing>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>建议到货</span><i>待人确认交期</i></div>
+            <b data-pur-kit-arrival>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>已齐套</span><i>可进入制造</i></div>
+            <b data-pur-kit-kitted>0</b>
+          </div>
+        </div>
+
+        <div class="section-head mt-12"><h3>齐套看板</h3><span class="small faint">物料名 · 数量 · 状态 · 建议到货（人填）</span></div>
+        <div class="board" data-pur-kit-board></div>
+        <div class="empty" data-pur-kit-empty hidden>
+          <b>暂无待齐套订单</b>
+          <p>所有在建订单物料已齐套，或尚未进入采购环节。</p>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>缺料处置建议</h3><span class="small faint">替代料、加急运费、交期变更</span></div>
+        <div class="ap-list" data-pur-shortage-list></div>
+        <div class="empty" data-pur-shortage-empty hidden>
+          <b>暂无缺料处置建议</b>
+          <p>按现有 BOM 与到货计划，无需替代料或加急。</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="rail">
+      <section class="panel">
+        <div class="section-head"><h3>采购规则</h3><span class="small faint">助手不执行</span></div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
+          <span>物料名、数量、缺口、建议到货均由采购人工填写；助手不生成、不下单、不过账。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>比价结果、毛利红线、付款账期待财务确认。不编供应商报价，不写交期承诺。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>齐套确认由制造负责人按键落库；采购台只提供看板与建议，不自动放行下一环节。</span>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>这页怎么用</h3></div>
+        <ul class="ap-basis">
+          <li>左侧齐套看板按订单列出待采购物料：物料名、数量、状态、建议到货均由人填写。</li>
+          <li>缺料处置建议列出替代料、加急运费等方案，均需财务与制造人工确认。</li>
+          <li>点开订单可查看 BOM 明细；齐套后由制造按键确认开线。</li>
+          <li>不新增插件，不写库存数量，不改出库单。</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+    import { exceptionCard, orderCard } from '../../scripts/dept-cards';
+    import '../../scripts/dept-guard';
+
+  (function () {
+    var pendingKitEl = document.querySelector('[data-pur-kit-pending]');
+    var missingEl = document.querySelector('[data-pur-kit-missing]');
+    var arrivalEl = document.querySelector('[data-pur-kit-arrival]');
+    var kittedEl = document.querySelector('[data-pur-kit-kitted]');
+    var boardEl = document.querySelector('[data-pur-kit-board]');
+    var shortageList = document.querySelector('[data-pur-shortage-list]');
+    var shortageEmpty = document.querySelector('[data-pur-shortage-empty]');
+
+    // 示例齐套数据：物料名、数量、状态、建议到货均由人填写，数值均「待人确认」
+    var kits = [
+      { order: 'P20261125002', customer: '江城物流', product: 'EGP-U', qty: 20, stage: 'procurement', items: [
+        { name: '堇青石载体 10.5"', qty: '40 支', status: '已下单', arrive: '待人确认' },
+        { name: '衬垫套件', qty: '40 套', status: '已下单', arrive: '待人确认' },
+        { name: '尿素喷嘴', qty: '40 支', status: '缺料', arrive: '待人确认' },
+      ] },
+      { order: 'P20261124001', customer: '华北矿运集团', product: 'EGP-BOX', qty: 40, stage: 'mass', items: [
+        { name: '载体', qty: '44 支', status: '已下单', arrive: '待人确认' },
+        { name: '衬垫', qty: '40 套', status: '缺料', arrive: '待人确认' },
+        { name: '尿素喷嘴', qty: '40 支', status: '缺料', arrive: '待人确认' },
+      ] },
+    ];
+
+    var shortages = [
+      { order: 'P20261125002', customer: '江城物流', material: '尿素喷嘴', shortage: '40 支', note: '替代料 DEMO-UREA-NOZ-B 规格对得上，差价待比价确认' },
+      { order: 'P20261124001', customer: '华北矿运集团', material: '衬垫', shortage: '40 套', note: '客户希望提前到 12-12，建议加急，交期待物流确认' },
+    ];
+
+    function render() {
+      if (pendingKitEl) pendingKitEl.textContent = kits.length;
+      if (missingEl) {
+        var missing = 0;
+        kits.forEach(function (k) { k.items.forEach(function (i) { if (i.status === '缺料') missing++; }); });
+        missingEl.textContent = missing;
+      }
+      if (arrivalEl) arrivalEl.textContent = kits.reduce(function (n, k) { return n + k.items.length; }, 0);
+      if (kittedEl) kittedEl.textContent = kits.filter(function (k) { return k.items.every(function (i) { return i.status !== '缺料'; }); }).length;
+
+      if (boardEl) {
+        boardEl.innerHTML = kits.map(function (k) {
+          var missingCount = k.items.filter(function (i) { return i.status === '缺料'; }).length;
+          return orderCard({
+            order: k.order,
+            badge: k.stage,
+            customer: k.customer,
+            product: k.product + ' · ' + k.qty + ' 套',
+            metaLeft: k.items.length + ' 项物料',
+            metaRight: missingCount + ' 项缺项',
+            href: '/workspace/orders/?q=' + k.order,
+            linkLabel: '查看 BOM',
+          });
+        }).join('');
+        if (kits.length === 0) {
+          if (document.querySelector('[data-pur-kit-empty]')) document.querySelector('[data-pur-kit-empty]').hidden = false;
+        } else {
+          if (document.querySelector('[data-pur-kit-empty]')) document.querySelector('[data-pur-kit-empty]').hidden = true;
+        }
+      }
+
+      if (shortageList) {
+        shortageList.innerHTML = shortages.map(function (sh) {
+          return exceptionCard({
+            type: '缺料处置',
+            title: sh.order + ' · ' + sh.material,
+            sub: sh.customer + ' · 缺口 ' + sh.shortage,
+            amount: '建议到货：待人确认',
+            amountSub: '未经采购与财务确认',
+            need: sh.note,
+            basis: [
+              sh.order + ' · ' + sh.material + ' 缺口 ' + sh.shortage,
+              '处置建议为人工起草，不作为下单依据',
+              '差价、账期待财务确认；交期待物流确认',
+            ],
+            href: '/workspace/orders/?q=' + sh.order,
+            linkLabel: '订单明细',
+          });
+        }).join('');
+        if (shortages.length === 0) {
+          shortageEmpty.hidden = false;
+        } else {
+          shortageEmpty.hidden = true;
+        }
+      }
+    }
+
+    render();
+  })();
+</script>

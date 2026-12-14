@@ -9,7 +9,7 @@
 use ma_accel::utf8_chars;
 use ma_accel::{find_order_id, Mask, Matcher};
 use ma_model::{
-    agent_by_id, money, person, status_meta, AppState, Channel, Handoff, MessageCard, Order,
+    money, person, status_meta, AppState, Channel, Handoff, MessageCard, Order,
     OrderStatus, Session,
 };
 use std::collections::HashMap;
@@ -665,23 +665,6 @@ pub fn portal_reply(s: &AppState, session: &Session, channel: Channel, raw: &str
     )
 }
 
-/* ------------------------------------------------------------ 接口令牌 */
-
-pub fn api_token(agent_id: &str) -> String {
-    if let Some(a) = agent_by_id(agent_id) {
-        return a.token.clone();
-    }
-    let mut h: u32 = 0;
-    for ch in agent_id.chars() {
-        h = h.wrapping_mul(31).wrapping_add(ch as u32);
-    }
-    format!(
-        "qp_{}_{}",
-        agent_id,
-        format!("{h:x}").chars().take(6).collect::<String>()
-    )
-}
-
 /// 供接口层做文本上限校验：返回 (字符数, 字节数)。
 pub fn text_metrics(text: &str) -> (usize, usize) {
     (utf8_chars(text), text.len())
@@ -809,15 +792,6 @@ mod tests {
         assert!(order.text.contains("需求表"));
         let product = portal_reply(&s, &session, Channel::Sales, "你们有几种产品？");
         assert!(product.text.contains("筒式"));
-    }
-
-    #[test]
-    fn tokens_match_the_web_or_hash() {
-        assert_eq!(api_token("cs"), "qp_cs_7f3c2a");
-        assert_eq!(api_token("finance"), "qp_fin_4b8d10");
-        let custom = api_token("custom_sales");
-        assert!(custom.starts_with("qp_custom_sales_"));
-        assert_eq!(custom.rsplit('_').next().unwrap().len(), 6);
     }
 
     #[test]

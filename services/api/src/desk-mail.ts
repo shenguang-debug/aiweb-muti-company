@@ -80,7 +80,7 @@ function readStudio(): { people: Person[]; agents: AgentCard[] } {
 export async function deskWho(cookie: string | undefined): Promise<DeskWho | null> {
   if (!cookie?.includes("ma_sid=")) return null;
   try {
-    const response = await fetch("http://[::1]:4310/api/v1/auth/me", {
+    const response = await fetch("http://127.0.0.1:4316/api/v1/auth/me", {
       headers: { cookie },
       signal: AbortSignal.timeout(2000),
     });
@@ -246,7 +246,7 @@ export async function postDeskMessage(
     const agentText = [clean, image ? `附了一张图片：${image.name}` : ""].filter(Boolean).join("\n");
     if (agentId && agentText && (who.role === "owner" || agentId === who.deptId) && cookie) {
       try {
-        const response = await fetch(`http://[::1]:4310/api/v1/agents/${encodeURIComponent(agentId)}/chat`, {
+        const response = await fetch(`http://127.0.0.1:4316/api/v1/agents/${encodeURIComponent(agentId)}/chat`, {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
           body: JSON.stringify({ message: agentText }),

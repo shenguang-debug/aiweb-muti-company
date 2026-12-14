@@ -1,11 +1,12 @@
 ﻿# 同一 WiFi 启动。
 # 本机打开 http://127.0.0.1:4310
 # 另一台电脑打开脚本打印的 http://192.168.x.x:4310
-# 不绑定 0.0.0.0。内核只听 [::1]:4310。
+# 不绑定 0.0.0.0。内核只听本机内部端口 4316。
 param([switch]$PrintOnly)
 
 $ErrorActionPreference = "Stop"
 $port = 4310
+$kernelPort = 4316
 $root = Split-Path -Parent $PSScriptRoot
 $studio = Join-Path $root "kernel\var\studio.json"
 $example = Join-Path $root "kernel\var\studio.example.json"
@@ -84,11 +85,11 @@ if (Test-Path -LiteralPath $built) {
   throw "缺少内核。在 kernel 目录执行 cargo build -p ma-server。"
 }
 
-if (-not (Test-Listening "[::1]")) {
+if (-not (netstat -ano | Select-String -Pattern ([regex]::Escape("127.0.0.1:$kernelPort") + '\s+.*LISTENING'))) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $kernel
   $psi.WorkingDirectory = Join-Path $root "kernel"
-  $psi.Arguments = "serve --port $port --bind [::1]:$port --web `"$(Join-Path $root 'apps\web\dist')`" --state var/state.json"
+  $psi.Arguments = "serve --port $kernelPort --bind 127.0.0.1:$kernelPort --web `"$(Join-Path $root 'apps\web\dist')`" --state var/state.json"
   $psi.UseShellExecute = $false
   [void][System.Diagnostics.Process]::Start($psi)
   Start-Sleep -Seconds 1

@@ -578,6 +578,9 @@ fn welcome_done_body(req: &Request, ctx: &Ctx) -> Response {
 
 fn actor(req: &Request, ctx: &Ctx) -> Option<Actor> {
     let info = crate::routes::current_login(req, ctx)?;
+    if info.role == ma_studio::LoginRole::Customer {
+        return None;
+    }
     let mut title = if info.staff_id.is_empty() { String::new() } else {
         ctx.appdb.staff_title(&info.staff_id).unwrap_or_default()
     };
@@ -596,6 +599,12 @@ fn actor(req: &Request, ctx: &Ctx) -> Option<Actor> {
 }
 
 fn can_review(a: &Actor) -> bool { matches!(a.grade.as_str(), "manager" | "owner") }
+
+fn can_review_submission(a: &Actor, review: &Review) -> bool {
+    can_review(a)
+        && (a.grade == "owner"
+            || (a.dept == review.dept && a.staff_id != review.author_id))
+}
 
 fn review_value(r: &Review) -> Value {
     json!({
@@ -852,8 +861,11 @@ fn approval_body(req: &Request, ctx: &Ctx, a: &Actor) -> Response {
             let Some(idx) = st.reviews.iter().position(|r| r.file == path && r.status == "审查中") else {
                 return bad(409, "没有待审批的提交，不能直接通过或退回");
             };
-            if st.reviews[idx].author_id == a.staff_id && a.grade != "owner" {
-                return bad(403, "不能审批自己提交的文件");
+            if !can_review_submission(a, &st.reviews[idx]) {
+                if st.reviews[idx].author_id == a.staff_id && a.grade != "owner" {
+                    return bad(403, "不能审批自己提交的文件");
+                }
+                return bad(403, "只能审批本部门提交的文件");
             }
             let Some(draft) = st.draft.clone() else {
                 return bad(422, "待审批草稿不存在，请让提交人重新保存");
@@ -1135,11 +1147,86 @@ pub fn handle(req: &Request, ctx: &Ctx, seg: &[&str]) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn actor(grade: &str, dept: &str) -> Actor {
+        Actor {
+            name: "测试用户".into(),
+            staff_id: "staff_test".into(),
+            dept: dept.into(),
+            dept_id: dept.into(),
+            title: String::new(),
+            grade: grade.into(),
+        }
+    }
+
     #[test]
     fn default_has_three_todos_and_four_backups() {
         let st = IdeState::default();
         assert_eq!(st.todos.len(), 3);
         assert_eq!(st.backups.len(), 4);
         assert_eq!(st.version, 3);
+    }
+
+    #[test]
+    fn only_same_department_manager_or_owner_can_review() {
+        let review = Review {
+            id: "review-1".into(),
+            file: "file.md".into(),
+            author: "提交人".into(),
+            author_id: "staff_author".into(),
+            dept: "财务".into(),
+            status: "审查中".into(),
+            submitted_at: 0,
+            reviewer: String::new(),
+            reviewer_id: String::new(),
+            decided_at: None,
+            note: String::new(),
+            version: 1,
+            add: 1,
+            del: 0,
+            backup: None,
+        };
+        let mut manager = actor("manager", "财务");
+        manager.staff_id = "staff_reviewer".into();
+        let mut other_manager = actor("manager", "采购");
+        other_manager.staff_id = "staff_reviewer".into();
+        let mut author = actor("manager", "财务");
+        author.staff_id = review.author_id.clone();
+        let owner = actor("owner", "");
+        assert!(can_review_submission(&manager, &review));
+        assert!(!can_review_submission(&other_manager, &review));
+        assert!(!can_review_submission(&author, &review));
+        assert!(can_review_submission(&owner, &review));
+    }
+
+    #[test]
+    fn customer_session_cannot_open_internal_ide() {
+        let root = std::env::temp_dir().join(format!("ma-ide-customer-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let ctx = Ctx::new(
+            ma_state::Store::seeded(),
+            root.join("web"),
+            &root.join("var"),
+        );
+        ctx.sessions.lock().unwrap().insert("customer-session".into(), ma_studio::LoginInfo {
+            role: ma_studio::LoginRole::Customer,
+            name: "演示客户".into(),
+            staff_id: String::new(),
+            dept_id: String::new(),
+            dept_name: String::new(),
+            customer_id: "cust01".into(),
+            customer_name: "演示客户公司".into(),
+            must_change_password: false,
+            wizard_done: true,
+        });
+        let req = Request {
+            method: "GET".into(),
+            path: "/api/v1/ide/bootstrap".into(),
+            query: String::new(),
+            headers: [("cookie".into(), "ma_sid=customer-session".into())].into(),
+            body: Vec::new(),
+        };
+        assert_eq!(handle(&req, &ctx, &["ide", "bootstrap"]).status, 401);
+        let _ = fs::remove_dir_all(root);
     }
 }

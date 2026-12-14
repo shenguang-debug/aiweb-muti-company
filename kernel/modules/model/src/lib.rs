@@ -568,7 +568,6 @@ pub struct Agent {
     pub topics: Vec<String>,
     pub sla: String,
     pub actions: Vec<Action>,
-    pub token: String,
     pub sample: String,
 }
 
@@ -878,11 +877,7 @@ mod tests {
         assert_eq!(default_flow().len(), 6);
         assert_eq!(products().len(), 3);
         let cs = agent_by_id("cs").expect("客服必须在花名册里");
-        assert_eq!(cs.token, "qp_cs_7f3c2a");
-        assert_eq!(
-            agent_by_id("finance").map(|a| a.token.as_str()),
-            Some("qp_fin_4b8d10")
-        );
+        assert_eq!(cs.id, "cs");
         assert_eq!(handle_of("procurement"), Some("buy@qingpai.demo"));
     }
 

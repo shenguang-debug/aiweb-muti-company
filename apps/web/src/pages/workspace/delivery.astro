@@ -1,0 +1,167 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="交付" active="delivery">
+  <div class="page-head" data-dept-guard="delivery">
+    <div>
+      <div class="page-kicker kicker">DELIVERY DESK · 发运 / 在途 / 签收 / 售后</div>
+      <h1>交付台</h1>
+      <p class="sub">发运与售后：承运、在途、签收、报修初判均由人填写。助手只起草，不发运、不过账、不改出库；ETA 与运费写「待物流确认」。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head"><h3>发运汇总</h3><span class="small faint">待发运 / 在途 / 已签收 / 报修中</span></div>
+        <div class="stats">
+          <div class="stat">
+            <div class="lab"><span>待发运订单</span><i>承运未确认</i></div>
+            <b data-dlv-pending-ship>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>在途</span><i>已发运，等待签收</i></div>
+            <b data-dlv-in-transit>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>已签收</span><i>客户确认收货</i></div>
+            <b data-dlv-signed>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>报修中</span><i>售后初判</i></div>
+            <b data-dlv-repair>0</b>
+          </div>
+        </div>
+
+        <div class="section-head mt-12"><h3>发运看板</h3><span class="small faint">订单 · 承运 · ETA · 签收状态（人填）</span></div>
+        <div class="board" data-dlv-board></div>
+        <div class="empty" data-dlv-empty hidden>
+          <b>暂无待发运订单</b>
+          <p>所有可交付订单均已发运，或尚未进入交付环节。</p>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>报修初判</h3><span class="small faint">售后工单，人工判定保修与处置方案</span></div>
+        <div class="ap-list" data-dlv-repair-list></div>
+        <div class="empty" data-dlv-repair-empty hidden>
+          <b>暂无报修初判单</b>
+          <p>暂无售后工单进入交付台初判。</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="rail">
+      <section class="panel">
+        <div class="section-head"><h3>交付规则</h3><span class="small faint">助手不执行</span></div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
+          <span>承运、ETA、签收、报修初判均由交付人工填写；助手不发运、不过账、不改出库。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>发运由交付负责人按键落库；交付台只提供看板与建议，不自动放行下一环节。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>ETA、运费、保修期数字均写「待物流确认」，不编产品参数。</span>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>这页怎么用</h3></div>
+        <ul class="ap-basis">
+          <li>左侧发运看板按订单列出待发运订单：承运、ETA、签收状态均由人填写。</li>
+          <li>报修初判列出售后工单，由交付人工判定保修与处置方案。</li>
+          <li>签收后由交付按键确认；签收前不视为交付完成。</li>
+          <li>不新增插件，不写库存数量，不改出库单。</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+    import { exceptionCard, orderCard } from '../../scripts/dept-cards';
+    import '../../scripts/dept-guard';
+
+  (function () {
+    var pendingShipEl = document.querySelector('[data-dlv-pending-ship]');
+    var inTransitEl = document.querySelector('[data-dlv-in-transit]');
+    var signedEl = document.querySelector('[data-dlv-signed]');
+    var repairEl = document.querySelector('[data-dlv-repair]');
+    var boardEl = document.querySelector('[data-dlv-board]');
+    var repairList = document.querySelector('[data-dlv-repair-list]');
+    var repairEmpty = document.querySelector('[data-dlv-repair-empty]');
+
+    // 示例发运数据：承运、ETA、签收状态均由人填写，数值均「待人确认」
+    var shipments = [
+      { order: 'P20261124001', customer: '华北矿运集团', product: 'EGP-BOX', carrier: '待物流确认', eta: '待物流确认', status: '待发运', qty: 40 },
+      { order: 'P20261125002', customer: '江城物流', product: 'EGP-U', carrier: '待物流确认', eta: '待物流确认', status: '在途', qty: 20 },
+    ];
+
+    var repairs = [
+      { order: 'P20261124001', customer: '华北矿运集团', material: 'EGP-BOX 箱式', issue: '连接端口松动', verdict: '保修期待确认', note: '现场勘查待安排，更换件待财务与制造确认' },
+      { order: 'P20261125002', customer: '江城物流', material: 'EGP-U', issue: '尿素喷嘴堵塞', verdict: '待人初判', note: '现象待复现，处置方案待制造确认' },
+    ];
+
+    function render() {
+      if (pendingShipEl) pendingShipEl.textContent = shipments.filter(function (s) { return s.status === '待发运'; }).length;
+      if (inTransitEl) inTransitEl.textContent = shipments.filter(function (s) { return s.status === '在途'; }).length;
+      if (signedEl) signedEl.textContent = shipments.filter(function (s) { return s.status === '已签收'; }).length;
+      if (repairEl) repairEl.textContent = repairs.length;
+
+      if (boardEl) {
+        boardEl.innerHTML = shipments.map(function (s) {
+          return orderCard({
+            order: s.order,
+            badge: s.status,
+            customer: s.customer,
+            product: s.product + ' · ' + s.qty + ' 套',
+            metaLeft: '承运：' + s.carrier,
+            metaRight: 'ETA：' + s.eta,
+            href: '/workspace/orders/?q=' + s.order,
+            linkLabel: '订单明细',
+          });
+        }).join('');
+        if (shipments.length === 0) {
+          if (document.querySelector('[data-dlv-empty]')) document.querySelector('[data-dlv-empty]').hidden = false;
+        } else {
+          if (document.querySelector('[data-dlv-empty]')) document.querySelector('[data-dlv-empty]').hidden = true;
+        }
+      }
+
+      if (repairList) {
+        repairList.innerHTML = repairs.map(function (r) {
+          return exceptionCard({
+            type: '报修初判',
+            title: r.order + ' · ' + r.material,
+            sub: r.customer + ' · ' + r.issue,
+            amount: '初判：' + r.verdict,
+            amountSub: '未经制造与财务确认',
+            need: r.note,
+            basis: [
+              r.order + ' · ' + r.material + ' · ' + r.issue,
+              '保修期、更换件、处置方案待制造与财务确认',
+              '现象待复现，不作为维修依据',
+            ],
+            href: '/workspace/orders/?q=' + r.order,
+            linkLabel: '订单明细',
+          });
+        }).join('');
+        if (repairs.length === 0) {
+          repairEmpty.hidden = false;
+        } else {
+          repairEmpty.hidden = true;
+        }
+      }
+    }
+
+    render();
+  })();
+</script>

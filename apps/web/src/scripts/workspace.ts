@@ -1,4 +1,3 @@
-import { sendToLogin } from '../lib/api';
 import { loadPrefs, savePrefs, type DeskHome, type DeskLayout } from '../lib/prefs';
 import { state, auth } from '../lib/store';
 import { qs, qsa, esc } from '../lib/ui';
@@ -58,10 +57,6 @@ async function loadSideAgents() {
   }
   try {
     const res = await fetch('/api/v1/agents', { credentials: 'same-origin' });
-    if (res.status === 401) {
-      sendToLogin();
-      return;
-    }
     if (!res.ok) throw new Error(String(res.status));
     const json = (await res.json()) as { data: ApiAgent[] };
     const list = json.data || [];

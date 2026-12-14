@@ -13,6 +13,8 @@ let room = 'group:company';
 let directory: Directory | null = null;
 let pendingImage: { name: string; type: string; data: string } | null = null;
 
+const SESSION_EXPIRED = '<div class="empty">登录状态已失效。请点设置里的「退出登录」重新登录。</div>';
+
 function roomTitle(id: string): string {
   if (!directory) return '消息';
   if (id === 'group:company') return directory.group.name;
@@ -43,7 +45,7 @@ async function loadThread() {
   if (title) title.textContent = roomTitle(room);
   const res = await fetch(`/api/desk/messages?room=${encodeURIComponent(room)}`, { credentials: 'same-origin' });
   if (res.status === 401) {
-    location.replace('/login/?role=employee&next=' + encodeURIComponent(location.pathname));
+    if (box) box.innerHTML = SESSION_EXPIRED;
     return;
   }
   if (!res.ok || !box) return;
@@ -66,7 +68,7 @@ async function loadThread() {
 async function boot() {
   const res = await fetch('/api/desk/directory', { credentials: 'same-origin' });
   if (res.status === 401) {
-    location.replace('/login/?role=employee&next=' + encodeURIComponent(location.pathname));
+    if (list) list.innerHTML = SESSION_EXPIRED;
     return;
   }
   if (!res.ok) {

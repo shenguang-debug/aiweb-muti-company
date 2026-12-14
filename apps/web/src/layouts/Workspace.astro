@@ -35,11 +35,8 @@ const nav = [
         if (s && s.role === 'employee' && s.deptId) {
           document.documentElement.dataset.dept = s.deptId;
         }
-        if (!s || s.role !== 'employee') {
-          location.replace('/login/?role=employee&next=' + encodeURIComponent(location.pathname + location.search));
-        }
       } catch (e) {
-        location.replace('/login/?role=employee');
+        /* 会话读不出来也留在工作台，不再闪退回登录页 */
       }
     </script>
   </head>
@@ -51,7 +48,7 @@ const nav = [
         <div class="side-label">工作区</div>
         <nav class="nav" aria-label="工作区导航">
           {nav.map((n) => (
-            <a class:list={['nav-item', { 'is-on': active === n.id }]} href={n.href}>
+            <a class:list={['nav-item', { 'is-on': active === n.id }]} href={n.href} data-dept={n.dept ?? ''}>
               <Icon name={n.icon} size={16} class="ico" />
               <span>{n.label}</span>
               {n.id === 'approvals' && <span class="nav-badge" data-nav-ap-badge hidden>0</span>}
@@ -124,6 +121,7 @@ const nav = [
             document.querySelectorAll('[data-me-name]').forEach(function (el) { el.textContent = raw.name || ''; });
             document.querySelectorAll('[data-me-title]').forEach(function (el) { el.textContent = raw.title || (dept ? dept[0] : ''); });
             document.querySelectorAll('[data-me-initial]').forEach(function (el) { el.textContent = initial; });
+
           })();
         </script>
       </aside>
@@ -141,7 +139,7 @@ const nav = [
 
         <nav class="mobile-tabs" aria-label="移动导航">
           {nav.map((n) => (
-            <a class:list={['mtab', { 'is-on': active === n.id }]} href={n.href}>{n.short}</a>
+            <a class:list={['mtab', { 'is-on': active === n.id }]} href={n.href} data-dept={n.dept ?? ''}>{n.short}</a>
           ))}
         </nav>
 
@@ -230,6 +228,25 @@ const nav = [
     </div>
     <div class="toast" data-toast></div>
 
+    <script is:inline>
+      (function () {
+        function applyDeptFilter() {
+          var s = null;
+          try { s = JSON.parse(localStorage.getItem('qp.session.v1') || 'null'); } catch (e) { s = null; }
+          var deptId = s && s.role === 'employee' ? (s.deptId || '') : '';
+          document.querySelectorAll('[data-dept]').forEach(function (el) {
+            var itemDept = el.getAttribute('data-dept') || '';
+            if (!itemDept) return;
+            el.hidden = itemDept !== deptId;
+          });
+        }
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', applyDeptFilter);
+        } else {
+          applyDeptFilter();
+        }
+      })();
+    </script>
     <script>
       import '../scripts/workspace.ts';
     </script>

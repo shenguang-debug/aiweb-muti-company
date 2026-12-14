@@ -32,7 +32,6 @@ export type Agent = {
   sla: string;
   /** 该 Agent 对外提供的接口动作，页面据此生成文档 */
   actions: { name: string; method: "POST" | "GET"; path: string; desc: string }[];
-  token: string;
   sample: string;
 };
 
@@ -75,7 +74,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "按当前 Agent 权限返回在办订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "把会话与订单摘要交给下游部门" },
     ],
-    token: "qp_cs_7f3c2a",
     sample: "矿卡 10L，高粉尘，40 套怎么选？",
   },
   {
@@ -115,7 +113,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "返回待核价与待放行的订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "核价通过后交给采购" },
     ],
-    token: "qp_fin_4b8d10",
     sample: "P20261126003 的毛利和额度怎么样？",
   },
   {
@@ -155,7 +152,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "返回待齐套的订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "齐套后把 BOM 与到货日交给制造" },
     ],
-    token: "qp_pro_9c2e55",
     sample: "P20261125002 还缺什么料？",
   },
   {
@@ -195,7 +191,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "返回已开线与待转段订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "量产后交给交付排运" },
     ],
-    token: "qp_mfg_2d7a91",
     sample: "P20261124001 的台架结果和节拍？",
   },
   {
@@ -235,7 +230,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "返回待发运与售后中的订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "签收或报修结果回传客服" },
     ],
-    token: "qp_del_6e0b38",
     sample: "P20261120004 发到哪了？",
   },
   {
@@ -268,7 +262,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "把意见交给制造或交付" },
     ],
-    token: "qp_qa_4b1e20",
     sample: "这张单的检验意见还缺什么？",
   },
   {
@@ -301,7 +294,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "把领料登记交给制造" },
     ],
-    token: "qp_wh_8c3d11",
     sample: "这张领料要交到哪个部门？",
   },
   {
@@ -333,7 +325,6 @@ export const AGENTS: Agent[] = [
       { name: "对话", method: "POST", path: "/chat", desc: "说明申请状态" },
       { name: "交接", method: "POST", path: "/handoff", desc: "把需要别的部门看的申请交出去" },
     ],
-    token: "qp_hr_2a9f44",
     sample: "现在有哪些还没处理的申请？",
   },
   {
@@ -366,7 +357,6 @@ export const AGENTS: Agent[] = [
       { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
       { name: "交接", method: "POST", path: "/handoff", desc: "把说明交给制造" },
     ],
-    token: "qp_rd_7e2c55",
     sample: "这张单要补一句变更说明",
   },
 ];

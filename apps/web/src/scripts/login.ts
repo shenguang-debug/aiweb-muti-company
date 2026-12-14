@@ -32,15 +32,16 @@ const DEMO = {
 };
 
 function homeFor(r: string) {
-  if (r === 'owner' || r === 'admin') return '/studio/';
   if (r === 'customer') return '/customer/';
   return '/workspace/';
 }
 
 function safeNext(r: string) {
-  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) return homeFor(r);
-  if (r !== 'customer' && /^\/(track|service)/.test(rawNext)) return '/workspace/';
-  if (r === 'customer' && /^\/workspace/.test(rawNext)) return '/customer/';
+  const known = r === 'owner' || r === 'admin' || r === 'customer' || r === 'employee';
+  const role = known ? r : 'employee';
+  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) return homeFor(role);
+  if (role !== 'customer' && /^\/(track|service)/.test(rawNext)) return '/workspace/';
+  if (role === 'customer' && /^\/workspace/.test(rawNext)) return '/customer/';
   return rawNext;
 }
 
@@ -48,10 +49,16 @@ function renderChips() {
   if (!chips) return;
   const list = role === 'employee' ? DEMO.employee : DEMO.customer;
   chips.innerHTML = list
-    .map(
-      (a) =>
-        `<button type="button" data-demo-id="${esc(a.id)}" data-demo-pass="${esc(a.pass)}" title="点击填入">${esc(a.name)}<span class="faint"> · ${esc(a.sub)}</span></button>`
-    )
+    .map((a) => {
+      const initial = String(a.name || '').trim().slice(0, 1);
+      return (
+        `<button type="button" class="demo-account" data-demo-id="${esc(a.id)}" data-demo-pass="${esc(a.pass)}" aria-label="用 ${esc(a.name)} 账号登录">` +
+        `<span class="demo-account-av" aria-hidden="true">${esc(initial)}</span>` +
+        `<span class="demo-account-txt"><b>${esc(a.name)}</b><i>${esc(a.sub)}</i></span>` +
+        `<span class="demo-account-go" aria-hidden="true">点击登录</span>` +
+        `</button>`
+      );
+    })
     .join('');
 }
 
@@ -100,7 +107,9 @@ chips?.addEventListener('click', (e) => {
   if (account) account.value = b.dataset.demoId ?? '';
   if (password) password.value = b.dataset.demoPass || '123456';
   if (err) err.hidden = true;
-  submit?.focus();
+  // 点账号预设直接登录，不用再点一次「登录」
+  if (form) form.requestSubmit();
+  else submit?.click();
 });
 
 form?.addEventListener('submit', async (e) => {

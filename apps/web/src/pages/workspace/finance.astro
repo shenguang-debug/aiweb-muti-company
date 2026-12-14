@@ -1,0 +1,142 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="财务" active="finance">
+  <div class="page-head" data-dept-guard="finance">
+    <div>
+      <div class="page-kicker kicker">FINANCE DESK · 核价 / 账期 / 放行</div>
+      <h1>财务台</h1>
+      <p class="sub">只读账单摘要与例外队列。金额、毛利、税率、账期均写「待财务确认」，不编产品参数、成本、报价或交期；放行由人按键落库。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head"><h3>账单摘要</h3><span class="small faint">待核价 · 待放行 · 已结</span></div>
+        <div class="stats">
+          <div class="stat">
+            <div class="lab"><span>待核价订单</span><i>只读摘要</i></div>
+            <b data-fin-pending-quote>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>待放行订单</span><i>核价通过，等待人工</i></div>
+            <b data-fin-pending-release>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>本月结算</span><i>待财务确认</i></div>
+            <b data-fin-settled>¥0 <small>待财务确认</small></b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>例外单数</span><i>超额度或低毛利</i></div>
+            <b data-fin-exception>0</b>
+          </div>
+        </div>
+
+        <div class="section-head mt-12"><h3>例外队列</h3><span class="small faint">超额度 / 低于毛利下限 / 人工复核</span></div>
+        <div class="ap-list" data-fin-exception-list></div>
+        <div class="empty" data-fin-exception-empty hidden>
+          <b>暂无例外单</b>
+          <p>所有在建订单金额与额度均在正常范围，或数值尚未确认。</p>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>在建订单（只读）</h3><span class="small faint">按流程阶段</span></div>
+        <div class="board" data-fin-order-board></div>
+      </section>
+    </div>
+
+    <div class="rail">
+      <section class="panel">
+        <div class="section-head"><h3>财务规则</h3><span class="small faint">助手不执行</span></div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
+          <span>金额、毛利、税率没有人确认之前，只写「待财务确认」。不报目录价，不编一个额度。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>超额度或低于毛利下限的单据必须人工审批。助手不能通过核价，不能把摘录里的数字写成报价。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>核价通过后交给采购齐套；驳回则停留在当前环节，备注进事件记录。</span>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>这页怎么用</h3></div>
+        <ul class="ap-basis">
+          <li>左侧账单摘要只读，所有数字均为「待财务确认」，不作为报价依据。</li>
+          <li>例外队列列出需要人工复核的订单（超额度、低毛利、人工标记）。</li>
+          <li>点开订单可查看账单明细；核价、放行等操作在审批台由人完成。</li>
+          <li>不新增插件，不写库存数量，不改出库单。</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+    import { exceptionCard } from '../../scripts/dept-cards';
+    import '../../scripts/dept-guard';
+
+  (function () {
+    var pendingQuoteEl = document.querySelector('[data-fin-pending-quote]');
+    var pendingReleaseEl = document.querySelector('[data-fin-pending-release]');
+    var settledEl = document.querySelector('[data-fin-settled]');
+    var exceptionEl = document.querySelector('[data-fin-exception]');
+    var exceptionList = document.querySelector('[data-fin-exception-list]');
+    var exceptionEmpty = document.querySelector('[data-fin-exception-empty]');
+
+    // 示例账单数据：全部标记「待财务确认」，不作为报价
+    var demoBills = [
+      { id: 'P20261126003', customer: '北方重工', product: 'EGP-BOX 箱式', qty: 40, amount: '待财务确认', stage: 'finance', tone: 'warn' },
+      { id: 'P20261125002', customer: '矿联物流', product: 'EGP-BOX 侧抽', qty: 20, amount: '待财务确认', stage: 'finance', tone: 'ok' },
+      { id: 'P20261124001', customer: '华耀农机', product: 'EGP-DPF 总成', qty: 10, amount: '待财务确认', stage: 'procurement', tone: 'plain' },
+    ];
+
+    function render() {
+      // 统计（示例，全部待财务确认）
+      if (pendingQuoteEl) pendingQuoteEl.textContent = demoBills.filter(b => b.stage === 'finance').length;
+      if (pendingReleaseEl) pendingReleaseEl.textContent = demoBills.filter(b => b.stage === 'procurement').length;
+      if (settledEl) settledEl.innerHTML = '¥0 <small>待财务确认</small>';
+      if (exceptionEl) exceptionEl.textContent = demoBills.filter(b => b.tone === 'warn').length;
+
+      // 例外队列
+      if (exceptionList) {
+        var exceptions = demoBills.filter(b => b.tone === 'warn');
+        if (exceptions.length === 0) {
+          exceptionList.innerHTML = '';
+          if (exceptionEmpty) exceptionEmpty.hidden = false;
+          return;
+        }
+        if (exceptionEmpty) exceptionEmpty.hidden = true;
+        exceptionList.innerHTML = exceptions.map(function (b) {
+          return exceptionCard({
+            type: '例外 · 待核价',
+            title: b.id,
+            sub: b.customer + ' · ' + b.product + ' · ' + b.qty + ' 套',
+            amount: b.amount,
+            amountSub: '金额待财务确认',
+            need: '超额度或低毛利，需财务人工复核后方可进入采购。',
+            basis: [
+              b.id + ' · 当前环节：核价中',
+              '金额 ' + b.amount + '（未税口径演示）',
+              '数值为参考摘录，未经财务确认',
+            ],
+            href: '/workspace/orders/',
+            linkLabel: b.id + ' 明细',
+          });
+        }).join('');
+      }
+    }
+
+    render();
+  })();
+</script>

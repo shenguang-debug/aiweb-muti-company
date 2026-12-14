@@ -303,22 +303,11 @@ export function portalReply(s: AppState, session: Session, channel: 'sales' | 'a
 
 export type ApiResult = { status: number; body: Record<string, unknown>; ms: number };
 
-export const apiToken = (agentId: string) => {
-  const base = agentById(agentId);
-  if (base) return base.token;
-  let h = 0;
-  for (const ch of agentId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `qp_${agentId}_${h.toString(16).slice(0, 6)}`;
-};
-
-const tokenFor = (agentId: string) => apiToken(agentId);
-
 export function apiResponse(
   s: AppState,
   agentId: string,
   action: 'chat' | 'orders' | 'handoff',
-  body: Record<string, unknown>,
-  authHeader?: string
+  body: Record<string, unknown>
 ): ApiResult {
   const started = performance.now();
   const agent = s.custom.find((c) => c.id === agentId);
@@ -326,15 +315,6 @@ export function apiResponse(
   if (!meta && !agent) {
     return { status: 404, body: { error: 'agent_not_found', message: `没有 ${agentId} 这个部门 Agent` }, ms: 0 };
   }
-  const expect = `Bearer ${tokenFor(agentId)}`;
-  if (authHeader !== undefined && authHeader !== expect) {
-    return {
-      status: 401,
-      body: { error: 'unauthorized', message: 'Authorization 需要是部门自己的 Bearer token', expect },
-      ms: 0,
-    };
-  }
-
   const done = (status: number, payload: Record<string, unknown>): ApiResult => ({
     status,
     body: payload,
@@ -417,6 +397,5 @@ export const AGENT_ENDPOINTS = AGENTS.map((a) => ({
   id: a.id,
   name: a.name,
   base: `/api/v1/agents/${a.id}`,
-  token: a.token,
   actions: a.actions,
 }));

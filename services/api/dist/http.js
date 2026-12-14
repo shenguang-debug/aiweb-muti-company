@@ -1,8 +1,47 @@
 import http from "node:http";
-const KERNEL_HOST = "::1";
-const KERNEL_PORT = 4310;
-function kernelUrl(path) {
-    return `http://[${KERNEL_HOST}]:${KERNEL_PORT}${path}`;
+const KERNEL_HOST = "127.0.0.1";
+const KERNEL_PORT = 4316;
+const KERNEL_AUTHORITY = `${KERNEL_HOST}:${KERNEL_PORT}`;
+// 内网回环请求走 http.request，绕开 NODE_USE_ENV_PROXY 注入的系统代理。
+// 代理软件常把 [::1] 也交给 7890，导致 /api/v1/state 等内部校验被误判为未登录。
+function kernelJson(path, cookie, timeoutMs = 2000) {
+    return new Promise((resolve) => {
+        const req = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "GET", path, headers: cookie ? { cookie } : {} }, (res) => {
+            const chunks = [];
+            res.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+            res.on("end", () => {
+                if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300)
+                    return resolve(null);
+                try {
+                    resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+                }
+                catch {
+                    resolve(null);
+                }
+            });
+        });
+        req.setTimeout(timeoutMs, () => req.destroy(new Error("kernel_timeout")));
+        req.on("error", () => resolve(null));
+        req.end();
+    });
+}
+// Node 24 requires the forwarded Host header to match the request authority,
+// so rewrite Host (and Origin) to the kernel address before proxying.
+function kernelForwardHeaders(req) {
+    const headers = { ...req.headers };
+    delete headers.connection;
+    delete headers["transfer-encoding"];
+    headers.host = KERNEL_AUTHORITY;
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin) {
+        try {
+            headers.origin = `${new URL(origin).protocol}//${KERNEL_AUTHORITY}`;
+        }
+        catch {
+            delete headers.origin;
+        }
+    }
+    return headers;
 }
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -11,7 +50,7 @@ import { authorize, assertCan, loadBusinessAgentActor, loadUserActor, isAction }
 import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } from "./cases.js";
 import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.js";
 import { deskFor } from "./desk.js";
-import { deskDirectory, deskWho, listDeskMessages, postDeskMessage } from "./desk-mail.js";
+import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImage } from "./desk-mail.js";
 import { hashPassword, isoNow, verifyPassword } from "./crypto.js";
 import { all, get, run } from "./db.js";
 import { AppError, isAppError } from "./errors.js";
@@ -53,10 +92,27 @@ export function createApiServer(options) {
 }
 export async function listen(server, host, port = 0) {
     const bound = await bind(server, host, port);
+    const extras = [];
     if (host === "127.0.0.1" || host === "::1") {
         const lan = lanIpv4();
-        if (lan)
-            await bindLan(server, lan, bound);
+        if (lan) {
+            const extra = await bindLan(server, lan, bound);
+            if (extra)
+                extras.push(extra);
+        }
+        if (host === "127.0.0.1") {
+            const extra = await bindLoopback6(server, bound);
+            if (extra)
+                extras.push(extra);
+        }
+    }
+    if (extras.length > 0) {
+        const originalClose = server.close.bind(server);
+        server.close = ((callback) => {
+            for (const extra of extras)
+                extra.close();
+            return originalClose(callback);
+        });
     }
     return bound;
 }
@@ -87,10 +143,29 @@ async function bindLan(server, lan, port) {
     try {
         await bind(extra, lan, port);
         console.log(`http://${lan}:${port}`);
+        return extra;
     }
     catch (error) {
         const message = error instanceof Error ? error.message : "绑定失败";
         console.error(`局域网 ${lan} 未监听：${message}`);
+        return null;
+    }
+}
+// localhost 常解析到 ::1，这个监听让 localhost:4310 与 127.0.0.1:4310 指向同一前端。
+async function bindLoopback6(server, port) {
+    const extra = http.createServer();
+    for (const listener of server.listeners("request")) {
+        extra.on("request", listener);
+    }
+    try {
+        await bind(extra, "::1", port);
+        console.log(`http://[::1]:${port}`);
+        return extra;
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : "绑定失败";
+        console.error(`IPv6 回环 [::1] 未监听：${message}`);
+        return null;
     }
 }
 async function handle(req, res, options) {
@@ -194,7 +269,7 @@ async function handle(req, res, options) {
             throw new AppError(400, "unknown_action", "没有这个沙箱动作");
         }
     }
-    if (url.pathname === "/api/desk/directory" || url.pathname === "/api/desk/messages") {
+    if (url.pathname === "/api/desk/directory" || url.pathname === "/api/desk/messages" || url.pathname === "/api/desk/image") {
         const who = await deskWho(typeof req.headers.cookie === "string" ? req.headers.cookie : undefined);
         if (!who)
             throw new AppError(401, "unauthenticated", "需要登录");
@@ -206,8 +281,19 @@ async function handle(req, res, options) {
             send(res, 200, listDeskMessages(options.dataRoot, who, String(url.searchParams.get("room") ?? "")), req, options);
             return;
         }
+        if (req.method === "GET" && url.pathname === "/api/desk/image") {
+            const image = readDeskImage(options.dataRoot, who, String(url.searchParams.get("id") ?? ""));
+            res.writeHead(200, {
+                "content-type": image.type,
+                "cache-control": "private, no-store",
+                "x-content-type-options": "nosniff",
+            });
+            res.end(image.bytes);
+            return;
+        }
         if (req.method === "POST" && url.pathname === "/api/desk/messages" && body) {
-            const posted = await postDeskMessage(options.dataRoot, who, typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, String(body.room ?? ""), String(body.text ?? ""));
+            const image = body.image && typeof body.image === "object" ? body.image : null;
+            const posted = await postDeskMessage(options.dataRoot, who, typeof req.headers.cookie === "string" ? req.headers.cookie : undefined, String(body.room ?? ""), String(body.text ?? ""), image);
             send(res, 201, posted, req, options);
             return;
         }
@@ -324,24 +410,13 @@ function isStaffSurface(method, pathname) {
 async function kernelEmployee(cookie) {
     if (!cookie?.includes("ma_sid="))
         return null;
-    try {
-        const response = await fetch(kernelUrl("/api/v1/auth/me"), {
-            headers: { cookie },
-            signal: AbortSignal.timeout(2000),
-        });
-        if (!response.ok)
-            return null;
-        const body = (await response.json());
-        const user = body.user;
-        const role = String(user?.role ?? "").toLowerCase();
-        if (!user || (role !== "employee" && role !== "owner"))
-            return null;
-        const origin = `${user.name || "员工"} · ${user.deptName || user.deptId || ""}`.slice(0, 80);
-        return { role, deptId: user.deptId || "", origin };
-    }
-    catch {
+    const body = await kernelJson("/api/v1/auth/me", cookie, 2000);
+    const user = body?.user;
+    const role = String(user?.role ?? "").toLowerCase();
+    if (!user || (role !== "employee" && role !== "owner"))
         return null;
-    }
+    const origin = `${user.name || "员工"} · ${user.deptName || user.deptId || ""}`.slice(0, 80);
+    return { role, deptId: user.deptId || "", origin };
 }
 async function dispatchKernel(options, staff, method, url, body, cookie = "") {
     const db = options.db;
@@ -722,6 +797,10 @@ function deliverySatisfied(agentId, summary) {
         procurement: ["缺料", "到货"],
         manufacturing: ["开工", "完工", "风险"],
         delivery: ["承运", "到达"],
+        quality: ["对象", "意见"],
+        warehouse: ["物料", "去向"],
+        rd: ["订单", "说明"],
+        hr: ["事项", "说明"],
     };
     const required = keys[agentId] ?? [];
     return required.length > 0 && required.every((key) => summary.includes(key));
@@ -735,19 +814,10 @@ async function readRaw(req) {
 async function kernelRole(cookie) {
     if (!cookie)
         return null;
-    try {
-        const response = await fetch(kernelUrl("/api/v1/auth/me"), {
-            headers: { cookie },
-            signal: AbortSignal.timeout(2000),
-        });
-        if (!response.ok)
-            return null;
-        const body = (await response.json());
-        return { role: String(body.user?.role ?? "").toLowerCase(), deptId: String(body.user?.deptId ?? "") };
-    }
-    catch {
+    const body = await kernelJson("/api/v1/auth/me", cookie, 2000);
+    if (!body)
         return null;
-    }
+    return { role: String(body.user?.role ?? "").toLowerCase(), deptId: String(body.user?.deptId ?? "") };
 }
 async function proxyScopedState(req, res) {
     const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
@@ -762,10 +832,14 @@ async function proxyScopedState(req, res) {
         res.end(JSON.stringify({ error: "forbidden", message: "客户不能读取内部交接" }));
         return;
     }
-    const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
-    const state = (await upstream.json().catch(() => null));
-    const events = (state?.events ?? []).filter((event) => who.role === "owner" || event.from === who.deptId || event.to === who.deptId);
-    res.writeHead(upstream.ok ? 200 : upstream.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    const state = await kernelJson("/api/v1/state", cookie, 3000);
+    if (!state) {
+        res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
+        return;
+    }
+    const events = (state.events ?? []).filter((event) => who.role === "owner" || event.from === who.deptId || event.to === who.deptId);
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     res.end(JSON.stringify({ events }));
 }
 async function proxyOwnerReset(req, res) {
@@ -797,8 +871,7 @@ async function proxyGuardedHandoff(req, res, agentId) {
     if (body.topic === "task.accept") {
         const target = String(body.summary ?? "").match(/^\[accept:([^\]]+)\]/)?.[1] ?? "";
         const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
-        const upstream = await fetch(kernelUrl("/api/v1/state"), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
-        const state = (await upstream.json().catch(() => null));
+        const state = await kernelJson("/api/v1/state", cookie, 3000);
         const event = (state?.events ?? []).find((item) => item.id === target && item.topic === "task.handoff");
         if (!event || event.to !== agentId) {
             res.writeHead(403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -807,10 +880,9 @@ async function proxyGuardedHandoff(req, res, agentId) {
         }
     }
     await new Promise((resolve) => {
-        const headers = { ...req.headers, "content-length": String(raw.length) };
-        delete headers.connection;
-        delete headers["transfer-encoding"];
-        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers }, (upstream) => {
+        const headers = kernelForwardHeaders(req);
+        headers["content-length"] = String(raw.length);
+        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "POST", path: req.url, headers }, (upstream) => {
             res.writeHead(upstream.statusCode ?? 502, upstream.headers);
             upstream.pipe(res);
             upstream.on("end", () => resolve());
@@ -818,7 +890,7 @@ async function proxyGuardedHandoff(req, res, agentId) {
         proxy.on("error", () => {
             if (!res.headersSent) {
                 res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
             }
             resolve();
         });
@@ -869,7 +941,7 @@ async function proxyItChat(req, res, options) {
     if (!upstream) {
         if (!res.headersSent) {
             res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-            res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+            res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
         }
         return;
     }
@@ -897,7 +969,7 @@ function forwardKernel(req, body) {
         const headers = { ...req.headers, "content-length": String(body.length) };
         delete headers.connection;
         delete headers["transfer-encoding"];
-        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: "POST", path: req.url, headers }, (upstream) => {
+        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: "POST", path: req.url, headers }, (upstream) => {
             const chunks = [];
             upstream.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
             upstream.on("end", () => {
@@ -914,10 +986,8 @@ function forwardKernel(req, body) {
 }
 function proxyKernel(req, res) {
     return new Promise((resolve) => {
-        const headers = { ...req.headers };
-        delete headers.connection;
-        delete headers["transfer-encoding"];
-        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 6, method: req.method, path: req.url, headers }, (upstream) => {
+        const headers = kernelForwardHeaders(req);
+        const proxy = http.request({ host: KERNEL_HOST, port: KERNEL_PORT, family: 4, method: req.method, path: req.url, headers }, (upstream) => {
             res.writeHead(upstream.statusCode ?? 502, upstream.headers);
             upstream.pipe(res);
             upstream.on("end", () => resolve());
@@ -925,7 +995,7 @@ function proxyKernel(req, res) {
         proxy.on("error", () => {
             if (!res.headersSent) {
                 res.writeHead(502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4310 响应。" }));
+                res.end(JSON.stringify({ ok: false, error: "kernel_offline", message: "清排内核没有在端口 4316 响应。" }));
             }
             resolve();
         });

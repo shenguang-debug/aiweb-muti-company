@@ -143,7 +143,7 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         return Some(crate::ide::handle(req, ctx, &seg));
     }
 
-    if seg.first().copied() == Some("studio") && wizard_done(ctx) && !is_owner(req, ctx) {
+    if seg.first().copied() == Some("studio") && !is_owner(req, ctx) {
         return Some(Response::json(
             401,
             &json!({"error":"unauthorized","message":"建设 agent 台只对管理员开放，请先登录"}),
@@ -986,21 +986,17 @@ fn agent_missing(id: &str) -> Response {
 }
 
 fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
-    // 机器凭证（Authorization: Bearer qp_…）只在本 Agent 的接口使用；
-    // 浏览器会话必须遵守部门边界：员工只能打开自己部门的 Agent。
-    // 客户没有部门，不能通过员工 Agent API 读订单或聊天。
-    if req.header("authorization").is_none() {
-        let Some(info) = current_login(req, ctx) else {
-            return unauthorized("请先登录员工账号，或使用 Agent 令牌");
-        };
-        if info.role == LoginRole::Customer
-            || (info.role != LoginRole::Owner && info.dept_id != id)
-        {
-            return Response::json(
-                403,
-                &json!({"error":"forbidden","message":"只能访问本部门的 Agent"}),
-            );
-        }
+    // Agent 接口只接受浏览器会话；公开的演示 Bearer 值不能绕过登录和部门边界。
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("请先登录员工账号");
+    };
+    if info.role == LoginRole::Customer
+        || (info.role != LoginRole::Owner && info.dept_id != id)
+    {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"只能访问本部门的 Agent"}),
+        );
     }
     let action = match (
         req.method.as_str(),
@@ -1025,8 +1021,7 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
             );
         }
     }
-    if action == api::Action::Chat && req.header("authorization").is_none() {
-        let info = current_login(req, ctx).expect("上面已经确认过登录");
+    if action == api::Action::Chat {
         let role = match info.role {
             LoginRole::Owner => "owner",
             LoginRole::Employee => "employee",
@@ -1049,9 +1044,8 @@ fn agent_api(req: &Request, id: &str, ctx: &Ctx) -> Response {
         );
         return with_reply_alias(response);
     }
-    let auth = req.header("authorization");
     let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
-    let result = api::api_response(store.state_mut(), id, action, &body, auth);
+    let result = api::api_response(store.state_mut(), id, action, &body);
     // 交接会写事件；聊天/查询不落盘
     if action == api::Action::Handoff {
         if let Err(e) = store.persist() {
@@ -5501,6 +5495,26 @@ mod tests {
         r
     }
 
+    // Existing route behavior tests exercise Studio internals as an authenticated admin.
+    // Dedicated auth tests call `super::route` directly to verify the denial path.
+    fn route(r: &Request, c: &Ctx) -> Response {
+        if r.path.starts_with("/api/v1/studio") && r.header("cookie").is_none() {
+            let owned = with_owner(
+                Request {
+                    method: r.method.clone(),
+                    path: r.path.clone(),
+                    query: r.query.clone(),
+                    headers: r.headers.clone(),
+                    body: r.body.clone(),
+                },
+                c,
+            );
+            super::route(&owned, c)
+        } else {
+            super::route(r, c)
+        }
+    }
+
     fn ctx() -> Ctx {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -5512,6 +5526,36 @@ mod tests {
             std::env::temp_dir().join("ma-web-missing"),
             &dir,
         )
+    }
+
+    #[test]
+    fn studio_api_requires_owner_even_before_setup() {
+        let c = ctx();
+        assert!(!wizard_done(&c));
+        let doc = super::route(&req("GET", "/api/v1/studio", Value::Null), &c);
+        assert_eq!(doc.status, 401);
+        let run = super::route(
+            &req("POST", "/api/v1/studio/agents/cs/tools/run", json!({"input":"test"})),
+            &c,
+        );
+        assert_eq!(run.status, 401);
+        assert_eq!(super::route(&req("GET", "/api/v1/setup/status", Value::Null), &c).status, 200);
+        assert_eq!(super::route(&req("GET", "/api/v1/setup/preview", Value::Null), &c).status, 200);
+
+        store_session(&c, "setup-employee", LoginInfo {
+            role: LoginRole::Employee,
+            name: "员工".into(),
+            staff_id: "staff-1".into(),
+            dept_id: "cs".into(),
+            dept_name: "客服".into(),
+            customer_id: String::new(),
+            customer_name: String::new(),
+            must_change_password: false,
+            wizard_done: false,
+        }, true);
+        let mut employee_req = req("GET", "/api/v1/studio", Value::Null);
+        employee_req.headers.insert("cookie".into(), "ma_sid=setup-employee".into());
+        assert_eq!(super::route(&employee_req, &c).status, 401);
     }
 
     #[test]
@@ -6003,7 +6047,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_route_enforces_token() {
+    fn chat_route_requires_session_and_department_scope() {
         let c = ctx();
         sync_accounts(&c);
         let mut r = req(
@@ -6012,15 +6056,11 @@ mod tests {
             json!({"message":"P20261126003 怎么样了"}),
         );
         let res = route(&r, &c);
-        assert_eq!(res.status, 401, "没有会话或令牌时应拒绝，不能匿名调用 Agent");
+        assert_eq!(res.status, 401, "没有会话时应拒绝，不能匿名调用 Agent");
         r.headers
-            .insert("authorization".into(), "Bearer bad".into());
+            .insert("authorization".into(), "Bearer public-demo-value".into());
         let res = route(&r, &c);
         assert_eq!(res.status, 401);
-        r.headers
-            .insert("authorization".into(), "Bearer qp_cs_7f3c2a".into());
-        let res = route(&r, &c);
-        assert_eq!(res.status, 200);
 
         // 浏览器会话同样受部门边界约束：客服员工可开客服，不能开财务。
         store_session(
@@ -6044,8 +6084,10 @@ mod tests {
         own.headers.insert("cookie".into(), cookie.clone());
         assert_eq!(route(&own, &c).status, 200);
         let mut other = req("POST", "/api/v1/agents/finance/chat", json!({"message":"test"}));
-        other.headers.insert("cookie".into(), cookie);
+        other.headers.insert("cookie".into(), cookie.clone());
         assert_eq!(route(&other, &c).status, 403);
+        other.headers.insert("authorization".into(), "Bearer public-demo-value".into());
+        assert_eq!(route(&other, &c).status, 403, "Agent token 不能绕过员工部门权限");
     }
 
     #[test]

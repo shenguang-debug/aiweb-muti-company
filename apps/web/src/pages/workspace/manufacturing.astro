@@ -1,0 +1,172 @@
+---
+import Workspace from '../../layouts/Workspace.astro';
+import Icon from '../../components/Icon.astro';
+---
+
+<Workspace title="制造" active="manufacturing">
+  <div class="page-head" data-dept-guard="manufacturing">
+    <div>
+      <div class="page-kicker kicker">MANUFACTURING DESK · 排产 / 工序 / 卡点</div>
+      <h1>制造台</h1>
+      <p class="sub">排产看板：账单、工序草稿、卡点均由人填写。助手只起草，不开线、不过账、不改出库；金额与交期写「待财务确认」。</p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="section-head"><h3>排产汇总</h3><span class="small faint">待排产 / 生产中 / 已卡点 / 可交付</span></div>
+        <div class="stats">
+          <div class="stat">
+            <div class="lab"><span>待排产订单</span><i>工序草稿未落定</i></div>
+            <b data-mfg-pending-schedule>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>生产中</span><i>实验批 / 量产中</i></div>
+            <b data-mfg-making>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>卡点</span><i>待人确认卡点达成</i></div>
+            <b data-mfg-milestones>0</b>
+          </div>
+          <div class="stat">
+            <div class="lab"><span>可交付</span><i>齐套、卡点达成</i></div>
+            <b data-mfg-ready>0</b>
+          </div>
+        </div>
+
+        <div class="section-head mt-12"><h3>排产看板</h3><span class="small faint">订单 · 工序草稿 · 卡点（人填）</span></div>
+        <div class="board" data-mfg-board></div>
+        <div class="empty" data-mfg-empty hidden>
+          <b>暂无待排产订单</b>
+          <p>所有在建订单均已进入生产或尚未进入制造环节。</p>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>工序草稿</h3><span class="small faint">试制 → 中试 → 量产，人填卡点与负责人</span></div>
+        <div class="ap-list" data-mfg-process-list></div>
+        <div class="empty" data-mfg-process-empty hidden>
+          <b>暂无工序草稿</b>
+          <p>待齐套后由制造人工填写工序与卡点。</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="rail">
+      <section class="panel">
+        <div class="section-head"><h3>制造规则</h3><span class="small faint">助手不执行</span></div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
+          <span>工序草稿、卡点、负责人均由制造人工填写；助手不生成、不开线、不改出库。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>开线确认由制造负责人按键落库；制造台只提供看板与建议，不自动放行下一环节。</span>
+        </div>
+        <div class="rule-note">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
+          <span>工序时间、良率、产能数字均写「待制造确认」，不编产品参数。</span>
+        </div>
+      </section>
+
+      <section class="panel mt-12">
+        <div class="section-head"><h3>这页怎么用</h3></div>
+        <ul class="ap-basis">
+          <li>左侧排产看板按订单列出待排产订单：工序草稿、卡点均由人填写。</li>
+          <li>试制 → 中试 → 量产三阶段，卡点由制造负责人按键确认达成。</li>
+          <li>齐套后由制造按键确认开线；开线前不得生产。</li>
+          <li>不新增插件，不写库存数量，不改出库单。</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</Workspace>
+
+<script>
+    import { exceptionCard, orderCard } from '../../scripts/dept-cards';
+    import '../../scripts/dept-guard';
+
+  (function () {
+    var pendingEl = document.querySelector('[data-mfg-pending-schedule]');
+    var makingEl = document.querySelector('[data-mfg-making]');
+    var milestonesEl = document.querySelector('[data-mfg-milestones]');
+    var readyEl = document.querySelector('[data-mfg-ready]');
+    var boardEl = document.querySelector('[data-mfg-board]');
+    var processList = document.querySelector('[data-mfg-process-list]');
+    var processEmpty = document.querySelector('[data-mfg-process-empty]');
+
+    // 示例排产数据：工序草稿、卡点均由人填写，数值均「待人确认」
+    var orders = [
+      { order: 'P20261125002', customer: '江城物流', product: 'EGP-U', stage: 'procurement', processes: [
+        { step: '试制', owner: '待制造确认', milestone: '待人确认' },
+        { step: '中试', owner: '待制造确认', milestone: '待人确认' },
+      ] },
+      { order: 'P20261124001', customer: '华北矿运集团', product: 'EGP-BOX', stage: 'mass', processes: [
+        { step: '量产', owner: '待制造确认', milestone: '待人确认' },
+      ] },
+    ];
+
+    var processes = [
+      { order: 'P20261125002', customer: '江城物流', step: '试制', milestone: '首件确认', owner: '待制造确认', note: '首件尺寸偏差待测量，数据待制造确认' },
+      { order: 'P20261124001', customer: '华北矿运集团', step: '量产', milestone: '首件下线', owner: '待制造确认', note: '产能待制造确认，良率待统计' },
+    ];
+
+    function render() {
+      if (pendingEl) pendingEl.textContent = orders.filter(function (o) { return o.stage === 'procurement'; }).length;
+      if (makingEl) makingEl.textContent = orders.filter(function (o) { return o.stage === 'mass'; }).length;
+      if (milestonesEl) milestonesEl.textContent = orders.reduce(function (n, o) { return n + o.processes.length; }, 0);
+      if (readyEl) readyEl.textContent = orders.filter(function (o) { return o.stage === 'mass'; }).length;
+
+      if (boardEl) {
+        boardEl.innerHTML = orders.map(function (o) {
+          return orderCard({
+            order: o.order,
+            badge: o.stage,
+            customer: o.customer,
+            product: o.product,
+            metaLeft: o.processes.length + ' 道工序',
+            metaRight: '卡点 ' + o.processes.length + ' 项',
+            href: '/workspace/orders/?q=' + o.order,
+            linkLabel: '工序明细',
+          });
+        }).join('');
+        if (orders.length === 0) {
+          if (document.querySelector('[data-mfg-empty]')) document.querySelector('[data-mfg-empty]').hidden = false;
+        } else {
+          if (document.querySelector('[data-mfg-empty]')) document.querySelector('[data-mfg-empty]').hidden = true;
+        }
+      }
+
+      if (processList) {
+        processList.innerHTML = processes.map(function (p) {
+          return exceptionCard({
+            type: '工序草稿',
+            title: p.order + ' · ' + p.step,
+            sub: p.customer + ' · ' + p.milestone,
+            amount: '负责人：' + p.owner,
+            amountSub: '未经制造确认',
+            need: p.note,
+            basis: [
+              p.order + ' · 工序 ' + p.step + '，卡点 ' + p.milestone,
+              '负责人、卡点达成待制造人工确认',
+              '工序时间、良率、产能均写「待制造确认」',
+            ],
+            href: '/workspace/orders/?q=' + p.order,
+            linkLabel: '订单明细',
+          });
+        }).join('');
+        if (processes.length === 0) {
+          processEmpty.hidden = false;
+        } else {
+          processEmpty.hidden = true;
+        }
+      }
+    }
+
+    render();
+  })();
+</script>
