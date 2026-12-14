@@ -787,6 +787,124 @@
     }
   ],
   "messages": {
+    "delivery": [
+      {
+        "id": "d1",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795650000000,
+        "text": "P20261120004 已发运：德邦 DB88213047，15 套直筒，预计 11 月 28 日到西安。\n客户门户已可查在途。",
+        "chips": [
+          "skill · 发运跟踪"
+        ],
+        "orderId": "P20261120004"
+      },
+      {
+        "id": "d2",
+        "agentId": "delivery",
+        "role": "staff",
+        "at": 1795651320000,
+        "text": "客户要求现场安装指导。"
+      },
+      {
+        "id": "d3",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795651380000,
+        "text": "已排周工 11 月 29 日到场，安装 checklist 已发客户门户。\n同时把「分两批发运」的变更记到 P20261124001。",
+        "chips": [
+          "skill · 安装指导"
+        ]
+      },
+      {
+        "id": "d4",
+        "agentId": "delivery",
+        "role": "agent",
+        "at": 1795663800000,
+        "text": "售后收到新报修：鲁南农机反馈再生灯常亮、动力发闷。\n初判 DPF 碳载高，已按规范问客户是否创建维修工单。",
+        "chips": [
+          "skill · 售后工单",
+          "data · 症状剧本"
+        ],
+        "handoff": {
+          "from": "delivery",
+          "to": "cs",
+          "topic": "service.ticket",
+          "orderId": "P20261112006",
+          "summary": "报修初判：DPF 碳载高，待客户确认建单"
+        }
+      }
+    ],
+    "manufacturing": [
+      {
+        "id": "m1",
+        "agentId": "manufacturing",
+        "role": "agent",
+        "at": 1795662300000,
+        "text": "结论：实验批 3 套台架 12 项全过，背压 16.2 kPa，转化率 94.8%。\n可以申请量产转段放行。",
+        "chips": [
+          "skill · 台架验证",
+          "data · 台架数据"
+        ],
+        "approvalId": "AP-1044"
+      },
+      {
+        "id": "m2",
+        "agentId": "manufacturing",
+        "role": "staff",
+        "at": 1795663080000,
+        "text": "量产节拍能到多少？"
+      },
+      {
+        "id": "m3",
+        "agentId": "manufacturing",
+        "role": "agent",
+        "at": 1795663140000,
+        "text": "单班 8 套，两班 14 套；瓶颈在衬垫装配工位。\n40 套按两班排，12 月 16 日下线。",
+        "chips": [
+          "skill · 量产爬坡"
+        ],
+        "card": {
+          "kind": "table",
+          "head": [
+            "工位",
+            "单班节拍",
+            "瓶颈"
+          ],
+          "rows": [
+            [
+              "载体封装",
+              "9 套",
+              "—"
+            ],
+            [
+              "衬垫装配",
+              "8 套",
+              "是"
+            ],
+            [
+              "焊接与检漏",
+              "10 套",
+              "—"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "m4",
+        "agentId": "manufacturing",
+        "role": "staff",
+        "at": 1795663560000,
+        "text": "按两班排，留两套样件做 PEMS。"
+      },
+      {
+        "id": "m5",
+        "agentId": "manufacturing",
+        "role": "agent",
+        "at": 1795663620000,
+        "text": "已排两班并预留 2 套样件，PEMS 复核定在 12 月 3 日。\n等你批准 AP-1044 后开线。"
+      }
+    ],
     "procurement": [
       {
         "id": "p1",
@@ -1008,124 +1126,6 @@
           "data · catalog.json"
         ],
         "orderId": "P20261126102000"
-      }
-    ],
-    "manufacturing": [
-      {
-        "id": "m1",
-        "agentId": "manufacturing",
-        "role": "agent",
-        "at": 1795662300000,
-        "text": "结论：实验批 3 套台架 12 项全过，背压 16.2 kPa，转化率 94.8%。\n可以申请量产转段放行。",
-        "chips": [
-          "skill · 台架验证",
-          "data · 台架数据"
-        ],
-        "approvalId": "AP-1044"
-      },
-      {
-        "id": "m2",
-        "agentId": "manufacturing",
-        "role": "staff",
-        "at": 1795663080000,
-        "text": "量产节拍能到多少？"
-      },
-      {
-        "id": "m3",
-        "agentId": "manufacturing",
-        "role": "agent",
-        "at": 1795663140000,
-        "text": "单班 8 套，两班 14 套；瓶颈在衬垫装配工位。\n40 套按两班排，12 月 16 日下线。",
-        "chips": [
-          "skill · 量产爬坡"
-        ],
-        "card": {
-          "kind": "table",
-          "head": [
-            "工位",
-            "单班节拍",
-            "瓶颈"
-          ],
-          "rows": [
-            [
-              "载体封装",
-              "9 套",
-              "—"
-            ],
-            [
-              "衬垫装配",
-              "8 套",
-              "是"
-            ],
-            [
-              "焊接与检漏",
-              "10 套",
-              "—"
-            ]
-          ]
-        }
-      },
-      {
-        "id": "m4",
-        "agentId": "manufacturing",
-        "role": "staff",
-        "at": 1795663560000,
-        "text": "按两班排，留两套样件做 PEMS。"
-      },
-      {
-        "id": "m5",
-        "agentId": "manufacturing",
-        "role": "agent",
-        "at": 1795663620000,
-        "text": "已排两班并预留 2 套样件，PEMS 复核定在 12 月 3 日。\n等你批准 AP-1044 后开线。"
-      }
-    ],
-    "delivery": [
-      {
-        "id": "d1",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795650000000,
-        "text": "P20261120004 已发运：德邦 DB88213047，15 套直筒，预计 11 月 28 日到西安。\n客户门户已可查在途。",
-        "chips": [
-          "skill · 发运跟踪"
-        ],
-        "orderId": "P20261120004"
-      },
-      {
-        "id": "d2",
-        "agentId": "delivery",
-        "role": "staff",
-        "at": 1795651320000,
-        "text": "客户要求现场安装指导。"
-      },
-      {
-        "id": "d3",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795651380000,
-        "text": "已排周工 11 月 29 日到场，安装 checklist 已发客户门户。\n同时把「分两批发运」的变更记到 P20261124001。",
-        "chips": [
-          "skill · 安装指导"
-        ]
-      },
-      {
-        "id": "d4",
-        "agentId": "delivery",
-        "role": "agent",
-        "at": 1795663800000,
-        "text": "售后收到新报修：鲁南农机反馈再生灯常亮、动力发闷。\n初判 DPF 碳载高，已按规范问客户是否创建维修工单。",
-        "chips": [
-          "skill · 售后工单",
-          "data · 症状剧本"
-        ],
-        "handoff": {
-          "from": "delivery",
-          "to": "cs",
-          "topic": "service.ticket",
-          "orderId": "P20261112006",
-          "summary": "报修初判：DPF 碳载高，待客户确认建单"
-        }
       }
     ]
   },
