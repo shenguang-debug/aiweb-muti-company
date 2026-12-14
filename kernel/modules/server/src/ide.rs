@@ -193,14 +193,6 @@ fn with_pdfium<T>(f: impl FnOnce(&Pdfium) -> Result<T, String>) -> Result<T, Str
 }
 
 #[cfg(feature = "pdfium")]
-fn pdf_page_count(pdf: &Path) -> Result<usize, String> {
-    with_pdfium(|pdfium| {
-        let doc = pdfium.load_pdf_from_file(pdf, None).map_err(|e| format!("打开 PDF 失败：{e}"))?;
-        Ok(doc.pages().len() as usize)
-    })
-}
-
-#[cfg(feature = "pdfium")]
 fn pdf_meta_value(doc: &PdfDocument<'_>, tag: PdfDocumentMetadataTagType) -> String {
     doc.metadata().get(tag).map(|t| t.value().to_string()).unwrap_or_default()
 }
@@ -221,11 +213,6 @@ fn pdf_text(pdf: &Path) -> Result<String, String> {
 
 fn pdf_render_png(_pdf: &Path, _page_no: u32, _dpi: u32) -> Result<Vec<u8>, String> {
     Err("这一构建的 PDF 引擎只提供阅读和复制".into())
-}
-
-#[cfg(not(feature = "pdfium"))]
-fn pdf_page_count(_pdf: &Path) -> Result<usize, String> {
-    Err(NO_PDF_ENGINE.into())
 }
 
 #[cfg(not(feature = "pdfium"))]

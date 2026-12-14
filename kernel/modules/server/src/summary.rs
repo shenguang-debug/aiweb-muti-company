@@ -5,8 +5,6 @@
 //! - 聊天总结写到对应部门的 agent 记忆里（scope=agent），部门名写进正文
 //! - 完成账单写到管理员 agent 的记忆里（scope=agent），供它回答「做过哪些单」
 
-use crate::appdb::AppDb;
-use crate::memory::MemoryStore;
 use crate::Ctx;
 use ma_model::iso8601;
 use serde::{Deserialize, Serialize};

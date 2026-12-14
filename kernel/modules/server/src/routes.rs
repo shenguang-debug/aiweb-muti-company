@@ -1997,10 +1997,11 @@ fn scrub_money(text: &str) -> String {
 }
 
 /// 逐句校正零件价格：句子里提到哪个零件，就把这句话里的金额换成该零件的 cost。
+#[cfg(test)]
 fn fix_part_prices(text: &str, parts: &[(String, f64)]) -> String {
     let mut out = String::new();
     let mut sentence = String::new();
-    let mut flush = |sentence: &mut String, out: &mut String| {
+    let flush = |sentence: &mut String, out: &mut String| {
         if sentence.is_empty() {
             return;
         }
@@ -2064,6 +2065,7 @@ fn fix_part_prices(text: &str, parts: &[(String, f64)]) -> String {
     out
 }
 
+#[cfg(test)]
 fn fmt_price(v: f64) -> String {
     if (v - v.round()).abs() < 0.01 {
         format!("¥{}", v.round() as i64)
@@ -2072,6 +2074,7 @@ fn fmt_price(v: f64) -> String {
     }
 }
 
+#[cfg(test)]
 fn replace_money(seg: &str, cost: f64) -> String {
     let want = fmt_price(cost);
     let chars: Vec<char> = seg.chars().collect();
@@ -2456,10 +2459,6 @@ fn agent_chat_as(
     allow_orders: bool,
     extra: Option<String>,
 ) -> Response {
-    let visitor = actor
-        .as_ref()
-        .map(|a| a.role == "visitor")
-        .unwrap_or(false);
     let body = match req.json() {
         Some(v) => v,
         None => return bad("请求体必须是合法 JSON"),

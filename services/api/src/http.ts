@@ -47,7 +47,6 @@ function kernelForwardHeaders(req: http.IncomingMessage): http.OutgoingHttpHeade
   }
   return headers;
 }
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { recordAudit } from "./audit.ts";
@@ -57,7 +56,7 @@ import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } fr
 import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.ts";
 import { deskFor } from "./desk.ts";
 import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImage } from "./desk-mail.ts";
-import { hashPassword, isoNow, verifyPassword } from "./crypto.ts";
+import { hashPassword, verifyPassword } from "./crypto.ts";
 import { all, get, run, withTransaction } from "./db.ts";
 import { AppError, isAppError } from "./errors.ts";
 import { listSandbox, officeFile, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.ts";

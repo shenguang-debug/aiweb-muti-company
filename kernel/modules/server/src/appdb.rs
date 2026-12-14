@@ -1454,17 +1454,6 @@ fn bill_id_from_ms(ms: i64) -> String {
     format!("b{y:04}{m:02}{d:02}{:02}{:02}{:02}", rem / 3600, (rem % 3600) / 60, rem % 60)
 }
 
-fn order_id_from_date(date: &str, seq: i64) -> String {
-    let digits: String = date.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.len() >= 8 {
-        let y = &digits[2..4];
-        let m = &digits[4..6];
-        let d = &digits[6..8];
-        return format!("o{y}{m}{d}000000");
-    }
-    format!("o{:02}0101000000", seq % 100)
-}
-
 fn parse_i64(s: &str) -> i64 {
     s.trim().parse().unwrap_or(0)
 }
