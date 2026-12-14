@@ -10,6 +10,8 @@ export function runAgentCore(input) {
         text: input.text,
         step: input.step,
         excerpts: input.excerpts,
+        audience: input.audience,
+        contextLimitTokens: input.audience === "customer" ? 65_536 : 262_144,
         sandboxScript: path.join(root, "infrastructure", "sandbox", "check-draft.mjs"),
         readEnv: true,
     });

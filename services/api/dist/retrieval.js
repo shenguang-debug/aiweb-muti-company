@@ -156,15 +156,18 @@ function knowledgeAllowed(db, dataRoot, actor, departmentId) {
     const rows = actor
         ? all(db, `SELECT d.id, fa.original_name, fv.storage_ref, d.owner_department_id
        FROM knowledge_documents d
-       JOIN file_assets fa ON fa.id = d.file_asset_id
-       JOIN file_versions fv ON fv.id = d.file_version_id
-       WHERE d.publication_status = 'active' AND d.index_status != 'withdrawn' AND d.knowledge_scope != 'company'`).filter((row) => authorize(db, actor, { action: "read", resourceType: "knowledge_document", resourceId: row.id }, { audit: false, now }).allowed)
+        JOIN file_assets fa ON fa.id = d.file_asset_id
+        JOIN file_versions fv ON fv.id = d.file_version_id
+        WHERE d.publication_status = 'active' AND d.index_status != 'withdrawn' AND d.knowledge_scope != 'company'
+          AND d.classification IN ('public', 'internal')
+          AND (fa.classification IN ('public', 'internal'))`).filter((row) => authorize(db, actor, { action: "read", resourceType: "knowledge_document", resourceId: row.id }, { audit: false, now }).allowed)
         : all(db, `SELECT d.id, fa.original_name, fv.storage_ref, d.owner_department_id
        FROM knowledge_documents d
-       JOIN file_assets fa ON fa.id = d.file_asset_id
-       JOIN file_versions fv ON fv.id = d.file_version_id
-       WHERE d.publication_status = 'active' AND d.index_status != 'withdrawn'
-         AND d.knowledge_scope = 'department' AND d.owner_department_id = ?`, departmentId ?? "");
+        JOIN file_assets fa ON fa.id = d.file_asset_id
+        JOIN file_versions fv ON fv.id = d.file_version_id
+        WHERE d.publication_status = 'active' AND d.index_status != 'withdrawn'
+          AND d.knowledge_scope = 'department' AND d.owner_department_id = ?
+          AND d.classification IN ('public', 'internal') AND fa.classification IN ('public', 'internal')`, departmentId ?? "");
     const allowed = new Set();
     for (const row of rows) {
         let text = "";

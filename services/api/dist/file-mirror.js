@@ -8,6 +8,9 @@ import { findRepoRoot } from "./root.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TEXT = new Set(["md", "txt", "json", "csv", "docx", "xlsx", "pptx", "pdf"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
+const MAX_VERSIONS = 100;
+const MAX_VERSION_BYTES = 1_000_000;
+const MAX_INDEX_BYTES = 10_000_000;
 let dockerProbe = null;
 export function officeFile(root, box, id) {
     const row = readIndex(root, box).find((item) => item.id === id);
@@ -29,7 +32,19 @@ function officeType(ext) {
 export function listSandbox(root, box) {
     return readIndex(root, box).map((row) => withText(treeOf(root, box), row));
 }
+export function setSandboxClassification(root, box, id, result) {
+    const index = readIndex(root, box);
+    const row = index.find((item) => item.id === requireBox(id));
+    if (!row)
+        throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+    row.classification = result.classification;
+    row.classificationSuggestion = result.suggestion;
+    row.classificationEngine = result.engine;
+    writeIndex(root, box, index);
+}
 export async function saveSandbox(root, input) {
+    if (Buffer.byteLength(input.text, "utf8") > MAX_VERSION_BYTES)
+        throw new AppError(413, "mirror_text_too_large", "单个镜像版本不能超过 1 MB");
     const box = requireBox(input.box);
     const folder = requireFolder(input.folder);
     const name = requireName(input.name);
@@ -70,7 +85,7 @@ export async function rollbackSandbox(root, input) {
     return { engine, file: withText(treeOf(root, box), row) };
 }
 async function appendVersion(tree, row, text) {
-    if (row.versions.length >= 100)
+    if (row.versions.length >= MAX_VERSIONS)
         throw new AppError(409, "mirror_full", "修改记录已经有 100 版");
     const file = `${row.name}.${String(row.versions.length + 1).padStart(3, "0")}`;
     const rel = `${row.folder}/${row.id}/${file}`;
@@ -179,10 +194,14 @@ function readIndex(root, box) {
     if (!fs.existsSync(file))
         return [];
     try {
+        if (fs.statSync(file).size > MAX_INDEX_BYTES)
+            throw new AppError(413, "mirror_index_too_large", "沙箱索引过大");
         const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
         return Array.isArray(parsed.files) ? parsed.files : [];
     }
-    catch {
+    catch (error) {
+        if (error instanceof AppError)
+            throw error;
         throw new AppError(500, "mirror_index", "沙箱记录读不出来");
     }
 }
@@ -200,6 +219,9 @@ function withText(tree, row) {
         name: row.name,
         orderId: row.orderId,
         sourceName: row.sourceName,
+        classification: row.classification ?? "internal",
+        classificationSuggestion: row.classificationSuggestion,
+        classificationEngine: row.classificationEngine,
         versions: row.versions.map((version, index) => ({
             at: version.at,
             engine: version.engine,

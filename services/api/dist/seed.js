@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { recordAudit } from "./audit.js";
 import { ensureCatalog } from "./catalog.js";
 import { hashPassword, sha256, verifyPassword } from "./crypto.js";
@@ -22,6 +23,7 @@ export function seed(db, options) {
     const existing = get(db, "SELECT COUNT(*) AS n FROM internal_users");
     if (existing && existing.n > 0) {
         upgradeStoredPasswords(db);
+        ensureGrants(db);
         importReferenceKnowledge(db, { repoRoot, dataRoot: options.dataRoot });
         ensureCatalog(db);
         return;
@@ -195,6 +197,8 @@ function buildGrants() {
         ...work(USER.sales, DEPT.sales, "seed:sales-work"),
         ...work(USER.tech, DEPT.technology, "seed:tech-work"),
         ...work(USER.techMember, DEPT.technology, "seed:tech-member-work"),
+        { subjectType: "user", subjectId: USER.techMember, resourceType: "file_asset", resourceId: FILE_SHARED, action: "read", reason: "seed:tech-review-file-read" },
+        { subjectType: "user", subjectId: USER.techMember, resourceType: "file_asset", resourceId: FILE_SHARED, action: "approve", reason: "seed:tech-review-file-approve" },
         ...work(USER.finance, DEPT.finance, "seed:finance-work"),
         ...work(AGENT.cs, DEPT.customer_service, "seed:agent-cs"),
         ...work(AGENT.sales, DEPT.sales, "seed:agent-sales"),
@@ -241,9 +245,22 @@ function buildGrants() {
     }
     return grants;
 }
-function insertGrant(db, index, grant) {
-    run(db, `INSERT INTO permission_grants (
+function ensureGrants(db) {
+    const grants = buildGrants();
+    withTransaction(db, () => {
+        grants.forEach((grant, index) => {
+            const exists = get(db, `SELECT id FROM permission_grants
+         WHERE subject_type = ? AND subject_id = ? AND resource_type = ? AND action = ?
+           AND effect = ? AND resource_id IS ? AND (revoked_at IS NULL) = ${grant.revoked ? 0 : 1}
+         LIMIT 1`, grant.subjectType, grant.subjectId, grant.resourceType, grant.action, grant.effect ?? "allow", grant.resourceId);
+            if (!exists)
+                insertGrant(db, index, grant, { id: randomUUID() });
+        });
+    });
+}
+function insertGrant(db, index, grant, options = {}) {
+    run(db, `INSERT ${options.ignoreExisting ? "OR IGNORE" : ""} INTO permission_grants (
       id, subject_type, subject_id, resource_type, resource_id, action, effect,
       valid_from, valid_until, granted_by, reason, revoked_at, revoked_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, grantId(index), grant.subjectType, grant.subjectId, grant.resourceType, grant.resourceId, grant.action, grant.effect ?? "allow", grant.validFrom ?? GRANT_FROM, grant.validUntil ?? null, USER.super, grant.reason, grant.revoked ? "2026-02-01T00:00:00Z" : null, grant.revoked ? USER.super : null);
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, options.id ?? grantId(index), grant.subjectType, grant.subjectId, grant.resourceType, grant.resourceId, grant.action, grant.effect ?? "allow", grant.validFrom ?? GRANT_FROM, grant.validUntil ?? null, USER.super, grant.reason, grant.revoked ? "2026-02-01T00:00:00Z" : null, grant.revoked ? USER.super : null);
 }

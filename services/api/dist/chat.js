@@ -23,7 +23,7 @@ export async function postAgentMessage(db, dataRoot, actor, agentId, body) {
     const current = view?.steps.find((step) => step.status !== "accepted") ?? null;
     const blocked = HUMAN_GATE.test(text) || (current ? HUMAN_STEPS.has(current.code) : false);
     const excerpts = blocked ? [] : searchKnowledge(db, dataRoot, actor, text.slice(0, 80)).results.slice(0, 2).map((item) => ({ name: item.name, excerpt: item.excerpt }));
-    const drafted = await runAgentCore({ text, step: blocked ? (current?.code ?? "quote_approval") : (current?.code ?? ""), excerpts });
+    const drafted = await runAgentCore({ text, step: blocked ? (current?.code ?? "quote_approval") : (current?.code ?? ""), excerpts, audience: "employee" });
     const conversationId = withTransaction(db, () => {
         const id = ensureConversation(db, actor.userId, departmentId, agent.id, runId);
         const next = nextSequence(db, id);
@@ -99,7 +99,7 @@ export async function publicCustomerReply(db, dataRoot, body) {
         throw new AppError(503, "public_cs_unavailable", "客服说明暂不可用");
     const blocked = HUMAN_GATE.test(text);
     const excerpts = blocked ? [] : searchKnowledge(db, dataRoot, actor, text.slice(0, 80)).results.slice(0, 2).map((item) => ({ name: item.name, excerpt: item.excerpt }));
-    const drafted = await runAgentCore({ text, step: blocked ? "quote_approval" : "public_cs", excerpts });
+    const drafted = await runAgentCore({ text, step: blocked ? "quote_approval" : "public_cs", excerpts, audience: "customer" });
     return { reply: drafted.reply, excerpts };
 }
 function ensureConversation(db, userId, departmentId, agentId, runId) {

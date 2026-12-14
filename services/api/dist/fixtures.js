@@ -64,6 +64,8 @@ export const OPTIONAL_TABLES = [
     "retrieval_vectors",
     "approval_requests",
     "tool_gateway_replays",
+    "sandbox_boxes",
+    "file_change_approvals",
 ];
 export const DEMO_PASSWORD = "synthetic-demo-only";
 export const GRANT_FROM = "2026-01-01T00:00:00Z";

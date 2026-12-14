@@ -7,11 +7,13 @@ const EXCERPT = 180;
 export function searchKnowledge(db, dataRoot, actor, query) {
     const now = isoNow();
     const documents = all(db, `SELECT d.id, fa.original_name, fv.storage_ref, d.index_status, d.owner_department_id
-     FROM knowledge_documents d
-     JOIN file_assets fa ON fa.id = d.file_asset_id
-     JOIN file_versions fv ON fv.id = d.file_version_id
-     WHERE d.publication_status = 'active'
-       AND d.index_status != 'withdrawn'
+      FROM knowledge_documents d
+      JOIN file_assets fa ON fa.id = d.file_asset_id
+      JOIN file_versions fv ON fv.id = d.file_version_id
+      WHERE d.publication_status = 'active'
+        AND d.index_status != 'withdrawn'
+        AND d.classification IN ('public', 'internal')
+        AND fa.classification IN ('public', 'internal')
        AND EXISTS (
          SELECT 1 FROM permission_grants g
          WHERE g.subject_type = 'user' AND g.subject_id = ?

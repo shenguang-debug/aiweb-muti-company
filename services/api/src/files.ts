@@ -193,8 +193,15 @@ export function readAuthorizedFile(db: DatabaseSync, dataRoot: string, actor: Ac
   return { name: asset?.original_name ?? "file", bytes: readStored(dataRoot, version.storage_ref) };
 }
 
+function requireWorkflowTask(db: DatabaseSync, taskId: string): void {
+  if (!get(db, "SELECT id FROM workflow_tasks WHERE id = ?", taskId)) {
+    throw new AppError(404, "task_not_found", "任务不存在或已归档");
+  }
+}
+
 export function createMirror(db: DatabaseSync, dataRoot: string, actor: Actor, assetId: string, taskId: string): string {
   assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+  requireWorkflowTask(db, taskId);
   return withTransaction(db, () => {
     const asset = requireAsset(db, assetId);
     if (!asset.current_source_version_id) throw new AppError(409, "source_missing", "还没有源版本");
@@ -224,6 +231,7 @@ export function createMirror(db: DatabaseSync, dataRoot: string, actor: Actor, a
 
 export function saveProposal(db: DatabaseSync, dataRoot: string, actor: Actor, assetId: string, taskId: string, text: string): string {
   assertCan(db, actor, { action: "update", resourceType: "file_asset", resourceId: assetId });
+  requireWorkflowTask(db, taskId);
   return withTransaction(db, () => {
     const mirror = get<{ id: string }>(
       db,

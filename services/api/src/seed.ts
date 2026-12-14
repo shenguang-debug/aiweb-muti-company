@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { recordAudit } from "./audit.ts";
 import { ensureCatalog } from "./catalog.ts";
@@ -67,6 +68,7 @@ export function seed(db: DatabaseSync, options: { repoRoot?: string; dataRoot: s
   const existing = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM internal_users");
   if (existing && existing.n > 0) {
     upgradeStoredPasswords(db);
+    ensureGrants(db);
     importReferenceKnowledge(db, { repoRoot, dataRoot: options.dataRoot });
     ensureCatalog(db);
     return;
@@ -454,14 +456,36 @@ function buildGrants(): GrantSeed[] {
   return grants;
 }
 
-function insertGrant(db: DatabaseSync, index: number, grant: GrantSeed): void {
+function ensureGrants(db: DatabaseSync): void {
+  const grants = buildGrants();
+  withTransaction(db, () => {
+    grants.forEach((grant, index) => {
+      const exists = get<{ id: string }>(
+        db,
+        `SELECT id FROM permission_grants
+         WHERE subject_type = ? AND subject_id = ? AND resource_type = ? AND action = ?
+           AND effect = ? AND resource_id IS ? AND (revoked_at IS NULL) = ${grant.revoked ? 0 : 1}
+         LIMIT 1`,
+        grant.subjectType,
+        grant.subjectId,
+        grant.resourceType,
+        grant.action,
+        grant.effect ?? "allow",
+        grant.resourceId,
+      );
+      if (!exists) insertGrant(db, index, grant, { id: randomUUID() });
+    });
+  });
+}
+
+function insertGrant(db: DatabaseSync, index: number, grant: GrantSeed, options: { ignoreExisting?: boolean; id?: string } = {}): void {
   run(
     db,
-    `INSERT INTO permission_grants (
+    `INSERT ${options.ignoreExisting ? "OR IGNORE" : ""} INTO permission_grants (
       id, subject_type, subject_id, resource_type, resource_id, action, effect,
       valid_from, valid_until, granted_by, reason, revoked_at, revoked_by
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    grantId(index),
+    options.id ?? grantId(index),
     grant.subjectType,
     grant.subjectId,
     grant.resourceType,
