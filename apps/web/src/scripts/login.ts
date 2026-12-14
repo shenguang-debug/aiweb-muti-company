@@ -33,6 +33,7 @@ const DEMO = {
 
 function homeFor(r: string) {
   if (r === 'customer') return '/customer/';
+  if (r === 'owner' || r === 'admin') return '/workspace/admin/';
   return '/workspace/';
 }
 

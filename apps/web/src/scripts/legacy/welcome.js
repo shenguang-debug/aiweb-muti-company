@@ -354,7 +354,7 @@
       };
       const data = await api("/api/v1/setup/apply", { method: "POST", body: JSON.stringify(body) });
       toast("初始化完成，正在进入建设台…");
-      setTimeout(() => location.replace(data.redirect || "/studio/"), 450);
+      setTimeout(() => location.replace(data.redirect || "/workspace/admin/"), 450);
     } catch (e) {
       fail(e.message);
       btn.disabled = false;
