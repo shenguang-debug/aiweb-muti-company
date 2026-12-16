@@ -1,6 +1,7 @@
 ---
 import Workspace from '../../layouts/Workspace.astro';
 import Icon from '../../components/Icon.astro';
+import RuleNote from '../../components/RuleNote.astro';
 ---
 
 <Workspace title="交付" active="delivery">
@@ -59,18 +60,9 @@ import Icon from '../../components/Icon.astro';
     <div class="rail">
       <section class="panel">
         <div class="section-head"><h3>交付规则</h3><span class="small faint">助手不执行</span></div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
-          <span>承运、ETA、签收、报修初判均由交付人工填写；助手不发运、不过账、不改出库。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>发运由交付负责人按键落库；交付台只提供看板与建议，不自动放行下一环节。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>ETA、运费、保修期数字均写「待物流确认」，不编产品参数。</span>
-        </div>
+        <RuleNote icon="info">承运、ETA、签收、报修初判均由交付人工填写；助手不发运、不过账、不改出库。</RuleNote>
+        <RuleNote>发运由交付负责人按键落库；交付台只提供看板与建议，不自动放行下一环节。</RuleNote>
+        <RuleNote>ETA、运费、保修期数字均写「待物流确认」，不编产品参数。</RuleNote>
       </section>
 
       <section class="panel mt-12">

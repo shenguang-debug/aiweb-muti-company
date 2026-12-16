@@ -1,6 +1,7 @@
 ---
 import Workspace from '../../layouts/Workspace.astro';
 import Icon from '../../components/Icon.astro';
+import RuleNote from '../../components/RuleNote.astro';
 ---
 
 <Workspace title="采购" active="procurement">
@@ -59,18 +60,9 @@ import Icon from '../../components/Icon.astro';
     <div class="rail">
       <section class="panel">
         <div class="section-head"><h3>采购规则</h3><span class="small faint">助手不执行</span></div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
-          <span>物料名、数量、缺口、建议到货均由采购人工填写；助手不生成、不下单、不过账。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>比价结果、毛利红线、付款账期待财务确认。不编供应商报价，不写交期承诺。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>齐套确认由制造负责人按键落库；采购台只提供看板与建议，不自动放行下一环节。</span>
-        </div>
+        <RuleNote icon="info">物料名、数量、缺口、建议到货均由采购人工填写；助手不生成、不下单、不过账。</RuleNote>
+        <RuleNote>比价结果、毛利红线、付款账期待财务确认。不编供应商报价，不写交期承诺。</RuleNote>
+        <RuleNote>齐套确认由制造负责人按键落库；采购台只提供看板与建议，不自动放行下一环节。</RuleNote>
       </section>
 
       <section class="panel mt-12">

@@ -1,6 +1,7 @@
 ---
 import Workspace from '../../layouts/Workspace.astro';
 import Icon from '../../components/Icon.astro';
+import RuleNote from '../../components/RuleNote.astro';
 ---
 
 <Workspace title="财务" active="finance">
@@ -55,18 +56,9 @@ import Icon from '../../components/Icon.astro';
     <div class="rail">
       <section class="panel">
         <div class="section-head"><h3>财务规则</h3><span class="small faint">助手不执行</span></div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M10 9.2v4M10 6.8h.01"/></svg>
-          <span>金额、毛利、税率没有人确认之前，只写「待财务确认」。不报目录价，不编一个额度。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>超额度或低于毛利下限的单据必须人工审批。助手不能通过核价，不能把摘录里的数字写成报价。</span>
-        </div>
-        <div class="rule-note">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12M11 5.5l4.5 4.5-4.5 4.5"/></svg>
-          <span>核价通过后交给采购齐套；驳回则停留在当前环节，备注进事件记录。</span>
-        </div>
+        <RuleNote icon="info">金额、毛利、税率没有人确认之前，只写「待财务确认」。不报目录价，不编一个额度。</RuleNote>
+        <RuleNote>超额度或低于毛利下限的单据必须人工审批。助手不能通过核价，不能把摘录里的数字写成报价。</RuleNote>
+        <RuleNote>核价通过后交给采购齐套；驳回则停留在当前环节，备注进事件记录。</RuleNote>
       </section>
 
       <section class="panel mt-12">
