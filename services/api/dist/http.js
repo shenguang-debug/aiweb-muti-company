@@ -45,7 +45,6 @@ function kernelForwardHeaders(req) {
     }
     return headers;
 }
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { recordAudit } from "./audit.js";
 import { authorize, assertCan, loadBusinessAgentActor, loadUserActor, isAction } from "./authz.js";
@@ -53,7 +52,7 @@ import { applyCaseAction, canCreateIntake, createIntake, getCase, listCases } fr
 import { listMessages, listOwnConversations, listToolRecords, postAgentMessage, publicCustomerReply } from "./chat.js";
 import { deskFor } from "./desk.js";
 import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImage } from "./desk-mail.js";
-import { hashPassword, isoNow, verifyPassword } from "./crypto.js";
+import { hashPassword, verifyPassword } from "./crypto.js";
 import { all, get, run, withTransaction } from "./db.js";
 import { AppError, isAppError } from "./errors.js";
 import { listSandbox, officeFile, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.js";
@@ -70,7 +69,7 @@ import { searchKnowledge } from "./knowledge.js";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.js";
 import { runPresetQuery } from "./preset-sql.js";
 import { issueSession, readSession } from "./session.js";
-import { tryServeStatic } from "./static-site.js";
+import { ownerHome, tryServeStatic } from "./static-site.js";
 import { requiredText, requireUuid } from "./validate.js";
 import { classifyFile } from "./classification.js";
 import { listWorkflow, publishWorkflow, saveWorkflowDraft } from "./workflow.js";
@@ -258,6 +257,8 @@ async function handle(req, res, options, sessionLoginLimiter) {
     }
     if (options.staticRoot) {
         if (!pathname.startsWith("/api") && pathname !== "/health") {
+            if (await redirectOwnerHome(req, res, pathname))
+                return;
             tryServeStatic(req, res, options.staticRoot, options.entries ?? []);
             return;
         }
@@ -424,6 +425,19 @@ async function handle(req, res, options, sessionLoginLimiter) {
         return;
     }
     send(res, result.status, result.body, req, options);
+}
+async function redirectOwnerHome(req, res, pathname) {
+    if ((req.method !== "GET" && req.method !== "HEAD") || !ownerHome(pathname))
+        return false;
+    const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+    if (!cookie)
+        return false;
+    const me = await kernelJson("/api/v1/auth/me", cookie);
+    if (me?.user?.role !== "owner")
+        return false;
+    res.writeHead(302, { location: "/workspace/admin/", "cache-control": "no-store" });
+    res.end();
+    return true;
 }
 function login(options, body) {
     const username = typeof body.username === "string" ? body.username : "";

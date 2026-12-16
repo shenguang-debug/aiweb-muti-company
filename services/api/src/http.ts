@@ -88,7 +88,7 @@ import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepar
 import { runPresetQuery } from "./preset-sql.ts";
 import type { DevEntry } from "./root.ts";
 import { issueSession, readSession } from "./session.ts";
-import { tryServeStatic } from "./static-site.ts";
+import { ownerHome, tryServeStatic } from "./static-site.ts";
 import { requiredText, requireUuid } from "./validate.ts";
 import { classifyFile } from "./classification.ts";
 import { listWorkflow, publishWorkflow, saveWorkflowDraft } from "./workflow.ts";
@@ -284,6 +284,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
   }
   if (options.staticRoot) {
     if (!pathname.startsWith("/api") && pathname !== "/health") {
+      if (await redirectOwnerHome(req, res, pathname)) return;
       tryServeStatic(req, res, options.staticRoot, options.entries ?? []);
       return;
     }
@@ -443,6 +444,17 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     return;
   }
   send(res, result.status, result.body, req, options);
+}
+
+async function redirectOwnerHome(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<boolean> {
+  if ((req.method !== "GET" && req.method !== "HEAD") || !ownerHome(pathname)) return false;
+  const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+  if (!cookie) return false;
+  const me = await kernelJson<{ user?: { role?: string } }>("/api/v1/auth/me", cookie);
+  if (me?.user?.role !== "owner") return false;
+  res.writeHead(302, { location: "/workspace/admin/", "cache-control": "no-store" });
+  res.end();
+  return true;
 }
 
 function login(options: ServerOptions, body: Record<string, unknown>): Record<string, unknown> {

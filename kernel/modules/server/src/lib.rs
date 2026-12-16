@@ -9,6 +9,7 @@
 
 pub mod affairs;
 pub mod answer_cache;
+pub mod demand;
 pub mod customer_gate;
 pub mod duty_gate;
 pub mod appdb;
@@ -108,6 +109,8 @@ pub struct Ctx {
     pub tool_cache: Mutex<ma_studio::tools::ToolCache>,
     /// 知识问答的短期答案缓存，以及本进程内的真实命中计数
     pub answer_cache: Mutex<answer_cache::AnswerCache>,
+    /// 客户需求的检测/分析缓存：同客户同句在 TTL 内复用订单/工单草稿
+    pub demand_cache: Mutex<demand::DemandCache>,
     pub cache_stats: Mutex<CacheStats>,
     /// 对话与工具调用留档（管理员在建设台「监控」里看）
     pub monitor: Mutex<monitor::Monitor>,
@@ -186,6 +189,7 @@ impl Ctx {
             session_meta: Mutex::new(session_meta),
             tool_cache: Mutex::new(ma_studio::tools::ToolCache::new()),
             answer_cache: Mutex::new(answer_cache::AnswerCache::new()),
+            demand_cache: Mutex::new(demand::DemandCache::new()),
             cache_stats: Mutex::new(CacheStats::default()),
             monitor: Mutex::new(monitor::Monitor::open(&var)),
             memory: Mutex::new(memory::MemoryStore::open(&var)),
@@ -253,7 +257,7 @@ pub fn serve(config: Config) -> Result<(), String> {
 
     println!("多智能体内核已启动：http://{addr}/");
     println!(
-        "  网页目录：{}  ·  工作台：http://{addr}/studio/（{}）",
+        "  网页目录：{}  ·  管理台：http://{addr}/workspace/admin/（{}）",
         config.web_root.display(),
         config.studio_root.display()
     );

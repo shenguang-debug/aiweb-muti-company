@@ -38,6 +38,24 @@ test("mirror script writes only a version inside the sandbox tree", () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test("svg, dxf and step copies can be mirrored and edited in the sandbox", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vector-mirror-"));
+  const box = randomUUID();
+  for (const [source, copy, first, second] of [
+    ["装配示意.svg", "装配示意.sandbox.svg", "<svg><!-- v1 --></svg>", "<svg><!-- v2 --></svg>"],
+    ["零件草图.dxf", "零件草图.sandbox.dxf", "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n"],
+    ["支架.step", "支架.sandbox.step", "ISO-10303-21;END-ISO-10303-21;", "ISO-10303-21;/* rev */END-ISO-10303-21;"],
+  ]) {
+    const id = randomUUID();
+    const saved = await saveSandbox(root, { box, id, folder: "user", name: copy, orderId: "", sourceName: source, text: first });
+    assert.equal(saved.engine, "node");
+    const edited = await saveSandbox(root, { box, id, folder: "user", name: copy, orderId: "", sourceName: source, text: second });
+    assert.equal(edited.file.versions.length, 2);
+    assert.equal(edited.file.versions.at(-1)?.text, second);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("sandbox save and rollback stay on the copy", async () => {
   const harness = await startHarness();
   try {
@@ -83,10 +101,39 @@ test("sandbox save and rollback stay on the copy", async () => {
     });
     assert.equal(rolled.status, 200, rolled.text);
     const file = (rolled.json as { file: { versions: Array<{ text: string; engine: string; label: string }> } }).file;
-    assert.deepEqual(file.versions.map((item) => item.text), ["第一版", "第二版", "第一版"]);
-    assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001", "客户需求.sandbox.md.002", "客户需求.sandbox.md.003"]);
+    assert.deepEqual(file.versions.map((item) => item.text), ["第一版"]);
+    assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001"]);
     assert.equal(file.versions.every((item) => item.engine === "node"), true);
+    const copyDir = path.join(harness.dataRoot, "sandbox-mirrors", box, "tree", "user", id);
+    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.001")), true);
+    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.002")), false);
     assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
+    const rolledAgain = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
+      op: "rollback",
+      box,
+      id,
+      version: 0,
+    });
+    assert.equal(rolledAgain.status, 200, rolledAgain.text);
+    assert.equal((rolledAgain.json as { file: { versions: unknown[] } }).file.versions.length, 1);
+    const third = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
+      op: "save",
+      box,
+      id,
+      folder: "user",
+      name: "客户需求.sandbox.md",
+      orderId: "P20261126102000",
+      sourceName: "客户需求.md",
+      text: "第三版",
+    });
+    assert.equal(third.status, 200, third.text);
+    assert.deepEqual(
+      (third.json as { file: { versions: Array<{ label: string; text: string }> } }).file.versions.map((item) => [item.label, item.text]),
+      [
+        ["客户需求.sandbox.md.001", "第一版"],
+        ["客户需求.sandbox.md.002", "第三版"],
+      ],
+    );
     const outside = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,

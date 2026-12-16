@@ -1,4 +1,4 @@
-/** 用户文件夹里的沙箱副本。源文件不写在这里。保存和回滚都只追加副本版本。 */
+/** 用户文件夹里的沙箱副本。源文件不写在这里。保存只追加副本版本，回滚回到选中那一版。 */
 
 export const FOLDERS = [
   { id: "user", name: "用户文件夹" },
@@ -8,7 +8,7 @@ export const FOLDERS = [
 export type FolderId = (typeof FOLDERS)[number]["id"];
 export type MirrorEngine = "docker" | "node";
 
-const TEXT = new Set(["md", "txt", "json", "csv"]);
+const TEXT = new Set(["md", "txt", "json", "csv", "svg", "dxf", "step", "stp"]);
 const IMAGE = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
 const PDF = new Set(["pdf"]);
@@ -54,10 +54,25 @@ export function isSpecialFile(name: string): boolean {
   return SPECIAL.has(extOf(name));
 }
 
+export function isMirrorableFile(name: string): boolean {
+  return isTextFile(name) || isOfficeFile(name) || isPdfFile(name);
+}
+
+export function randomId(): string {
+  const c = globalThis.crypto;
+  if (typeof c?.randomUUID === "function") return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  c.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function sandboxBox(): string {
   let id = sessionStorage.getItem(BOX);
   if (!id || !UUID.test(id)) {
-    id = crypto.randomUUID();
+    id = randomId();
     sessionStorage.setItem(BOX, id);
   }
   return id;

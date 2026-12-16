@@ -54,7 +54,12 @@ export function retiredTarget(pathname: string): string | null {
     return "/workspace/agent/?pane=files";
   }
   if (pathname === "/workspace/access" || pathname.startsWith("/workspace/access/")) return "/workspace/";
+  if (pathname === "/studio" || pathname === "/studio/" || pathname.startsWith("/studio/")) return "/workspace/admin/";
   return null;
+}
+
+export function ownerHome(pathname: string): boolean {
+  return pathname === "/workspace" || pathname === "/workspace/" || pathname === "/workspace/index.html";
 }
 
 export function tryServeStatic(

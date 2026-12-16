@@ -833,6 +833,72 @@ impl AppDb {
         Ok(iter.filter_map(|x| x.ok()).collect())
     }
 
+    /// 新建售后工单（写入账单库 Work_Order 表），返回与 `work_orders` 相同形状的记录。
+    /// 工单号：Q + yyyyMMddHHmmss，同一秒内重复时补两位序号。
+    pub fn create_work_order(
+        &self,
+        bill_id: &str,
+        staff_id: &str,
+        process_content: &str,
+        remark: &str,
+        status: &str,
+    ) -> Result<Value, String> {
+        let conn = self.orders()?;
+        let now = now_iso();
+        let date = now.get(0..10).unwrap_or("").to_string();
+        let compact: String = now.chars().filter(|c| c.is_ascii_digit()).collect();
+        let base = format!("Q{}", compact.chars().take(14).collect::<String>());
+        let mut order_id = base.clone();
+        let mut seq = 1;
+        loop {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM Work_Order WHERE order_id = ?1",
+                    params![order_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if exists == 0 {
+                break;
+            }
+            seq += 1;
+            order_id = format!("{base}{seq:02}");
+        }
+        let status = if status.trim().is_empty() { "待受理" } else { status.trim() };
+        conn.execute(
+            "INSERT INTO Work_Order (order_id, bill_id, staff_id, creation_time, completion_time,
+                process_amount, process_content, remark, status)
+             VALUES (?1, ?2, ?3, ?4, '', '0', ?5, ?6, ?7)",
+            params![order_id, bill_id, staff_id, date, process_content, remark, status],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "orderId": order_id,
+            "billId": bill_id,
+            "staffId": staff_id,
+            "creationTime": date,
+            "completionTime": "",
+            "processAmount": "0",
+            "processContent": process_content,
+            "remark": remark,
+            "status": status,
+        }))
+    }
+
+    /// 部门里第一个启用的员工（新建工单时指派给交付）。
+    pub fn first_staff_in_dept(&self, dept: &str) -> Option<String> {
+        let conn = self.accounts().ok()?;
+        conn.query_row(
+            "SELECT staff_id FROM staff WHERE department = ?1 AND COALESCE(enabled, 1) = 1
+             ORDER BY staff_id LIMIT 1",
+            params![dept],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
     /* ---------------------------------------------------------------- 聊天 */
 
     pub fn staff_title_by_name(&self, name: &str, dept: &str) -> Option<String> {
@@ -1506,5 +1572,30 @@ mod tests {
     fn civil_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+    }
+
+    #[test]
+    fn creates_work_order_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "ma_appdb_wo_{}_{}",
+            std::process::id(),
+            crate::monitor::now_ms()
+        ));
+        let app = AppDb::open(dir.clone());
+        app.ensure().unwrap();
+        let first = app
+            .create_work_order("b1", "s1", "侧抽堵了", "联系人：陈经理", "待受理")
+            .unwrap();
+        let second = app.create_work_order("b1", "s1", "再生灯常亮", "", "").unwrap();
+        let id1 = first["orderId"].as_str().unwrap().to_string();
+        let id2 = second["orderId"].as_str().unwrap().to_string();
+        assert!(id1.starts_with('Q'), "工单号前缀不对：{id1}");
+        assert_ne!(id1, id2);
+        assert_eq!(second["status"], "待受理");
+        assert_eq!(first["creationTime"].as_str().unwrap().len(), 10);
+        let rows = app.work_orders("b1").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|r| r["orderId"] == id1 && r["processContent"] == "侧抽堵了"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

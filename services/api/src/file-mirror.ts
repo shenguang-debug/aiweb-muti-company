@@ -7,7 +7,7 @@ import { packOffice } from "./office-pack.ts";
 import { findRepoRoot } from "./root.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const TEXT = new Set(["md", "txt", "json", "csv", "docx", "xlsx", "pptx", "pdf"]);
+const TEXT = new Set(["md", "txt", "json", "csv", "svg", "dxf", "step", "stp", "docx", "xlsx", "pptx", "pdf"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
 const MAX_VERSIONS = 100;
 const MAX_VERSION_BYTES = 1_000_000;
@@ -93,12 +93,20 @@ export async function rollbackSandbox(root: string, input: { box: string; id: st
   const row = index.find((item) => item.id === id);
   if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
   if (path.extname(row.name).slice(1).toLowerCase() === "pdf") throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
-  const picked = row.versions[input.version];
-  if (!picked || !Number.isInteger(input.version)) throw new AppError(400, "mirror_version", "没有这一版");
-  const text = fs.readFileSync(versionPath(treeOf(root, box), row, picked.file), "utf8");
-  const engine = await appendVersion(treeOf(root, box), row, text);
+  const picked = Number.isInteger(input.version) ? row.versions[input.version] : undefined;
+  if (!picked) throw new AppError(400, "mirror_version", "没有这一版");
+  const tree = treeOf(root, box);
+  const dropped = row.versions.slice(input.version + 1);
+  row.versions = row.versions.slice(0, input.version + 1);
   writeIndex(root, box, index);
-  return { engine, file: withText(treeOf(root, box), row) };
+  for (const version of dropped) {
+    try {
+      fs.unlinkSync(versionPath(tree, row, version.file));
+    } catch {
+      /* 清理失败的旧版本文件不影响当前版本 */
+    }
+  }
+  return { engine: picked.engine, file: withText(tree, row) };
 }
 
 async function appendVersion(tree: string, row: StoredFile, text: string): Promise<MirrorEngine> {
@@ -287,7 +295,7 @@ function requireName(value: string): string {
   const name = value.trim();
   const ext = path.extname(name).slice(1).toLowerCase();
   if (!name || name.length > 80 || name !== path.basename(name) || name.includes("..") || !TEXT.has(ext)) {
-    throw new AppError(400, "mirror_name", "只接受不带路径的 md、txt、json、csv、docx、xlsx、pptx、pdf 文件名");
+    throw new AppError(400, "mirror_name", "只接受不带路径的 md、txt、json、csv、svg、dxf、step、docx、xlsx、pptx、pdf 文件名");
   }
   return name;
 }
@@ -298,6 +306,6 @@ function requireOrder(value: string): string {
 }
 
 function requireText(value: string): string {
-  if (typeof value !== "string" || value.length > 20000) throw new AppError(400, "mirror_text", "正文不能超过 20000 字");
+  if (typeof value !== "string" || value.length > MAX_VERSION_BYTES) throw new AppError(400, "mirror_text", "正文不能超过 1 MB");
   return value;
 }

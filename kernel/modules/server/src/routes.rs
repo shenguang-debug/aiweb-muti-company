@@ -60,10 +60,16 @@ pub fn route(req: &Request, ctx: &Ctx) -> Response {
         if !web_ready {
             return Response::text(404, "text/plain; charset=utf-8", "Astro 构建产物缺失");
         }
+        let rel = req.path.trim_start_matches("/workspace/").trim_end_matches('/');
         return match current_login(req, ctx) {
-            Some(info) if info.role == LoginRole::Owner => redirect("/studio/"),
+            Some(info) if info.role == LoginRole::Owner => {
+                if rel.is_empty() || !(rel == "admin" || rel.starts_with("admin/")) {
+                    redirect("/workspace/admin/")
+                } else {
+                    web::serve(&ctx.web_root, &format!("/workspace/{rel}/index.html"))
+                }
+            }
             Some(_) => {
-                let rel = req.path.trim_start_matches("/workspace/").trim_end_matches('/');
                 let target = if rel.is_empty() { "/workspace/index.html".to_string() } else { format!("/workspace/{rel}/index.html") };
                 web::serve(&ctx.web_root, &target)
             }
@@ -96,25 +102,8 @@ pub fn route(req: &Request, ctx: &Ctx) -> Response {
     if req.path.starts_with("/portal/") {
         return redirect("/");
     }
-    if req.path == "/studio" {
-        let mut res = Response::text(308, "text/plain; charset=utf-8", "");
-        res.headers.push(("Location".into(), "/studio/".into()));
-        return res;
-    }
-    if req.path == "/studio/" || req.path.starts_with("/studio/") {
-        if setup_done && !is_owner(req, ctx) {
-            return redirect("/login?next=/studio/");
-        }
-        if req.method != "GET" && req.method != "HEAD" {
-            return Response::text(405, "text/plain; charset=utf-8", "工作台只支持 GET");
-        }
-        let rest = &req.path["/studio".len()..];
-        let target = if rest.is_empty() || rest == "/" || rest == "/index.html" {
-            "/studio/index.html"
-        } else {
-            rest
-        };
-        return web::serve(&ctx.web_root, target);
+    if req.path == "/studio" || req.path == "/studio/" || req.path.starts_with("/studio/") {
+        return redirect("/workspace/admin/");
     }
     if req.path.starts_with("/api/") {
         match api_route(req, ctx) {
@@ -207,6 +196,9 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("POST", ["me", "chat"]) => Some(me_chat(req, ctx)),
         ("POST", ["me", "handoff"]) => Some(me_handoff(req, ctx)),
         ("GET", ["me", "thread"]) => Some(me_thread(req, ctx)),
+        ("GET", ["me", "topics"]) => Some(me_topics(req, ctx)),
+        ("POST", ["me", "topics"]) => Some(me_topic_new(req, ctx)),
+        ("GET", ["me", "topics", id]) => Some(me_topic_open(req, ctx, id)),
         ("POST", ["portal", "files"]) => Some(portal_file_save(req, ctx)),
         ("GET", ["portal", "files", id]) => Some(portal_file_open(req, ctx, id)),
         ("GET", ["cs", "inbox"]) => Some(cs_inbox(req, ctx, "", "")),
@@ -325,6 +317,7 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("POST", ["state", "reset"]) => Some(reset(req, ctx)),
         ("GET", ["orders"]) => Some(list_orders(req, ctx)),
         ("POST", ["orders"]) => Some(create_order(req, ctx)),
+        ("POST", ["work-orders"]) => Some(create_work_order(req, ctx)),
         ("GET", ["orders", id]) => Some(get_order(id, req, ctx)),
         ("POST", ["orders", id, "advance"]) => Some(advance_order(req, id, ctx)),
         ("POST", ["orders", id, "status"]) => Some(set_order_status(req, id, ctx)),
@@ -1183,7 +1176,16 @@ fn list_orders(req: &Request, ctx: &Ctx) -> Response {
                 .map(|w| o.status.as_str() == w)
                 .unwrap_or(true)
         })
-        .filter_map(|o| serde_json::to_value(o).ok())
+        .filter_map(|o| {
+            let mut v = serde_json::to_value(o).ok()?;
+            if let Some(obj) = v.as_object_mut() {
+                let wos = ctx.appdb.work_orders(&o.id).unwrap_or_default();
+                if !wos.is_empty() {
+                    obj.insert("workOrders".into(), json!(wos));
+                }
+            }
+            Some(v)
+        })
         .collect();
     Response::json(
         200,
@@ -1515,6 +1517,175 @@ fn create_order(req: &Request, ctx: &Ctx) -> Response {
         return Response::json(500, &json!({"error":"persist_failed","message": e}));
     }
     Response::json(201, &serde_json::to_value(&order).unwrap_or(Value::Null))
+}
+
+/// 客户名下订单的简表（给需求检测/工单草稿匹配用）：SQL 账单 + state 里的新单。
+fn customer_bills_brief(ctx: &Ctx, customer_id: &str, company: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for b in ctx.appdb.bills(None).unwrap_or_default() {
+        let mine = (!b.company.is_empty() && b.company == company)
+            || (!b.client_account.is_empty() && b.client_account == customer_id);
+        if !mine {
+            continue;
+        }
+        let status = if b.status.is_empty() { "unpaid" } else { b.status.as_str() };
+        out.push(json!({
+            "id": b.bill_no,
+            "productName": b.product,
+            "sku": b.product_number,
+            "status": status,
+            "statusLabel": status_label(status),
+        }));
+    }
+    let key = |s: &str| {
+        s.trim()
+            .trim_start_matches('P')
+            .trim_start_matches('b')
+            .trim_start_matches('B')
+            .to_string()
+    };
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    for o in store.state().orders.iter() {
+        if o.customer_id != customer_id && o.customer != company {
+            continue;
+        }
+        // 同一张单在 SQL 账单（b…）和 state 新单（P…）里各有一份，按数字部分去重
+        let ok = key(&o.id);
+        if out.iter().any(|v| {
+            let other = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            other == o.id || (!ok.is_empty() && key(other) == ok)
+        }) {
+            continue;
+        }
+        out.push(json!({
+            "id": o.id,
+            "productName": o.product_name,
+            "sku": o.product,
+            "status": o.status.as_str(),
+            "statusLabel": status_label(o.status.as_str()),
+        }));
+    }
+    out
+}
+
+fn customer_owns_bill(ctx: &Ctx, info: &LoginInfo, bill_id: &str) -> bool {
+    let key = |s: &str| {
+        s.trim()
+            .trim_start_matches('P')
+            .trim_start_matches('b')
+            .trim_start_matches('B')
+            .to_string()
+    };
+    let wanted = key(bill_id);
+    let rows = ctx.appdb.bills(None).unwrap_or_default();
+    if rows.iter().any(|b| {
+        (b.bill_no.eq_ignore_ascii_case(bill_id) || (!wanted.is_empty() && key(&b.bill_no) == wanted))
+            && ((!b.company.is_empty() && b.company == info.customer_name)
+                || (!b.client_account.is_empty() && b.client_account == info.customer_id))
+    }) {
+        return true;
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    store.state().orders.iter().any(|o| {
+        (o.id.eq_ignore_ascii_case(bill_id) || (!wanted.is_empty() && key(&o.id) == wanted))
+            && (o.customer_id == info.customer_id || o.customer == info.customer_name)
+    })
+}
+
+fn bill_exists(ctx: &Ctx, bill_id: &str) -> bool {
+    let rows = ctx.appdb.bills(None).unwrap_or_default();
+    if rows.iter().any(|b| b.bill_no.eq_ignore_ascii_case(bill_id)) {
+        return true;
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    store.state().orders.iter().any(|o| o.id.eq_ignore_ascii_case(bill_id))
+}
+
+/// 创建售后工单（客户中心 / 订单看板「创建工单」共用）。
+fn create_work_order(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录后再提交工单"}));
+    };
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let pick = |keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|k| body.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let process_content = pick(&["processContent", "process_content", "symptom", "content"]);
+    if process_content.is_empty() {
+        return Response::json(422, &json!({"error":"invalid_request","message":"请填写故障现象"}));
+    }
+    if process_content.chars().count() > 600 {
+        return Response::json(422, &json!({"error":"invalid_request","message":"故障现象最多 600 字"}));
+    }
+    let bill_id = pick(&["billId", "bill_id", "orderId"]);
+    let remark = pick(&["remark", "note"]);
+    let mut contact = pick(&["contact"]);
+    let mut phone = pick(&["phone", "tel"]);
+    let urgency = pick(&["urgency"]);
+    let sku = pick(&["sku", "product"]);
+    if info.role == LoginRole::Customer {
+        if bill_id.is_empty() {
+            return Response::json(422, &json!({"error":"invalid_request","message":"请选择要报修的订单"}));
+        }
+        if !customer_owns_bill(ctx, &info, &bill_id) {
+            return Response::json(403, &json!({"error":"forbidden","message":"只能给自己名下的订单报修"}));
+        }
+        if contact.is_empty() || phone.is_empty() {
+            if let Some(p) = ctx.appdb.customer_profile(&info.customer_id, &info.customer_name) {
+                if contact.is_empty() {
+                    contact = p.get("contact").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                }
+                if phone.is_empty() {
+                    phone = p.get("phone").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                }
+            }
+        }
+        if phone.is_empty() {
+            return Response::json(422, &json!({"error":"invalid_request","message":"请留下联系电话"}));
+        }
+    } else if !bill_id.is_empty() && !bill_exists(ctx, &bill_id) {
+        return Response::json(422, &json!({"error":"invalid_request","message": format!("没有订单 {bill_id}")}));
+    }
+    let mut note_parts: Vec<String> = Vec::new();
+    if !urgency.is_empty() && urgency != "普通" {
+        note_parts.push(format!("紧急程度：{urgency}"));
+    }
+    if !contact.is_empty() || !phone.is_empty() {
+        note_parts.push(format!("报修人：{} {}", contact, phone).trim().to_string());
+    }
+    if !sku.is_empty() {
+        let name = products()
+            .iter()
+            .find(|p| p.sku.eq_ignore_ascii_case(&sku))
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| sku.clone());
+        note_parts.push(format!("产品：{name}"));
+    }
+    if !remark.is_empty() {
+        note_parts.push(remark);
+    }
+    let full_remark: String = note_parts.join("；").chars().take(400).collect();
+    let staff_id = ctx.appdb.first_staff_in_dept("交付").unwrap_or_default();
+    match ctx
+        .appdb
+        .create_work_order(&bill_id, &staff_id, &process_content, &full_remark, "待受理")
+    {
+        Ok(wo) => {
+            let id = wo.get("orderId").cloned().unwrap_or(Value::Null);
+            Response::json(201, &json!({"ok": true, "workOrderId": id, "workOrder": wo}))
+        }
+        Err(e) => Response::json(
+            500,
+            &json!({"error":"persist_failed","message": format!("工单没有写入：{e}")}),
+        ),
+    }
 }
 
 fn portal_thread(customer_id: &str, req: &Request, ctx: &Ctx) -> Response {
@@ -3117,7 +3288,7 @@ fn is_owner(req: &Request, ctx: &Ctx) -> bool {
 
 fn home_for(role: LoginRole) -> &'static str {
     match role {
-        LoginRole::Owner => "/studio/",
+        LoginRole::Owner => "/workspace/admin/",
         LoginRole::Employee => "/workspace/",
         LoginRole::Customer => "/customer/",
     }
@@ -3377,7 +3548,7 @@ fn setup_apply(req: &Request, ctx: &Ctx) -> Response {
             store_session(ctx, &token, info.clone(), true);
             let mut res = Response::json(
                 200,
-                &json!({"ok":true,"user":info,"redirect":"/studio/"}),
+                &json!({"ok":true,"user":info,"redirect":"/workspace/admin/"}),
             );
             attach_session(&mut res, &token, true);
             res
@@ -3775,7 +3946,7 @@ fn me_overview(req: &Request, ctx: &Ctx) -> Response {
     if info.role != LoginRole::Employee {
         return Response::json(
             403,
-            &json!({"error":"not_employee","message":"管理员请用工作台 /studio/"}),
+            &json!({"error":"not_employee","message":"管理员请用管理台 /workspace/admin/"}),
         );
     }
     let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
@@ -4428,6 +4599,17 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
                 obj.insert("qty".into(), json!(o.qty));
                 obj.insert("amount".into(), json!(o.amount));
                 obj.insert("unitPrice".into(), json!(o.unit_price));
+                // 工单按 state 单号（P…）关联：合进这张账单的 workOrders
+                let extra = ctx.appdb.work_orders(&o.id).unwrap_or_default();
+                if !extra.is_empty() {
+                    let mut all = obj
+                        .get("workOrders")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    all.extend(extra);
+                    obj.insert("workOrders".into(), json!(all));
+                }
             }
             for o in state.orders.iter().filter(|o| {
                 o.customer_id == info.customer_id || o.customer == info.customer_name
@@ -4448,9 +4630,11 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
                 let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
                 if let Some(obj) = v.as_object_mut() {
                     let stage = state.flow.iter().find(|s| s.id == o.stage_id).map(|s| s.name.clone()).unwrap_or_default();
+                    let wos = ctx.appdb.work_orders(&id).unwrap_or_default();
                     obj.insert("billId".into(), json!(id));
                     obj.insert("stageName".into(), json!(stage));
                     obj.insert("statusLabel".into(), json!(status_label(o.status.as_str())));
+                    obj.insert("workOrders".into(), json!(wos));
                 }
                 data.push(v);
             }
@@ -4713,6 +4897,16 @@ fn attachment_note(files: &[crate::inbox::InboxFile]) -> String {
     note
 }
 
+fn customer_who(ctx: &Ctx, customer_id: &str) -> Option<(String, String)> {
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    studio
+        .doc()
+        .customers
+        .iter()
+        .find(|c| c.id == customer_id && c.enabled)
+        .map(|c| (c.contact.clone(), c.company.clone()))
+}
+
 fn me_handoff(req: &Request, ctx: &Ctx) -> Response {
     let Some(info) = current_login(req, ctx) else {
         return unauthorized("未登录");
@@ -4720,22 +4914,13 @@ fn me_handoff(req: &Request, ctx: &Ctx) -> Response {
     if info.role != LoginRole::Customer || info.customer_id.is_empty() {
         return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以转人工"}));
     }
-    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
-    let who = studio
-        .doc()
-        .customers
-        .iter()
-        .find(|c| c.id == info.customer_id && c.enabled)
-        .map(|c| (c.contact.clone(), c.company.clone()));
-    let Some((contact, company)) = who else {
+    let Some((contact, company)) = customer_who(ctx, &info.customer_id) else {
         return Response::json(403, &json!({"error":"forbidden","message":"账号已停用，请联系销售"}));
     };
-    drop(studio);
-    let channel_name = req
-        .json()
-        .and_then(|v| v.get("channel").and_then(|c| c.as_str()).map(|s| s.to_string()));
-    let channel = crate::inbox::channel_of(channel_name.as_deref());
-    crate::inbox::request_human(ctx, &info.customer_id, &contact, &company, channel)
+    let body = req.json().unwrap_or(Value::Null);
+    let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+    let topic = body.get("topicId").and_then(|v| v.as_str()).unwrap_or("");
+    crate::inbox::request_human(ctx, &info.customer_id, &contact, &company, channel, topic)
 }
 
 fn portal_file_save(req: &Request, ctx: &Ctx) -> Response {
@@ -4795,6 +4980,47 @@ fn me_thread(req: &Request, ctx: &Ctx) -> Response {
     }
     let channel = crate::inbox::channel_of(req.query_param("channel").as_deref());
     crate::inbox::customer_thread(ctx, &info.customer_id, channel)
+}
+
+/// 客户自己的话题列表：聊天记录按话题分组，每个话题可以单独打开。
+fn me_topics(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer || info.customer_id.is_empty() {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以看自己的话题"}));
+    }
+    let channel = crate::inbox::channel_of(req.query_param("channel").as_deref());
+    crate::inbox::customer_topics(ctx, &info.customer_id, channel)
+}
+
+/// 新建一个话题（空话题，等第一条消息自动起标题）。
+fn me_topic_new(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer || info.customer_id.is_empty() {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以新建话题"}));
+    }
+    let Some((contact, company)) = customer_who(ctx, &info.customer_id) else {
+        return Response::json(403, &json!({"error":"forbidden","message":"账号已停用，请联系销售"}));
+    };
+    let body = req.json().unwrap_or(Value::Null);
+    let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    crate::inbox::create_topic(ctx, &info.customer_id, &contact, &company, channel, title)
+}
+
+/// 打开客户自己的某个话题，只返回这个话题里的消息。
+fn me_topic_open(req: &Request, ctx: &Ctx, id: &str) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return unauthorized("未登录");
+    };
+    if info.role != LoginRole::Customer || info.customer_id.is_empty() {
+        return Response::json(403, &json!({"error":"forbidden","message":"只有客户可以看自己的话题"}));
+    }
+    let channel = crate::inbox::channel_of(req.query_param("channel").as_deref());
+    crate::inbox::customer_topic(ctx, &info.customer_id, channel, id)
 }
 
 fn cs_inbox(req: &Request, ctx: &Ctx, customer: &str, action: &str) -> Response {
@@ -4867,6 +5093,7 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
         let body = req.json().unwrap_or(Value::Null);
         let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let channel = crate::inbox::channel_of(body.get("channel").and_then(|v| v.as_str()));
+        let topic = body.get("topicId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let files = match customer_attachments(ctx, &company, &customer_id, body.get("attachments")) {
             Ok(rows) => rows,
             Err(message) => return Response::json(422, &json!({"error":"attachment","message": message})),
@@ -4876,25 +5103,26 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
         }
         let stored = stored_customer_text(&message, &files);
         if wants_human(&message) {
-            let response = crate::inbox::request_human(ctx, &customer_id, &contact, &company, channel);
+            let response = crate::inbox::request_human(ctx, &customer_id, &contact, &company, channel, &topic);
             let only_phrase = files.is_empty() && ["转人工", "找人工", "转接人工"].iter().any(|mark| message == *mark);
             if !only_phrase {
-                crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &stored, &files);
+                crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &topic, &stored, &files);
             }
             return response;
         }
         if crate::inbox::ai_paused(ctx, &customer_id, channel) {
-            crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &stored, &files);
+            crate::inbox::push_customer(ctx, &customer_id, &contact, &company, channel, &topic, &stored, &files);
             return Response::json(200, &json!({
                 "object": "agent.chat",
                 "answer": "",
                 "takenOver": true,
+                "topicId": topic,
                 "mode": crate::inbox::mode_of(ctx, &customer_id, channel)
             }));
         }
         if media_only(&message, &files) {
             let answer = media_answer(&files);
-            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, &answer, &files);
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &topic, &stored, &answer, &files);
             return Response::json(200, &json!({
                 "object": "agent.chat",
                 "answer": answer,
@@ -4915,12 +5143,13 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
         } else {
             String::new()
         };
-        let agent_id = doc
+        let agent = doc
             .agents
             .iter()
             .find(|a| a.id == "cs" && a.enabled)
-            .or_else(|| doc.agents.iter().find(|a| a.enabled))
-            .map(|a| a.id.clone());
+            .or_else(|| doc.agents.iter().find(|a| a.enabled));
+        let agent_id = agent.map(|a| a.id.clone());
+        let provider_cfg = agent.map(|a| a.provider.clone());
         drop(studio);
         let Some(agent_id) = agent_id else {
             return Response::json(
@@ -4928,24 +5157,84 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                 &json!({"error":"no_agent","message":"客服智能体还没配置好"}),
             );
         };
-        if let Some(reason) = crate::customer_gate::reject(&message) {
-            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, reason, &files);
+        // 与清排业务无关：不调客服模型、不写缓存、不进话题历史，直接丢弃。
+        let discarded = |demand: Value, note: &str| -> Response {
+            let latency = demand.get("ms").and_then(|v| v.as_i64()).unwrap_or(0);
+            Response::json(
+                200,
+                &json!({
+                    "object": "agent.chat",
+                    "agent": agent_id.clone(),
+                    "answer": "",
+                    "discarded": true,
+                    "demand": demand,
+                    "provider": { "used": false, "vendor": "", "model": "", "error": "" },
+                    "cache": { "hit": false, "eligible": false },
+                    "knowledge": {
+                        "queried": false,
+                        "hits": 0,
+                        "unavailable": false,
+                        "note": note
+                    },
+                    "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
+                    "latencyMs": latency
+                }),
+            )
+        };
+        if crate::customer_gate::reject(&message).is_some() {
+            return discarded(
+                json!({ "intent": "off_topic", "cacheHit": false, "source": "rules", "discarded": true }),
+                "与清排业务无关，已丢弃：没有调用客服模型，也没有写入历史。",
+            );
+        }
+        // 提交工单后的自动跟进句：直接确认，不再调模型，也不重复弹表单。
+        if message.starts_with("工单跟进") || message.contains("已提交工单") {
+            let wo_id = message
+                .split("已提交工单")
+                .nth(1)
+                .map(|rest| {
+                    rest.trim_start()
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric())
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            let answer = if wo_id.is_empty() {
+                "已登记报修工单。交付同事会按你留的联系方式确认现象和到场时间，这里不承诺响应时限，也不承诺一定修好。".to_string()
+            } else {
+                format!("已登记报修工单 {wo_id}。交付同事会按你留的联系方式确认现象和到场时间，这里不承诺响应时限，也不承诺一定修好。")
+            };
+            crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &topic, &stored, &answer, &files);
             return Response::json(200, &json!({
                 "object": "agent.chat",
                 "agent": agent_id,
-                "answer": reason,
-                "rejected": true,
+                "answer": answer,
+                "demand": { "intent": "general", "cacheHit": false, "source": "rules" },
                 "provider": { "used": false, "vendor": "", "model": "", "error": "" },
                 "cache": { "hit": false, "eligible": false },
-                "knowledge": {
-                    "queried": false,
-                    "hits": 0,
-                    "unavailable": false,
-                    "note": "与产品无关，没有检索知识库。"
-                },
+                "knowledge": { "queried": false, "hits": 0, "unavailable": false, "note": "工单已登记，不再检索知识库。" },
                 "usage": { "inputTokens": 0, "outputTokens": 0, "source": "none" },
                 "latencyMs": 0
             }));
+        }
+        // 需求检测 → 跑缓存 → 订单/工单工具预填草稿（表单由前端弹出）。
+        let demand = {
+            let mut who = ctx
+                .appdb
+                .customer_profile(&customer_id, &company)
+                .unwrap_or_else(|| json!({}));
+            if let Some(obj) = who.as_object_mut() {
+                obj.insert("id".into(), json!(customer_id));
+                obj.insert("company".into(), json!(company));
+            }
+            let bills = customer_bills_brief(ctx, &customer_id, &company);
+            crate::demand::analyze(&ctx.demand_cache, provider_cfg.as_ref(), &who, &bills, &message)
+        };
+        if demand.get("intent").and_then(|v| v.as_str()) == Some("off_topic") {
+            return discarded(
+                demand.clone(),
+                "与清排业务无关，已丢弃：没有调用客服模型，也没有写入缓存和历史。",
+            );
         }
         let response = agent_chat_as(
             &agent_id,
@@ -4969,6 +5258,13 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                     }
                     note.push_str(&extra);
                 }
+                let demand_note = crate::demand::prompt_note(&demand);
+                if !demand_note.is_empty() {
+                    if !note.is_empty() {
+                        note.push('\n');
+                    }
+                    note.push_str(&demand_note);
+                }
                 note
             }),
         );
@@ -4984,10 +5280,15 @@ fn me_chat(req: &Request, ctx: &Ctx) -> Response {
                     };
                     parsed["answer"] = json!(answer);
                 }
-                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &stored, &answer, &files);
-                if scrubbed {
-                    return Response::json(200, &parsed);
-                }
+                parsed["demand"] = demand.clone();
+                crate::inbox::push_ai(ctx, &customer_id, &contact, &company, channel, &topic, &stored, &answer, &files);
+                return Response::json(200, &parsed);
+            }
+        }
+        if demand.get("intent").and_then(|v| v.as_str()).map(|i| i != "general").unwrap_or(false) {
+            if let Ok(mut parsed) = serde_json::from_slice::<Value>(&response.body) {
+                parsed["demand"] = demand.clone();
+                return Response::json(response.status, &parsed);
             }
         }
         return response;
@@ -6087,6 +6388,33 @@ mod tests {
     }
 
     #[test]
+    fn owner_defaults_to_admin_and_old_studio_redirects() {
+        let c = ctx();
+        let old = super::route(&req("GET", "/studio/", Value::Null), &c);
+        assert_eq!(old.status, 302);
+        assert!(old.headers.iter().any(|(k, v)| k == "Location" && v == "/workspace/admin/"));
+        let old_deep = super::route(&req("GET", "/studio/agents", Value::Null), &c);
+        assert_eq!(old_deep.status, 302);
+        assert!(old_deep.headers.iter().any(|(k, v)| k == "Location" && v == "/workspace/admin/"));
+        assert_eq!(home_for(LoginRole::Owner), "/workspace/admin/");
+
+        let dir = std::env::temp_dir().join(format!("ma-route-web-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("workspace").join("admin")).unwrap();
+        std::fs::write(dir.join("index.html"), "ok").unwrap();
+        std::fs::write(dir.join("workspace").join("admin").join("index.html"), "admin").unwrap();
+        let web = Ctx::new(Store::seeded(), dir.clone(), dir.join("var"));
+        for path in ["/workspace/", "/workspace/orders/"] {
+            let res = super::route(&with_owner(req("GET", path, Value::Null), &web), &web);
+            assert_eq!(res.status, 302, "{path}");
+            assert!(res.headers.iter().any(|(k, v)| k == "Location" && v == "/workspace/admin/"), "{path}");
+        }
+        let admin = super::route(&with_owner(req("GET", "/workspace/admin/", Value::Null), &web), &web);
+        assert_eq!(admin.status, 200);
+        assert_eq!(String::from_utf8_lossy(&admin.body), "admin");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn chat_route_requires_session_and_department_scope() {
         let c = ctx();
         sync_accounts(&c);
@@ -6233,6 +6561,108 @@ mod tests {
         let mut other_thread = req("GET", "/api/v1/portal/cust02", Value::Null);
         other_thread.headers.insert("cookie".into(), cookie.into());
         assert_eq!(route(&other_thread, &c).status, 403);
+    }
+
+    #[test]
+    fn customer_topics_split_history_and_stay_private() {
+        let c = ctx();
+        let (cid, contact, company) = {
+            let studio = c.studio.lock().unwrap_or_else(|e| e.into_inner());
+            let doc = studio.doc();
+            let pick = doc
+                .customers
+                .iter()
+                .filter(|row| row.enabled)
+                .take(2)
+                .map(|row| (row.id.clone(), row.contact.clone(), row.company.clone()))
+                .collect::<Vec<_>>();
+            assert!(pick.len() >= 2, "默认种子至少需要两个客户");
+            (pick[0].0.clone(), pick[0].1.clone(), pick[0].2.clone())
+        };
+        let first = crate::inbox::create_topic(&c, &cid, &contact, &company, "sales", "");
+        assert_eq!(first.status, 201, "{}", String::from_utf8_lossy(&first.body));
+        let v: Value = serde_json::from_slice(&first.body).unwrap();
+        let topic_a = v["topic"]["id"].as_str().unwrap().to_string();
+        crate::inbox::push_ai(&c, &cid, &contact, &company, "sales", &topic_a, "再生灯一直亮", "先看压差", &[]);
+
+        let second = crate::inbox::create_topic(&c, &cid, &contact, &company, "sales", "再订一单");
+        assert_eq!(second.status, 201, "{}", String::from_utf8_lossy(&second.body));
+        let v: Value = serde_json::from_slice(&second.body).unwrap();
+        let topic_b = v["topic"]["id"].as_str().unwrap().to_string();
+        assert_ne!(topic_a, topic_b);
+        crate::inbox::push_ai(&c, &cid, &contact, &company, "sales", &topic_b, "再订 10 套筒式", "好的", &[]);
+
+        let cookie = "ma_sid=topics-test";
+        store_session(&c, "topics-test", LoginInfo {
+            role: LoginRole::Customer,
+            name: contact.into(),
+            staff_id: String::new(),
+            dept_id: String::new(),
+            dept_name: String::new(),
+            customer_id: cid.into(),
+            customer_name: company.into(),
+            must_change_password: false,
+            wizard_done: true,
+        }, false);
+
+        let mut list = req("GET", "/api/v1/me/topics", Value::Null);
+        list.headers.insert("cookie".into(), cookie.into());
+        let res = route(&list, &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let topics = v["topics"].as_array().unwrap();
+        assert_eq!(topics.len(), 2, "{v}");
+        let titles: Vec<&str> = topics.iter().filter_map(|t| t["title"].as_str()).collect();
+        assert!(titles.contains(&"再订一单"), "{titles:?}");
+        assert!(titles.iter().any(|t| t.contains("再生灯")), "{titles:?}");
+
+        let mut open_a = req("GET", &format!("/api/v1/me/topics/{topic_a}"), Value::Null);
+        open_a.headers.insert("cookie".into(), cookie.into());
+        let res = route(&open_a, &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let msgs = v["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2, "{v}");
+        assert!(msgs.iter().all(|m| m["topicId"] == topic_a.as_str()));
+        assert!(msgs.iter().all(|m| !m["text"].as_str().unwrap_or("").contains("再订")));
+
+        // 新建的话题里发「转人工」：只落到这个话题，且整通进入等待人工状态。
+        let mut human = req("POST", "/api/v1/me/chat", json!({"message":"转人工","topicId": topic_b}));
+        human.headers.insert("cookie".into(), cookie.into());
+        let res = route(&human, &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["mode"], "waiting");
+        let mut open_b = req("GET", &format!("/api/v1/me/topics/{topic_b}"), Value::Null);
+        open_b.headers.insert("cookie".into(), cookie.into());
+        let v: Value = serde_json::from_slice(&route(&open_b, &c).body).unwrap();
+        assert_eq!(v["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(v["mode"], "waiting");
+
+        // 别家客户看不到这个话题，列表里也没有。
+        store_session(&c, "topics-other", LoginInfo {
+            role: LoginRole::Customer,
+            name: "钱工".into(),
+            staff_id: String::new(),
+            dept_id: String::new(),
+            dept_name: String::new(),
+            customer_id: "cf_8cz15nv".into(),
+            customer_name: "鲁中农机合作社".into(),
+            must_change_password: false,
+            wizard_done: true,
+        }, false);
+        let mut other_list = req("GET", "/api/v1/me/topics", Value::Null);
+        other_list.headers.insert("cookie".into(), "ma_sid=topics-other".into());
+        let v: Value = serde_json::from_slice(&route(&other_list, &c).body).unwrap();
+        assert!(v["topics"].as_array().unwrap().is_empty(), "{v}");
+        let mut other_open = req("GET", &format!("/api/v1/me/topics/{topic_b}"), Value::Null);
+        other_open.headers.insert("cookie".into(), "ma_sid=topics-other".into());
+        assert_eq!(route(&other_open, &c).status, 404);
+
+        // 缺话题编号时按「没有这个话题」处理，不会串到别的话题上。
+        let mut missing = req("GET", "/api/v1/me/topics/tp_missing", Value::Null);
+        missing.headers.insert("cookie".into(), cookie.into());
+        assert_eq!(route(&missing, &c).status, 404);
     }
 
     #[test]

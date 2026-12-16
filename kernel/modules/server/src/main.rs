@@ -36,7 +36,7 @@ fn usage() {
 
   ma-server serve [--port 4310] [--bind [::1]:4310] [--web ../apps/web/dist] [--studio ../studio] [--portal ../portal]
                     [--var var] [--state var/state.json]
-      托管网页（web/dist 原样发出）+ 工作台（/studio/）+ 挂载 /api/v1/*。
+      托管网页（web/dist 原样发出）+ 管理台（/workspace/admin/）+ 挂载 /api/v1/*。
       工作台文档与 SQL 库落在 --var（默认 var/）。默认只听 [::1]:4310，与网页的 127.0.0.1:4310 共用端口号。
 
   ma-server chat --agent cs \"矿卡 10L 40 套怎么选？\"

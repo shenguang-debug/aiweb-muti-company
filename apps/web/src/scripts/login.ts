@@ -41,7 +41,8 @@ function safeNext(r: string) {
   const known = r === 'owner' || r === 'admin' || r === 'customer' || r === 'employee';
   const role = known ? r : 'employee';
   if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) return homeFor(role);
-  if (role !== 'customer' && /^\/(track|service)/.test(rawNext)) return '/workspace/';
+  if ((role === 'owner' || role === 'admin') && /^\/studio(\/|$)/.test(rawNext)) return homeFor(role);
+  if (role !== 'customer' && /^\/(track|service)/.test(rawNext)) return homeFor(role);
   if (role === 'customer' && /^\/workspace/.test(rawNext)) return '/customer/';
   return rawNext;
 }

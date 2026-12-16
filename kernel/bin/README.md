@@ -1,8 +1,8 @@
 # bin · 预编译可执行文件
 
-`ma-server.exe`（Windows x64，release，约 13.9 MiB）由本仓库源码在 2026-12-14 编译。`scripts/start-all.ps1` 优先用 `kernel\target\debug\ma-server.exe`；没有编译结果时用这一份。
+`ma-server.exe`（Windows x64，release，约 14.1 MiB）由本仓库源码在 2026-12-17 编译（含 0.4.0 的客户需求分诊、订单/工单草稿与话题会话）。`scripts/start-all.ps1` 优先用 `kernel\target\debug\ma-server.exe`；没有编译结果时用这一份。
 
-SHA-256：`cd3f92e5825ccadda8be4fe2166734960b20192c0f850b8a8aae71722378164c`
+SHA-256：`8d10627dd58f3295fb4900e7873e29b662b5d01eaf7dd9fa833b79d7c2e8692b`
 
 桌面目录下新建 `target\release` 时，Windows Defender 可能拦住构建脚本。这次把编译目录放在本机临时目录，再把 `ma-server.exe` 复制到这里。
 

@@ -6,12 +6,13 @@ import { kernelApi } from "../lib/api";
 import { esc, qs, qsa, toast } from "../lib/ui";
 import {
   currentText,
-  isImageFile,
+  isMirrorableFile,
   isOfficeFile,
   isPdfFile,
   isSpecialFile,
   isTextFile,
   loadProposals,
+  randomId,
   sandboxBox,
   saveProposals,
   type Proposal,
@@ -107,10 +108,6 @@ function renderFiles() {
     })
     .join("");
   tree.innerHTML = `<section class="file-folder"><h4>用户文件夹 <span>沙箱副本，在这里改</span></h4>${copyHtml || `<div class="file-empty">还没有副本。点下面的源文件，会直接镜像进来。</div>`}</section><section class="file-folder"><h4>项目文件夹 <span>订单源文件，点一下即镜像</span></h4>${sourceHtml || `<div class="file-empty">这个订单没有源文件</div>`}</section>`;
-}
-
-function readable(name: string): boolean {
-  return isTextFile(name) || isImageFile(name) || isOfficeFile(name) || isPdfFile(name) || isSpecialFile(name);
 }
 
 function paintFileView(name: string, text: string) {
@@ -286,8 +283,8 @@ async function copySource() {
     return;
   }
   const name = selectedKey.slice(7);
-  if (!readable(name)) {
-    toast("这个格式不能镜像进沙箱", "warn");
+  if (!isMirrorableFile(name)) {
+    toast("这个格式只读预览，不能镜像进沙箱", "warn");
     return;
   }
   const existing = proposals.find((p) => p.folder === "user" && p.sourceName === name && p.orderId === selectedOrder);
@@ -300,12 +297,12 @@ async function copySource() {
   try {
     const saved = await mirrorCall({
       op: "save",
-      id: crypto.randomUUID(),
+      id: randomId(),
       folder: "user",
       name: name.replace(/(\.[^.]+)?$/, ".sandbox$1"),
       orderId: selectedOrder,
       sourceName: name,
-      text: mirrorText(name),
+      text: sourceSheet(name).text,
     });
     await classifyMirror(saved.file);
     writing = false;
@@ -316,11 +313,6 @@ async function copySource() {
     writing = false;
     toast((error as Error).message, "bad");
   }
-}
-
-function mirrorText(name: string): string {
-  const kind = isPdfFile(name) ? "PDF 副本只提供阅读和复制，不能再写回去。" : isOfficeFile(name) ? "改这份正文，再下载成原来的 Office 文件。源文件不会改。" : "改这份副本不会改源文件。";
-  return `源文件：${name}\n订单：${selectedOrder}\n\n这是用户文件夹里的沙箱副本。订单只登记了文件名，没有带来正文。${kind}\n`;
 }
 
 async function saveProposal() {
@@ -377,17 +369,17 @@ async function classifyMirror(file: Proposal) {
 
 async function newPersonal() {
   if (writing) return;
-  const name = window.prompt("用户文件夹里的文件名。文本用 .md / .txt / .json / .csv，Office 用 .docx / .xlsx / .pptx", "笔记.md");
+  const name = window.prompt("用户文件夹里的文件名。文本用 .md / .txt / .json / .csv / .svg / .dxf / .step，Office 用 .docx / .xlsx / .pptx", "笔记.md");
   if (!name) return;
   if (!(isTextFile(name) || isOfficeFile(name)) || name.includes("/") || name.includes("\\") || name.includes("..")) {
-    toast("只接受 md、txt、json、csv、docx、xlsx、pptx，不能带路径", "warn");
+    toast("只接受 md、txt、json、csv、svg、dxf、step、docx、xlsx、pptx，不能带路径", "warn");
     return;
   }
   writing = true;
   try {
     const saved = await mirrorCall({
       op: "save",
-      id: crypto.randomUUID(),
+      id: randomId(),
       folder: "user",
       name: name.trim(),
       orderId: "",
@@ -409,12 +401,14 @@ async function rollbackTo(index: number) {
   if (!row || writing) return;
   writing = true;
   try {
+    const before = row.versions.length;
     const saved = await mirrorCall({ op: "rollback", id: row.id, version: index });
     writing = false;
     remember(saved.file);
     openKey(selectedKey);
-    const written = versionLabel(saved.file, saved.file.versions.length - 1);
-    toast(`已按 ${versionLabel(row, index)} 写下 ${written}。源文件没有改。`);
+    const label = versionLabel(saved.file, index);
+    const removed = before - saved.file.versions.length;
+    toast(removed > 0 ? `已回滚到 ${label}，后面的 ${removed} 版已移除。源文件没有改。` : `已经是 ${label}，没有变化。源文件没有改。`);
   } catch (error) {
     writing = false;
     toast((error as Error).message, "bad");
@@ -437,6 +431,10 @@ qs("[data-file-tree]")?.addEventListener("click", (event) => {
   const key = button?.dataset.fileKey;
   if (!key) return;
   openKey(key);
+  if (key.startsWith("source:")) {
+    const name = key.slice(7);
+    if (isMirrorableFile(name)) void copySource();
+  }
 });
 qs("[data-file-order]")?.addEventListener("change", (event) => {
   selectedOrder = (event.target as HTMLSelectElement).value;
