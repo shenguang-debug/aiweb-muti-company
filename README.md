@@ -151,18 +151,9 @@ Browser
 17. [rand](https://github.com/rust-random/rand)（MIT OR Apache-2.0）
 18. [ureq](https://github.com/algesten/ureq)（MIT OR Apache-2.0）
 19. [pdfium-render](https://github.com/ajrcarey/pdfium-render)（MIT OR Apache-2.0）
-20. [Mem0](https://github.com/mem0ai/mem0)（Apache-2.0）
-21. [Letta](https://github.com/letta-ai/letta)（Apache-2.0）
-22. [Graphiti](https://github.com/getzep/graphiti)（Apache-2.0）
-23. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
-24. [GPTCache](https://github.com/zilliztech/GPTCache)（MIT）
-25. [vLLM](https://github.com/vllm-project/vllm)（Apache-2.0）
-26. [SGLang](https://github.com/sgl-project/sglang)（Apache-2.0）
-27. [LLMLingua](https://github.com/microsoft/LLMLingua)（MIT）
-28. [Codex](https://github.com/openai/codex)（Apache-2.0）
-29. [sandbox-runtime](https://github.com/anthropics/sandbox-runtime)（Apache-2.0）
+20. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
 
-前 19 项是程序直接使用或打包的依赖；后 10 项是实现时对照过的公开方案，不随仓库分发。
+前 19 项是程序直接使用或打包的依赖；第 20 项 Hermes Agent 在 `agents/hermes` 有对应的本地实现，作为设计参考保留。其余仅作设计对照、代码中没有实际引用的参考项目未列入本清单。
 
 ## 参与贡献
 
