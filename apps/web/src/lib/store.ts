@@ -307,7 +307,7 @@ export const ordersApi = {
       unitPrice: input.unitPrice,
       scenario: input.scenario || '待补充',
       displacement: input.displacement || '待补充',
-      status: first?.status ?? 'unpaid',
+      status: 'unpaid',
       stageId: first?.id ?? 'intake',
       progress: 5,
       createdAt: Date.now(),

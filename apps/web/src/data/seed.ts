@@ -51,7 +51,7 @@ const orders: Order[] = [
     unitPrice: 22400,
     scenario: '收割机 · 非道路',
     displacement: '6L',
-    status: 'unpaid',
+    status: 'making',
     stageId: 'finance',
     progress: 16,
     createdAt: at(26, 9, 12),

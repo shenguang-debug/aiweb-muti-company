@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::monitor::ChatEntry;
+use crate::partlock;
 
 /// 5 个 SQL 项目在 `var/sql/{id}.db` 的文件名（首次启动时按名称从 studio.json 里认）。
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -77,6 +78,9 @@ pub struct BillRow {
     pub stage: String,
     pub progress: i64,
     pub extra: String,
+    /// 接单人 / 最近服务人（员工姓名）
+    pub accepted_by: String,
+    pub served_by: String,
     // join client
     pub company: String,
     pub contact: String,
@@ -96,6 +100,10 @@ pub struct Part {
     pub cost: f64,
     pub source: String,
     pub time: String,
+    pub product: String,
+    pub module: String,
+    pub spec: String,
+    pub symptoms: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -351,6 +359,11 @@ impl AppDb {
         Ok(n + 1)
     }
 
+    pub fn bill_no_for_order(o: &Order) -> String {
+        let created = if o.created_at > 0 { o.created_at } else { ma_model::now_ms() };
+        bill_id_from_ms(created)
+    }
+
     /// 把订单写进 bill（按 bill_id 覆盖）。`stage_names` 是 stageId → 中文名。
     pub fn sync_orders(
         &self,
@@ -370,13 +383,13 @@ impl AppDb {
             conn.execute(
                 "INSERT INTO bill (bill_id, product, amount, product_number, status, creation_time,
                     estimated_delivery_time, actual_delivery_time, delivery_address, client_id,
-                    deposit, purchase_amount, stage, remark)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, '0', ?10, ?11, '')
+                    deposit, purchase_amount, stage, remark, accepted_by, served_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, '0', ?10, ?11, '', ?12, ?13)
                  ON CONFLICT(bill_id) DO UPDATE SET
                    product=excluded.product, amount=excluded.amount, product_number=excluded.product_number,
                    status=excluded.status, estimated_delivery_time=excluded.estimated_delivery_time,
                    client_id=excluded.client_id, purchase_amount=excluded.purchase_amount,
-                   stage=excluded.stage",
+                   stage=excluded.stage, accepted_by=excluded.accepted_by, served_by=excluded.served_by",
                 params![
                     bill_id,
                     o.product_name,
@@ -388,7 +401,9 @@ impl AppDb {
                     o.scenario,
                     client_pk,
                     o.amount.to_string(),
-                    stage
+                    stage,
+                    o.accepted_by,
+                    o.served_by
                 ],
             )
             .map_err(|e| format!("同步订单 {} 失败：{e}", o.id))?;
@@ -710,7 +725,7 @@ impl AppDb {
                 COALESCE(status,''), COALESCE(creation_time,'0'), COALESCE(estimated_delivery_time,'0'),
                 actual_delivery_time, COALESCE(delivery_address,''), COALESCE(client_id,''),
                 COALESCE(deposit,'0'), COALESCE(purchase_amount,'0'), COALESCE(stage,''),
-                COALESCE(remark,'')
+                COALESCE(remark,''), COALESCE(accepted_by,''), COALESCE(served_by,'')
              FROM bill ORDER BY creation_time DESC";
         let map = |r: &rusqlite::Row| -> rusqlite::Result<BillRow> {
             let bill_id: String = r.get(0)?;
@@ -736,6 +751,8 @@ impl AppDb {
                 stage: stage.clone(),
                 progress: stage_progress(&stage),
                 extra: serde_json::json!({"remark": remark, "events": []}).to_string(),
+                accepted_by: r.get(14)?,
+                served_by: r.get(15)?,
                 company: String::new(),
                 contact: String::new(),
                 tel: String::new(),
@@ -811,26 +828,63 @@ impl AppDb {
                 "SELECT order_id, COALESCE(bill_id,''), COALESCE(staff_id,''),
                         COALESCE(creation_time,''), COALESCE(completion_time,''),
                         COALESCE(process_amount,'0'), COALESCE(process_content,''),
-                        COALESCE(remark,''), COALESCE(status,'')
+                        COALESCE(remark,''), COALESCE(status,''),
+                        COALESCE(product_sku,''), COALESCE(parts_json,''), COALESCE(identity_json,''),
+                        COALESCE(accepted_by,''), COALESCE(repairer,''), COALESCE(service,'')
                  FROM Work_Order WHERE bill_id = ?1 ORDER BY order_id DESC",
             )
             .map_err(|e| e.to_string())?;
         let iter = stmt
-            .query_map(params![bill_id], |r| {
-                Ok(json!({
-                    "orderId": r.get::<_, String>(0)?,
-                    "billId": r.get::<_, String>(1)?,
-                    "staffId": r.get::<_, String>(2)?,
-                    "creationTime": r.get::<_, String>(3)?,
-                    "completionTime": r.get::<_, String>(4)?,
-                    "processAmount": r.get::<_, String>(5)?,
-                    "processContent": r.get::<_, String>(6)?,
-                    "remark": r.get::<_, String>(7)?,
-                    "status": r.get::<_, String>(8)?,
-                }))
-            })
+            .query_map(params![bill_id], |r| Ok(work_order_json(r)))
             .map_err(|e| e.to_string())?;
         Ok(iter.filter_map(|x| x.ok()).collect())
+    }
+
+    pub fn work_order_by_id(&self, order_id: &str) -> Result<Option<Value>, String> {
+        let conn = self.orders()?;
+        conn.query_row(
+            "SELECT order_id, COALESCE(bill_id,''), COALESCE(staff_id,''),
+                    COALESCE(creation_time,''), COALESCE(completion_time,''),
+                    COALESCE(process_amount,'0'), COALESCE(process_content,''),
+                    COALESCE(remark,''), COALESCE(status,''),
+                    COALESCE(product_sku,''), COALESCE(parts_json,''), COALESCE(identity_json,''),
+                    COALESCE(accepted_by,''), COALESCE(repairer,''), COALESCE(service,'')
+             FROM Work_Order WHERE order_id = ?1 LIMIT 1",
+            params![order_id],
+            |r| Ok(work_order_json(r)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    /// 更新售后工单：受理人、维修人、提供的服务、状态；`completed` 为真时写完成日期。
+    pub fn update_work_order(
+        &self,
+        order_id: &str,
+        accepted_by: Option<&str>,
+        repairer: Option<&str>,
+        service: Option<&str>,
+        status: Option<&str>,
+        completed: bool,
+    ) -> Result<Option<Value>, String> {
+        let conn = self.orders()?;
+        let today = now_iso().get(0..10).unwrap_or("").to_string();
+        let n = conn
+            .execute(
+                "UPDATE Work_Order SET
+                    accepted_by = COALESCE(?2, accepted_by),
+                    repairer = COALESCE(?3, repairer),
+                    service = COALESCE(?4, service),
+                    status = COALESCE(?5, status),
+                    completion_time = CASE WHEN ?6 = 1 THEN ?7 ELSE completion_time END
+                 WHERE order_id = ?1",
+                params![order_id, accepted_by, repairer, service, status, completed as i64, today],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(None);
+        }
+        self.work_order_by_id(order_id)
     }
 
     /// 新建售后工单（写入账单库 Work_Order 表），返回与 `work_orders` 相同形状的记录。
@@ -842,6 +896,37 @@ impl AppDb {
         process_content: &str,
         remark: &str,
         status: &str,
+    ) -> Result<Value, String> {
+        self.create_work_order_locked(
+            bill_id,
+            staff_id,
+            process_content,
+            remark,
+            status,
+            "",
+            None,
+            &[],
+            &Value::Null,
+            "",
+            "",
+            "",
+        )
+    }
+
+    pub fn create_work_order_locked(
+        &self,
+        bill_id: &str,
+        staff_id: &str,
+        process_content: &str,
+        remark: &str,
+        status: &str,
+        product_sku: &str,
+        locked_part: Option<&Value>,
+        related_parts: &[Value],
+        identity: &Value,
+        accepted_by: &str,
+        repairer: &str,
+        service: &str,
     ) -> Result<Value, String> {
         let conn = self.orders()?;
         let now = now_iso();
@@ -865,11 +950,44 @@ impl AppDb {
             order_id = format!("{base}{seq:02}");
         }
         let status = if status.trim().is_empty() { "待受理" } else { status.trim() };
+        let has_lock = locked_part.map(|v| !v.is_null()).unwrap_or(false) || !related_parts.is_empty();
+        let parts_json = if has_lock {
+            json!({
+                "lockedPart": locked_part.cloned().unwrap_or(Value::Null),
+                "relatedParts": related_parts,
+            })
+            .to_string()
+        } else {
+            String::new()
+        };
+        let identity_json = if identity.is_null() {
+            String::new()
+        } else {
+            identity.to_string()
+        };
+        let accepted_by = accepted_by.trim();
+        let repairer = repairer.trim();
+        let service = service.trim();
         conn.execute(
             "INSERT INTO Work_Order (order_id, bill_id, staff_id, creation_time, completion_time,
-                process_amount, process_content, remark, status)
-             VALUES (?1, ?2, ?3, ?4, '', '0', ?5, ?6, ?7)",
-            params![order_id, bill_id, staff_id, date, process_content, remark, status],
+                process_amount, process_content, remark, status, product_sku, parts_json, identity_json,
+                accepted_by, repairer, service)
+             VALUES (?1, ?2, ?3, ?4, '', '0', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                order_id,
+                bill_id,
+                staff_id,
+                date,
+                process_content,
+                remark,
+                status,
+                product_sku,
+                parts_json,
+                identity_json,
+                accepted_by,
+                repairer,
+                service
+            ],
         )
         .map_err(|e| e.to_string())?;
         Ok(json!({
@@ -882,6 +1000,13 @@ impl AppDb {
             "processContent": process_content,
             "remark": remark,
             "status": status,
+            "productSku": product_sku,
+            "lockedPart": locked_part.cloned().unwrap_or(Value::Null),
+            "relatedParts": related_parts,
+            "identity": identity,
+            "acceptedBy": accepted_by,
+            "repairer": repairer,
+            "service": service,
         }))
     }
 
@@ -1068,7 +1193,9 @@ impl AppDb {
         };
         let mut stmt = match conn.prepare(
             "SELECT serial_number, COALESCE(name,''), COALESCE(amount,'0'),
-                    COALESCE(cost,'0'), COALESCE(source,''), COALESCE(time,'')
+                    COALESCE(cost,'0'), COALESCE(source,''), COALESCE(time,''),
+                    COALESCE(product,''), COALESCE(module,''), COALESCE(spec,''),
+                    COALESCE(symptoms,'')
              FROM component ORDER BY serial_number",
         ) {
             Ok(s) => s,
@@ -1084,6 +1211,10 @@ impl AppDb {
                 cost: r.get::<_, String>(3)?.parse().unwrap_or(0.0),
                 source: r.get(4)?,
                 time: r.get(5)?,
+                product: r.get(6)?,
+                module: r.get(7)?,
+                spec: r.get(8)?,
+                symptoms: r.get(9)?,
             })
         })
         .map(|rows| rows.filter_map(|x| x.ok()).collect())
@@ -1100,22 +1231,77 @@ impl AppDb {
         if code.is_empty() {
             return Err("零件编号不能为空".into());
         }
+        partlock::validate_part_no(&code)?;
         conn.execute(
-            "INSERT INTO component (serial_number, name, amount, cost, source, time)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO component (serial_number, name, amount, cost, source, time,
+                product, module, spec, symptoms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(serial_number) DO UPDATE SET name=excluded.name, amount=excluded.amount,
-               cost=excluded.cost, source=excluded.source, time=excluded.time",
+               cost=excluded.cost, source=excluded.source, time=excluded.time,
+               product=excluded.product, module=excluded.module, spec=excluded.spec,
+               symptoms=excluded.symptoms",
             params![
                 code,
                 p.name,
                 p.amount.to_string(),
                 format!("{}", p.cost),
                 p.source,
-                if p.time.is_empty() { now_iso() } else { p.time.clone() }
+                if p.time.is_empty() { now_iso() } else { p.time.clone() },
+                p.product,
+                p.module,
+                p.spec,
+                p.symptoms
             ],
         )
         .map_err(|e| e.to_string())?;
         Ok(code)
+    }
+
+    pub fn parts_for_model(&self, sku: &str) -> Vec<Part> {
+        let sku = sku.trim();
+        if sku.is_empty() {
+            return Vec::new();
+        }
+        let mut rows: Vec<Part> = self
+            .parts()
+            .into_iter()
+            .filter(|p| p.product == sku || p.product == "*")
+            .collect();
+        if rows.is_empty() {
+            rows = partlock::static_candidates(sku)
+                .into_iter()
+                .map(|c| Part {
+                    serial_number: c.part_no.clone(),
+                    part_no: c.part_no,
+                    name: c.name,
+                    product: c.product,
+                    module: c.module,
+                    spec: c.spec,
+                    symptoms: c.symptoms,
+                    ..Default::default()
+                })
+                .collect();
+        }
+        rows.sort_by(|a, b| {
+            let ap = a.product == sku;
+            let bp = b.product == sku;
+            bp.cmp(&ap).then_with(|| a.part_no.cmp(&b.part_no))
+        });
+        rows
+    }
+
+    pub fn candidates_for_model(&self, sku: &str) -> Vec<partlock::Candidate> {
+        self.parts_for_model(sku)
+            .into_iter()
+            .map(|p| partlock::Candidate {
+                part_no: p.part_no,
+                name: p.name,
+                product: p.product,
+                module: p.module,
+                spec: p.spec,
+                symptoms: p.symptoms,
+            })
+            .collect()
     }
 
     pub fn delete_part(&self, id: &str) -> Result<(), String> {
@@ -1245,7 +1431,29 @@ impl AppDb {
                 cost,
                 source: source.into(),
                 time: now_iso(),
+                ..Default::default()
             })?;
+            n += 1;
+        }
+        let mut have: HashSet<String> = self.parts().into_iter().map(|p| p.serial_number).collect();
+        for b in partlock::BOM {
+            if have.contains(b.part_no) {
+                continue;
+            }
+            self.add_part(&Part {
+                serial_number: b.part_no.into(),
+                part_no: b.part_no.into(),
+                name: b.name.into(),
+                amount: 0,
+                cost: 0.0,
+                source: "零件编号规则 BOM 种子，价格待财务确认".into(),
+                time: now_iso(),
+                product: b.product.into(),
+                module: b.module.into(),
+                spec: b.spec.into(),
+                symptoms: b.symptoms.into(),
+            })?;
+            have.insert(b.part_no.into());
             n += 1;
         }
         Ok(n)
@@ -1284,6 +1492,31 @@ impl AppDb {
         }
         Ok(n)
     }
+}
+
+fn work_order_json(r: &rusqlite::Row) -> Value {
+    let parts_raw: String = r.get(10).unwrap_or_default();
+    let parts: Value = serde_json::from_str(&parts_raw).unwrap_or(Value::Null);
+    let identity_raw: String = r.get(11).unwrap_or_default();
+    let identity: Value = serde_json::from_str(&identity_raw).unwrap_or(Value::Null);
+    json!({
+        "orderId": r.get::<_, String>(0).unwrap_or_default(),
+        "billId": r.get::<_, String>(1).unwrap_or_default(),
+        "staffId": r.get::<_, String>(2).unwrap_or_default(),
+        "creationTime": r.get::<_, String>(3).unwrap_or_default(),
+        "completionTime": r.get::<_, String>(4).unwrap_or_default(),
+        "processAmount": r.get::<_, String>(5).unwrap_or_default(),
+        "processContent": r.get::<_, String>(6).unwrap_or_default(),
+        "remark": r.get::<_, String>(7).unwrap_or_default(),
+        "status": r.get::<_, String>(8).unwrap_or_default(),
+        "productSku": r.get::<_, String>(9).unwrap_or_default(),
+        "lockedPart": parts.get("lockedPart").cloned().unwrap_or(Value::Null),
+        "relatedParts": parts.get("relatedParts").cloned().unwrap_or_else(|| json!([])),
+        "identity": identity,
+        "acceptedBy": r.get::<_, String>(12).unwrap_or_default(),
+        "repairer": r.get::<_, String>(13).unwrap_or_default(),
+        "service": r.get::<_, String>(14).unwrap_or_default(),
+    })
 }
 
 fn fault_from_cells(cells: &[String]) -> Option<(String, String, String)> {
@@ -1416,10 +1649,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_client_account ON client(account);
 CREATE TABLE IF NOT EXISTS bill (bill_id TEXT PRIMARY KEY, product TEXT,
   amount TEXT, product_number TEXT, status TEXT, creation_time TEXT, estimated_delivery_time TEXT,
   actual_delivery_time TEXT, delivery_address TEXT, client_id TEXT, deposit TEXT, purchase_amount TEXT,
-  stage TEXT, remark TEXT);
+  stage TEXT, remark TEXT, accepted_by TEXT DEFAULT '', served_by TEXT DEFAULT '');
+ALTER TABLE bill ADD COLUMN accepted_by TEXT DEFAULT '';
+ALTER TABLE bill ADD COLUMN served_by TEXT DEFAULT '';
 CREATE TABLE IF NOT EXISTS Work_Order (order_id TEXT PRIMARY KEY, bill_id TEXT,
   staff_id TEXT, creation_time TEXT, completion_time TEXT, process_amount TEXT, process_content TEXT,
-  remark TEXT, status TEXT);
+  remark TEXT, status TEXT, product_sku TEXT DEFAULT '', parts_json TEXT DEFAULT '',
+  identity_json TEXT DEFAULT '', accepted_by TEXT DEFAULT '', repairer TEXT DEFAULT '',
+  service TEXT DEFAULT '');
+ALTER TABLE Work_Order ADD COLUMN product_sku TEXT DEFAULT '';
+ALTER TABLE Work_Order ADD COLUMN parts_json TEXT DEFAULT '';
+ALTER TABLE Work_Order ADD COLUMN identity_json TEXT DEFAULT '';
+ALTER TABLE Work_Order ADD COLUMN accepted_by TEXT DEFAULT '';
+ALTER TABLE Work_Order ADD COLUMN repairer TEXT DEFAULT '';
+ALTER TABLE Work_Order ADD COLUMN service TEXT DEFAULT '';
 "#
         .to_string(),
     );
@@ -1427,7 +1670,12 @@ CREATE TABLE IF NOT EXISTS Work_Order (order_id TEXT PRIMARY KEY, bill_id TEXT,
         "parts",
         r#"
 CREATE TABLE IF NOT EXISTS component (serial_number TEXT PRIMARY KEY, amount TEXT,
-  cost TEXT, source TEXT, time TEXT, name TEXT);
+  cost TEXT, source TEXT, time TEXT, name TEXT, product TEXT DEFAULT '', module TEXT DEFAULT '',
+  spec TEXT DEFAULT '', symptoms TEXT DEFAULT '');
+ALTER TABLE component ADD COLUMN product TEXT DEFAULT '';
+ALTER TABLE component ADD COLUMN module TEXT DEFAULT '';
+ALTER TABLE component ADD COLUMN spec TEXT DEFAULT '';
+ALTER TABLE component ADD COLUMN symptoms TEXT DEFAULT '';
 "#
         .to_string(),
     );
@@ -1596,6 +1844,79 @@ mod tests {
         let rows = app.work_orders("b1").unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|r| r["orderId"] == id1 && r["processContent"] == "侧抽堵了"));
+        assert_eq!(first["acceptedBy"], "");
+        assert_eq!(first["repairer"], "");
+        assert_eq!(first["service"], "");
+
+        let updated = app
+            .update_work_order(&id1, Some("孙工"), Some("周航"), Some("清灰并更换 DPF 滤芯"), Some("已完成"), true)
+            .unwrap()
+            .expect("工单应存在");
+        assert_eq!(updated["acceptedBy"], "孙工");
+        assert_eq!(updated["repairer"], "周航");
+        assert_eq!(updated["service"], "清灰并更换 DPF 滤芯");
+        assert_eq!(updated["status"], "已完成");
+        assert_eq!(updated["completionTime"].as_str().unwrap().len(), 10);
+        let rows = app.work_orders("b1").unwrap();
+        let row = rows.iter().find(|r| r["orderId"] == id1).unwrap();
+        assert_eq!(row["repairer"], "周航");
+        assert_eq!(row["service"], "清灰并更换 DPF 滤芯");
+        assert!(app.update_work_order("Q-missing", Some("孙工"), None, None, None, false).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seeds_part_numbering_catalog_and_persists_locked_part() {
+        let dir = std::env::temp_dir().join(format!(
+            "ma_appdb_parts_{}_{}",
+            std::process::id(),
+            crate::monitor::now_ms()
+        ));
+        let app = AppDb::open(dir.clone());
+        app.ensure().unwrap();
+        let added = app.seed_parts().unwrap();
+        assert!(added >= 20);
+        let all = app.parts();
+        assert!(all.iter().any(|p| p.part_no == "EGP-BOX-DPF-01" && p.product == "EGP-BOX"));
+        assert!(all.iter().any(|p| p.part_no == "EGP-CMN-NOX-01" && p.product == "*"));
+        let box_parts = app.parts_for_model("EGP-BOX");
+        assert_eq!(box_parts.len(), 16);
+        assert!(box_parts.iter().all(|p| p.product == "EGP-BOX" || p.product == "*"));
+        assert_eq!(box_parts[0].product, "EGP-BOX");
+        let cands = app.candidates_for_model("EGP-U");
+        let lock = partlock::lock(&cands, "EGP-U", "尿素喷嘴结晶");
+        assert_eq!(lock["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+        let identity = json!({"account":"cust01","company":"东岭工程机械","verifiedBy":"session"});
+        let wo = app
+            .create_work_order_locked(
+                "b-test",
+                "s1",
+                "尿素喷嘴结晶",
+                "锁定零件：EGP-CMN-NOZ-01 尿素喷嘴",
+                "待受理",
+                "EGP-U",
+                Some(&lock["lockedPart"]),
+                lock["relatedParts"].as_array().unwrap(),
+                &identity,
+                "",
+                "",
+                "",
+            )
+            .unwrap();
+        assert_eq!(wo["productSku"], "EGP-U");
+        assert_eq!(wo["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+        assert_eq!(wo["identity"]["account"], "cust01");
+        let rows = app.work_orders("b-test").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["productSku"], "EGP-U");
+        assert_eq!(rows[0]["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+        assert_eq!(rows[0]["identity"]["company"], "东岭工程机械");
+        assert_eq!(rows[0]["acceptedBy"], "");
+        assert!(app.add_part(&Part {
+            serial_number: "EGP-BAD-DPF-1".into(),
+            name: "坏编号".into(),
+            ..Default::default()
+        }).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,4 @@
-import{e as a}from"./ui.ZVxQO3sG.js";import{a as d}from"./store.DdDZRUhF.js";function l(s){return`<div class="ocard">
+import{e as a}from"./ui.DwFZoBur.js";import{a as d}from"./store.CPDaY1ER.js";function l(s){return`<div class="ocard">
   <div class="oid"><span>${a(s.order)}</span><span>${a(s.badge)}</span></div>
   <div class="cust">${a(s.customer)}</div>
   <div class="prod">${a(s.product)}</div>

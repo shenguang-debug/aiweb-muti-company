@@ -1,7 +1,7 @@
 //! 路由：先给 `/api/v1/*` 分派接口，其余全部当静态网页发出去。
 
 use crate::http::{Request, Response};
-use crate::{appdb, memory, monitor, web, Ctx};
+use crate::{appdb, memory, monitor, partlock, web, Ctx};
 use ma_api as api;
 use ma_model::*;
 use ma_studio::{
@@ -321,9 +321,13 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("GET", ["orders"]) => Some(list_orders(req, ctx)),
         ("POST", ["orders"]) => Some(create_order(req, ctx)),
         ("POST", ["work-orders"]) => Some(create_work_order(req, ctx)),
+        ("POST", ["work-orders", id]) => Some(update_work_order(id, req, ctx)),
+        ("GET", ["staff"]) => Some(list_staff(req, ctx)),
+        ("POST", ["after-sales", "locate"]) => Some(after_sales_locate(req, ctx)),
         ("GET", ["orders", id]) => Some(get_order(id, req, ctx)),
         ("POST", ["orders", id, "advance"]) => Some(advance_order(req, id, ctx)),
         ("POST", ["orders", id, "status"]) => Some(set_order_status(req, id, ctx)),
+        ("POST", ["orders", id, "received"]) => Some(confirm_order_received(req, id, ctx)),
         ("GET", ["affairs"]) => Some(affairs_list(req, ctx)),
         ("POST", ["affairs"]) => Some(affairs_create(req, ctx)),
         ("POST", ["affairs", id, "decide"]) => Some(affairs_decide(req, id, ctx)),
@@ -886,7 +890,7 @@ const ORG_DEPTS: [(&str, &str, &str, &str, &str); 7] = [
     ("tech", "技术", "技术分析与测试工作台", "零件明细、CAD 数模、BOM、技术测试", "tech01"),
     ("procurement", "采购", "采购工作台", "比价、齐套、交期", "buy01"),
     ("finance", "财务", "财务工作台（支持部门）", "核价、信用、资金与审批分流", "fin01"),
-    ("warehouse", "仓储", "仓储工作台", "入库、生产领料、退库、盘点登记", "wh01"),
+    ("warehouse", "仓储", "仓储工作台", "入库、生产领料、退库、盘点登记", "new01"),
     ("manufacturing", "制造", "制造工作台", "样件制造、批量生产、质检", "mfg01"),
     ("delivery", "交付", "交付工作台", "发运、在途、签收与售后", "dlv01"),
 ];
@@ -1444,7 +1448,7 @@ fn list_orders(req: &Request, ctx: &Ctx) -> Response {
         .filter_map(|o| {
             let mut v = serde_json::to_value(o).ok()?;
             if let Some(obj) = v.as_object_mut() {
-                let wos = ctx.appdb.work_orders(&o.id).unwrap_or_default();
+                let wos = work_orders_for_order(ctx, o);
                 if !wos.is_empty() {
                     obj.insert("workOrders".into(), json!(wos));
                 }
@@ -1466,7 +1470,14 @@ fn get_order(id: &str, req: &Request, ctx: &Ctx) -> Response {
     let state = store.state();
     match state.order(id) {
         Some(o) if order_visible_to(&info, state, o) => {
-            Response::json(200, &serde_json::to_value(o).unwrap_or(Value::Null))
+            let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
+            if let Some(obj) = v.as_object_mut() {
+                let wos = work_orders_for_order(ctx, o);
+                if !wos.is_empty() {
+                    obj.insert("workOrders".into(), json!(wos));
+                }
+            }
+            Response::json(200, &v)
         }
         Some(_) => Response::json(403, &json!({"error":"forbidden","message":"订单尚未流转到你所在部门"})),
         None => Response::json(
@@ -1503,7 +1514,7 @@ fn advance_order(req: &Request, id: &str, ctx: &Ctx) -> Response {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .or_else(|| req.header("x-actor").map(|s| s.to_string()))
-        .unwrap_or_else(|| "林川".to_string());
+        .unwrap_or_else(|| info.name.clone());
     let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let outcome = ops::advance(store.state_mut(), id, &actor);
     if let Err(e) = store.persist() {
@@ -1563,13 +1574,93 @@ fn set_order_status(req: &Request, id: &str, ctx: &Ctx) -> Response {
     let actor = body
         .get("by")
         .and_then(|v| v.as_str())
-        .unwrap_or("员工")
-        .to_string();
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| info.name.clone());
     let note = body.get("note").and_then(|v| v.as_str());
     let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let Some(()) = ops::set_status(store.state_mut(), id, status, &actor, note) else {
         return Response::json(404, &json!({"error":"order_not_found","message": format!("没有订单 {id}")}));
     };
+    if let Err(e) = store.persist() {
+        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+    }
+    let order = store
+        .state()
+        .order(id)
+        .and_then(|o| serde_json::to_value(o).ok())
+        .unwrap_or(Value::Null);
+    Response::json(200, &json!({"ok":true,"order":order}))
+}
+
+/// 交付台「物流显示已收货 / 已签收」：更新运单并把订单转为完成交付。
+fn confirm_order_received(req: &Request, id: &str, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能确认收货"}));
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let actor = body
+        .get("by")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| info.name.clone());
+    let note = body
+        .get("note")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let (is_last, stage_owner, status) = {
+        let state = store.state();
+        let Some(order) = state.order(id) else {
+            return Response::json(404, &json!({"error":"order_not_found","message": format!("没有订单 {id}")}));
+        };
+        let last = state.flow.last();
+        let is_last = last.map(|s| s.id == order.stage_id).unwrap_or(false);
+        let stage_owner = state
+            .flow
+            .iter()
+            .find(|s| s.id == order.stage_id)
+            .map(|s| s.owner.clone())
+            .unwrap_or_default();
+        (is_last, stage_owner, order.status)
+    };
+    if !is_last {
+        return Response::json(
+            409,
+            &json!({"error":"not_deliverable","message":"订单还没有进入交付发运环节，暂不能确认收货"}),
+        );
+    }
+    if info.role != LoginRole::Owner && stage_owner != info.dept_id {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"只有当前交付环节的负责部门可以确认收货"}),
+        );
+    }
+    if status == OrderStatus::Unpaid || status == OrderStatus::Aftersales {
+        return Response::json(
+            409,
+            &json!({"error":"invalid_state","message":"当前订单状态不能确认收货"}),
+        );
+    }
+    match ops::mark_received(store.state_mut(), id, &actor, note.as_deref()) {
+        Some(true) => {}
+        Some(false) => {
+            return Response::json(
+                409,
+                &json!({"error":"invalid_state","message":"当前订单不在可确认收货的状态"}),
+            )
+        }
+        None => {
+            return Response::json(404, &json!({"error":"order_not_found","message": format!("没有订单 {id}")}))
+        }
+    }
     if let Err(e) = store.persist() {
         return Response::json(500, &json!({"error":"persist_failed","message": e}));
     }
@@ -1797,8 +1888,20 @@ fn create_order(req: &Request, ctx: &Ctx) -> Response {
             by: body
                 .get("by")
                 .and_then(|v| v.as_str())
-                .unwrap_or("客服 · 销售")
-                .into(),
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    if info.role == LoginRole::Customer {
+                        format!("客户 {}", info.customer_name)
+                    } else {
+                        info.name.clone()
+                    }
+                }),
+            accepted_by: if info.role == LoginRole::Customer {
+                String::new()
+            } else {
+                info.name.clone()
+            },
         },
     );
     if let Err(e) = store.persist() {
@@ -1889,6 +1992,261 @@ fn bill_exists(ctx: &Ctx, bill_id: &str) -> bool {
     store.state().orders.iter().any(|o| o.id.eq_ignore_ascii_case(bill_id))
 }
 
+struct OrderContext {
+    bill_id: String,
+    source: &'static str,
+    company: String,
+    contact: String,
+    phone: String,
+    account: String,
+    client_id: String,
+    product_name: String,
+    product_number: String,
+    sku: String,
+    qty: i64,
+}
+
+fn order_key(s: &str) -> String {
+    s.trim()
+        .trim_start_matches('P')
+        .trim_start_matches('b')
+        .trim_start_matches('B')
+        .to_string()
+}
+
+fn order_context(ctx: &Ctx, bill_id: &str) -> Option<OrderContext> {
+    let wanted = order_key(bill_id);
+    if let Ok(rows) = ctx.appdb.bills(None) {
+        if let Some(b) = rows.iter().find(|b| {
+            b.bill_no.eq_ignore_ascii_case(bill_id)
+                || (!wanted.is_empty() && order_key(&b.bill_no) == wanted)
+        }) {
+            let sku = partlock::infer_sku(&b.product_number, &b.product);
+            return Some(OrderContext {
+                bill_id: b.bill_no.clone(),
+                source: "bill",
+                company: b.company.clone(),
+                contact: b.contact.clone(),
+                phone: b.tel.clone(),
+                account: b.client_account.clone(),
+                client_id: b.client_id.clone(),
+                product_name: b.product.clone(),
+                product_number: b.product_number.clone(),
+                sku,
+                qty: b.amount,
+            });
+        }
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let state = store.state();
+    state
+        .orders
+        .iter()
+        .find(|o| {
+            o.id.eq_ignore_ascii_case(bill_id)
+                || (!wanted.is_empty() && order_key(&o.id) == wanted)
+        })
+        .map(|o| {
+            let sku = partlock::infer_sku(&o.product, &o.product_name);
+            OrderContext {
+                bill_id: o.id.clone(),
+                source: "state",
+                company: o.customer.clone(),
+                contact: o.contact.clone(),
+                phone: o.phone.clone(),
+                account: o.customer_id.clone(),
+                client_id: o.customer_id.clone(),
+                product_name: o.product_name.clone(),
+                product_number: o.product.clone(),
+                sku,
+                qty: o.qty,
+            }
+        })
+}
+
+fn order_identity_value(oc: &OrderContext, verified_by: &str) -> Value {
+    json!({
+        "billId": oc.bill_id,
+        "source": oc.source,
+        "company": oc.company,
+        "contact": oc.contact,
+        "phone": oc.phone,
+        "account": oc.account,
+        "clientId": oc.client_id,
+        "verifiedBy": verified_by,
+    })
+}
+
+fn phone_matches(stored: &str, input: &str) -> bool {
+    let stored = stored.trim();
+    let input = input.trim();
+    if stored.is_empty() || input.is_empty() {
+        return false;
+    }
+    let digits = |s: &str| -> String { s.chars().filter(|c| c.is_ascii_digit()).collect() };
+    if !stored.contains('*') {
+        let a = digits(stored);
+        let b = digits(input);
+        return !b.is_empty() && a == b;
+    }
+    let marks = stored.chars().filter(|c| *c == '*').count();
+    let total = stored.chars().filter(|c| c.is_ascii_digit() || *c == '*').count();
+    let b = digits(input);
+    let parts: Vec<&str> = stored.split('*').filter(|x| !x.is_empty()).collect();
+    if parts.len() < 2 || b.len() != total || marks == 0 {
+        return false;
+    }
+    let head: String = parts[0].chars().filter(|c| c.is_ascii_digit()).collect();
+    let tail: String = parts[parts.len() - 1]
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    b.starts_with(&head) && b.ends_with(&tail)
+}
+
+fn verify_order_identity(body: &Value, oc: &OrderContext) -> Result<(), String> {
+    let pick = |keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|k| body.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let account = pick(&["account"]);
+    let phone = pick(&["phone", "tel"]);
+    let contact = pick(&["contact"]);
+    let company = pick(&["company", "customer"]);
+    let client_id = pick(&["clientId", "client_id"]);
+    if account.is_empty()
+        && phone.is_empty()
+        && contact.is_empty()
+        && company.is_empty()
+        && client_id.is_empty()
+    {
+        return Err("identity_required: 请提供客户账号、联系电话、联系人或公司名中的至少一项".into());
+    }
+    if !account.is_empty() && (oc.account.is_empty() || !oc.account.eq_ignore_ascii_case(&account)) {
+        return Err("identity_mismatch: 客户账号与订单不一致".into());
+    }
+    if !company.is_empty() && oc.company.trim() != company {
+        return Err("identity_mismatch: 公司名与订单不一致".into());
+    }
+    if !contact.is_empty() && oc.contact.trim() != contact {
+        return Err("identity_mismatch: 联系人与订单不一致".into());
+    }
+    if !client_id.is_empty()
+        && !(oc.client_id.eq_ignore_ascii_case(&client_id)
+            || oc.account.eq_ignore_ascii_case(&client_id))
+    {
+        return Err("identity_mismatch: 客户编号与订单不一致".into());
+    }
+    if !phone.is_empty() && !phone_matches(&oc.phone, &phone) {
+        return Err("identity_mismatch: 联系电话与订单预留电话不一致".into());
+    }
+    Ok(())
+}
+
+fn work_orders_for_order(ctx: &Ctx, order: &Order) -> Vec<Value> {
+    let mut out = ctx.appdb.work_orders(&order.id).unwrap_or_default();
+    let bill_no = appdb::AppDb::bill_no_for_order(order);
+    if !bill_no.eq_ignore_ascii_case(&order.id) {
+        for w in ctx.appdb.work_orders(&bill_no).unwrap_or_default() {
+            if !out.iter().any(|x| x.get("orderId") == w.get("orderId")) {
+                out.push(w);
+            }
+        }
+    }
+    out
+}
+
+fn state_order_id_for_bill(state: &AppState, bill_id: &str) -> Option<String> {
+    if let Some(o) = state.orders.iter().find(|o| o.id.eq_ignore_ascii_case(bill_id)) {
+        return Some(o.id.clone());
+    }
+    let key = order_key(bill_id);
+    if let Some(o) = state
+        .orders
+        .iter()
+        .find(|o| !key.is_empty() && order_key(&o.id) == key)
+    {
+        return Some(o.id.clone());
+    }
+    state
+        .orders
+        .iter()
+        .find(|o| {
+            let bill = appdb::AppDb::bill_no_for_order(o);
+            bill.eq_ignore_ascii_case(bill_id) || (!key.is_empty() && order_key(&bill) == key)
+        })
+        .map(|o| o.id.clone())
+}
+
+fn after_sales_locate(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录"}));
+    };
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let pick = |keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|k| body.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let bill_id = pick(&["billId", "bill_id", "orderId"]);
+    if bill_id.is_empty() {
+        return Response::json(422, &json!({"error":"invalid_request","message":"请选择要定位的订单"}));
+    }
+    let Some(oc) = order_context(ctx, &bill_id) else {
+        return Response::json(404, &json!({"error":"order_not_found","message": format!("没有订单 {bill_id}")}));
+    };
+    let verified_by = if info.role == LoginRole::Customer {
+        if !customer_owns_bill(ctx, &info, &bill_id) {
+            return Response::json(403, &json!({"error":"forbidden","message":"只能定位自己名下的订单"}));
+        }
+        "session"
+    } else {
+        if let Err(e) = verify_order_identity(&body, &oc) {
+            let (code, msg) = e
+                .split_once(':')
+                .map(|(c, m)| (c.trim(), m.trim()))
+                .unwrap_or(("identity_mismatch", e.as_str()));
+            return Response::json(422, &json!({"error": code, "message": msg}));
+        }
+        "body"
+    };
+    if oc.sku.is_empty() {
+        return Response::json(
+            422,
+            &json!({"error":"unknown_product","message": format!("订单 {} 的产品型号无法识别", oc.bill_id)}),
+        );
+    }
+    let symptom = pick(&["symptom", "processContent", "process_content", "content"]);
+    let candidates = ctx.appdb.candidates_for_model(&oc.sku);
+    let mut lock = partlock::lock(&candidates, &oc.sku, &symptom);
+    if let Some(obj) = lock.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+        obj.insert(
+            "order".into(),
+            json!({
+                "id": oc.bill_id,
+                "billId": oc.bill_id,
+                "productName": if oc.product_name.is_empty() { partlock::sku_label(&oc.sku).to_string() } else { oc.product_name.clone() },
+                "productNumber": oc.product_number,
+                "sku": oc.sku,
+                "qty": oc.qty,
+                "source": oc.source,
+            }),
+        );
+        obj.insert("customer".into(), order_identity_value(&oc, verified_by));
+        obj.insert("symptom".into(), json!(symptom));
+    }
+    Response::json(200, &lock)
+}
+
 /// 创建售后工单（客户中心 / 订单看板「创建工单」共用）。
 fn create_work_order(req: &Request, ctx: &Ctx) -> Response {
     let Some(info) = current_login(req, ctx) else {
@@ -1941,6 +2299,37 @@ fn create_work_order(req: &Request, ctx: &Ctx) -> Response {
     } else if !bill_id.is_empty() && !bill_exists(ctx, &bill_id) {
         return Response::json(422, &json!({"error":"invalid_request","message": format!("没有订单 {bill_id}")}));
     }
+    let order_ctx = if bill_id.is_empty() {
+        None
+    } else {
+        order_context(ctx, &bill_id)
+    };
+    if !bill_id.is_empty() && order_ctx.is_none() {
+        return Response::json(422, &json!({"error":"invalid_request","message": format!("没有订单 {bill_id}")}));
+    }
+    let mut locked_part = Value::Null;
+    let mut related_parts: Vec<Value> = Vec::new();
+    let mut product_sku = if sku.is_empty() {
+        String::new()
+    } else {
+        partlock::infer_sku(&sku, &sku)
+    };
+    let mut identity = Value::Null;
+    if let Some(oc) = &order_ctx {
+        if !oc.sku.is_empty() {
+            product_sku = oc.sku.clone();
+            let candidates = ctx.appdb.candidates_for_model(&product_sku);
+            let lock = partlock::lock(&candidates, &product_sku, &process_content);
+            locked_part = lock.get("lockedPart").cloned().unwrap_or(Value::Null);
+            related_parts = lock
+                .get("relatedParts")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+        }
+        let verified_by = if info.role == LoginRole::Customer { "session" } else { "order" };
+        identity = order_identity_value(oc, verified_by);
+    }
     let mut note_parts: Vec<String> = Vec::new();
     if !urgency.is_empty() && urgency != "普通" {
         note_parts.push(format!("紧急程度：{urgency}"));
@@ -1948,25 +2337,91 @@ fn create_work_order(req: &Request, ctx: &Ctx) -> Response {
     if !contact.is_empty() || !phone.is_empty() {
         note_parts.push(format!("报修人：{} {}", contact, phone).trim().to_string());
     }
-    if !sku.is_empty() {
-        let name = products()
-            .iter()
-            .find(|p| p.sku.eq_ignore_ascii_case(&sku))
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| sku.clone());
-        note_parts.push(format!("产品：{name}"));
+    if !product_sku.is_empty() {
+        let name = order_ctx
+            .as_ref()
+            .map(|o| o.product_name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| partlock::sku_label(&product_sku).to_string());
+        note_parts.push(format!("产品：{}", if name.is_empty() { product_sku.clone() } else { name }));
+    } else if !sku.is_empty() {
+        note_parts.push(format!("产品：{sku}"));
+    }
+    if let Some(no) = locked_part.get("partNo").and_then(|v| v.as_str()) {
+        let name = locked_part.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        note_parts.push(format!("锁定零件：{no} {name}").trim().to_string());
     }
     if !remark.is_empty() {
         note_parts.push(remark);
     }
     let full_remark: String = note_parts.join("；").chars().take(400).collect();
-    let staff_id = ctx.appdb.first_staff_in_dept("交付").unwrap_or_default();
-    match ctx
-        .appdb
-        .create_work_order(&bill_id, &staff_id, &process_content, &full_remark, "待受理")
-    {
+    let repairer = pick(&["repairer", "assignee"]);
+    let service = if info.role == LoginRole::Customer {
+        String::new()
+    } else {
+        pick(&["service"])
+    };
+    let accepted_by = if info.role == LoginRole::Customer {
+        String::new()
+    } else {
+        info.name.clone()
+    };
+    let staff_id = if !repairer.is_empty() {
+        ctx.appdb
+            .staff_id_by_name(&repairer)
+            .or_else(|| ctx.appdb.first_staff_in_dept("交付"))
+            .unwrap_or_default()
+    } else {
+        ctx.appdb.first_staff_in_dept("交付").unwrap_or_default()
+    };
+    let wait_status = if !repairer.is_empty() { "维修中" } else if !accepted_by.is_empty() { "已受理" } else { "待受理" };
+    let locked_opt = if locked_part.is_null() {
+        None
+    } else {
+        Some(&locked_part)
+    };
+    match ctx.appdb.create_work_order_locked(
+        &bill_id,
+        &staff_id,
+        &process_content,
+        &full_remark,
+        wait_status,
+        &product_sku,
+        locked_opt,
+        &related_parts,
+        &identity,
+        &accepted_by,
+        &repairer,
+        &service,
+    ) {
         Ok(wo) => {
             let id = wo.get("orderId").cloned().unwrap_or(Value::Null);
+            let wo_id = id.as_str().unwrap_or("").to_string();
+            if !bill_id.is_empty() {
+                let actor = if info.role == LoginRole::Customer {
+                    format!("客户 {}", info.customer_name)
+                } else {
+                    info.name.clone()
+                };
+                let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+                let state_order_id = state_order_id_for_bill(store.state(), &bill_id)
+                    .unwrap_or_else(|| bill_id.clone());
+                let mut dirty = false;
+                if ops::mark_aftersales(store.state_mut(), &state_order_id, &wo_id, &actor) {
+                    dirty = true;
+                    let _ = ctx.appdb.update_bill(&bill_id, Some("aftersales"), None, None);
+                }
+                if info.role != LoginRole::Customer
+                    && ops::record_service(store.state_mut(), &state_order_id, &info.name)
+                {
+                    dirty = true;
+                }
+                if dirty {
+                    if let Err(e) = store.persist() {
+                        return Response::json(500, &json!({"error":"persist_failed","message": e}));
+                    }
+                }
+            }
             Response::json(201, &json!({"ok": true, "workOrderId": id, "workOrder": wo}))
         }
         Err(e) => Response::json(
@@ -1974,6 +2429,156 @@ fn create_work_order(req: &Request, ctx: &Ctx) -> Response {
             &json!({"error":"persist_failed","message": format!("工单没有写入：{e}")}),
         ),
     }
+}
+
+/// 售后工单处理：受理（记录接单人）、派工（记录维修人）、完成（记录提供的服务）。
+/// 仅员工 / 管理员可操作；客户只能查看。
+fn update_work_order(id: &str, req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能处理售后工单"}));
+    }
+    let body = match body_or_400(req) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let pick = |keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|k| body.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let action = pick(&["action"]);
+    let repairer = pick(&["repairer", "assignee"]);
+    let service = pick(&["service"]);
+    let note_status = pick(&["status"]);
+    let Some(current) = ctx.appdb.work_order_by_id(id).ok().flatten() else {
+        return Response::json(404, &json!({"error":"work_order_not_found","message": format!("没有工单 {id}")}));
+    };
+    let current_status = current.get("status").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let current_accepted = current.get("acceptedBy").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut accepted_by: Option<String> = None;
+    let mut next_status: Option<String> = None;
+    let mut completed = false;
+    match action.as_str() {
+        "accept" => {
+            if current_status == "已完成" {
+                return Response::json(409, &json!({"error":"invalid_state","message":"工单已完成，不能再受理"}));
+            }
+            if current_accepted.trim().is_empty() {
+                accepted_by = Some(info.name.clone());
+            }
+            if current_status.is_empty() || current_status == "待受理" {
+                next_status = Some(if repairer.is_empty() { "已受理" } else { "维修中" }.into());
+            } else if current_status == "已受理" && !repairer.is_empty() {
+                next_status = Some("维修中".into());
+            }
+        }
+        "assign" => {
+            if current_status == "已完成" {
+                return Response::json(409, &json!({"error":"invalid_state","message":"工单已完成，不能再派工"}));
+            }
+            if repairer.is_empty() {
+                return Response::json(422, &json!({"error":"invalid_request","message":"请选择去维修的人"}));
+            }
+            if current_accepted.trim().is_empty() {
+                accepted_by = Some(info.name.clone());
+            }
+            next_status = Some("维修中".into());
+        }
+        "complete" => {
+            if service.is_empty() {
+                return Response::json(422, &json!({"error":"invalid_request","message":"请填写提供的服务"}));
+            }
+            if current_accepted.trim().is_empty() {
+                accepted_by = Some(info.name.clone());
+            }
+            next_status = Some("已完成".into());
+            completed = true;
+        }
+        _ => {
+            if !note_status.is_empty() {
+                if !["待受理", "已受理", "维修中", "已完成"].contains(&note_status.as_str()) {
+                    return Response::json(
+                        422,
+                        &json!({"error":"invalid_request","message":"status 只能是 待受理 / 已受理 / 维修中 / 已完成"}),
+                    );
+                }
+                next_status = Some(note_status.clone());
+                completed = note_status == "已完成";
+            }
+            if current_accepted.trim().is_empty() {
+                accepted_by = Some(info.name.clone());
+            }
+        }
+    }
+    let final_repairer = if repairer.is_empty() { None } else { Some(repairer.as_str()) };
+    let final_service = if service.is_empty() { None } else { Some(service.as_str()) };
+    let final_accepted = accepted_by.as_deref();
+    let final_status = if completed && next_status.is_none() {
+        Some("已完成")
+    } else {
+        next_status.as_deref()
+    };
+    let updated = match ctx.appdb.update_work_order(
+        id,
+        final_accepted,
+        final_repairer,
+        final_service,
+        final_status,
+        completed,
+    ) {
+        Ok(Some(v)) => v,
+        Ok(None) => {
+            return Response::json(404, &json!({"error":"work_order_not_found","message": format!("没有工单 {id}")}))
+        }
+        Err(e) => {
+            return Response::json(500, &json!({"error":"persist_failed","message": format!("工单更新失败：{e}")}))
+        }
+    };
+    if let Some(bill_id) = updated.get("billId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        let mut store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(state_order_id) = state_order_id_for_bill(store.state(), bill_id) {
+            if ops::record_service(store.state_mut(), &state_order_id, &info.name) {
+                if let Err(e) = store.persist() {
+                    return Response::json(500, &json!({"error":"persist_failed","message": e}));
+                }
+            }
+        }
+    }
+    Response::json(200, &json!({"ok": true, "workOrder": updated}))
+}
+
+/// 员工名录（售后派工选维修人用）：只返回启用中的员工，不含密码等敏感字段。
+fn list_staff(req: &Request, ctx: &Ctx) -> Response {
+    let Some(info) = current_login(req, ctx) else {
+        return Response::json(401, &json!({"error":"unauthorized","message":"请先登录员工账号"}));
+    };
+    if info.role == LoginRole::Customer {
+        return Response::json(403, &json!({"error":"forbidden","message":"客户不能读取员工名录"}));
+    }
+    let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+    let doc = studio.doc();
+    let mut data: Vec<Value> = Vec::new();
+    for agent in &doc.agents {
+        for st in &agent.staff {
+            if !st.enabled || st.name.trim().is_empty() {
+                continue;
+            }
+            data.push(json!({
+                "id": st.id,
+                "name": st.name,
+                "account": st.account,
+                "title": st.title,
+                "deptId": agent.id,
+                "deptName": agent.name,
+            }));
+        }
+    }
+    Response::json(200, &json!({"object":"list","count": data.len(),"data": data}))
 }
 
 fn portal_thread(customer_id: &str, req: &Request, ctx: &Ctx) -> Response {
@@ -4843,7 +5448,45 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
                 }
                 v
             })
-            .collect();
+              .collect();
+        // SQL 账单里没有接单人 / 服务人时，从 state 订单补齐（新单与回填数据都在 state）。
+        {
+            let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+            let state = store.state();
+            for row in data.iter_mut() {
+                let Some(obj) = row.as_object_mut() else { continue };
+                let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                let bill_no = obj.get("billId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if id.is_empty() && bill_no.is_empty() {
+                    continue;
+                }
+                let order = state.orders.iter().find(|o| {
+                    o.id.eq_ignore_ascii_case(&id)
+                        || o.id.eq_ignore_ascii_case(&bill_no)
+                        || appdb::AppDb::bill_no_for_order(o).eq_ignore_ascii_case(&bill_no)
+                        || appdb::AppDb::bill_no_for_order(o).eq_ignore_ascii_case(&id)
+                });
+                let Some(o) = order else { continue };
+                let need_accepted = obj
+                    .get("acceptedBy")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty();
+                let need_served = obj
+                    .get("servedBy")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty();
+                if need_accepted && !o.accepted_by.trim().is_empty() {
+                    obj.insert("acceptedBy".into(), json!(o.accepted_by));
+                }
+                if need_served && !o.served_by.trim().is_empty() {
+                    obj.insert("servedBy".into(), json!(o.served_by));
+                }
+            }
+        }
         // 新建订单先写 state，SQL 账单同步前也要能在客户进度里看到。
         // 账单号和员工订单号不是同一套时，客户仍看到员工正在处理的那张：同一客户、同一产品、同一数量和状态只能对上唯一一张。
         if info.role == LoginRole::Customer {
@@ -4890,6 +5533,12 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
                 obj.insert("qty".into(), json!(o.qty));
                 obj.insert("amount".into(), json!(o.amount));
                 obj.insert("unitPrice".into(), json!(o.unit_price));
+                if !o.accepted_by.trim().is_empty() {
+                    obj.insert("acceptedBy".into(), json!(o.accepted_by));
+                }
+                if !o.served_by.trim().is_empty() {
+                    obj.insert("servedBy".into(), json!(o.served_by));
+                }
                 // 工单按 state 单号（P…）关联：合进这张账单的 workOrders
                 let extra = ctx.appdb.work_orders(&o.id).unwrap_or_default();
                 if !extra.is_empty() {
@@ -4921,7 +5570,7 @@ fn me_orders(req: &Request, ctx: &Ctx) -> Response {
                 let mut v = serde_json::to_value(o).unwrap_or(Value::Null);
                 if let Some(obj) = v.as_object_mut() {
                     let stage = state.flow.iter().find(|s| s.id == o.stage_id).map(|s| s.name.clone()).unwrap_or_default();
-                    let wos = ctx.appdb.work_orders(&id).unwrap_or_default();
+                    let wos = work_orders_for_order(ctx, o);
                     obj.insert("billId".into(), json!(id));
                     obj.insert("stageName".into(), json!(stage));
                     obj.insert("statusLabel".into(), json!(status_label(o.status.as_str())));
@@ -5003,6 +5652,8 @@ fn bill_value(b: &appdb::BillRow, flow: &[(String, String)]) -> Value {
     obj.insert("statusLabel".into(), json!(status_label(status)));
     obj.insert("stageName".into(), json!(stage_name));
     obj.insert("progress".into(), json!(b.progress));
+    obj.insert("acceptedBy".into(), json!(b.accepted_by));
+    obj.insert("servedBy".into(), json!(b.served_by));
     obj.insert("createdAt".into(), json!(b.creation_time));
     obj.insert("dueAt".into(), json!(b.estimated_delivery_time));
     if let Some(actual) = b.actual_delivery_time {
@@ -5908,7 +6559,16 @@ fn public_order(req: &Request, ctx: &Ctx) -> Response {
 /// 零件价格表：GET 列表 / POST 新增（建设台「数据」页与 agent 工具共用）。
 fn parts_api(req: &Request, ctx: &Ctx) -> Response {
     if req.method == "GET" {
-        return Response::json(200, &json!({"ok": true, "parts": ctx.appdb.parts()}));
+        let sku = req.query_param("product").unwrap_or_default();
+        let parts = if sku.trim().is_empty() {
+            ctx.appdb.parts()
+        } else {
+            ctx.appdb.parts_for_model(&partlock::infer_sku(&sku, &sku))
+        };
+        return Response::json(
+            200,
+            &json!({"ok": true, "rule": partlock::numbering_rule(), "parts": parts}),
+        );
     }
     let body = req.json().unwrap_or(Value::Null);
     let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -5922,6 +6582,31 @@ fn parts_api(req: &Request, ctx: &Ctx) -> Response {
         .unwrap_or("")
         .trim()
         .to_string();
+    let mut product = body
+        .get("product")
+        .or_else(|| body.get("sku"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut module = body
+        .get("module")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_uppercase();
+    let seg: Vec<&str> = code.split('-').collect();
+    if seg.len() == 4 && seg[0] == "EGP" {
+        if product.is_empty() {
+            product = match seg[1] {
+                "CMN" => "*".to_string(),
+                m => format!("EGP-{m}"),
+            };
+        }
+        if module.is_empty() {
+            module = seg[2].to_string();
+        }
+    }
     let part = appdb::Part {
         serial_number: code.clone(),
         part_no: code,
@@ -5937,6 +6622,20 @@ fn parts_api(req: &Request, ctx: &Ctx) -> Response {
             .unwrap_or("手工录入")
             .to_string(),
         time: String::new(),
+        product,
+        module,
+        spec: body
+            .get("spec")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        symptoms: body
+            .get("symptoms")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
     };
     match ctx.appdb.add_part(&part) {
         Ok(id) => Response::json(200, &json!({"ok": true, "id": id, "parts": ctx.appdb.parts()})),
@@ -7110,6 +7809,443 @@ mod tests {
         explain_empty_tools(&mut tools);
         assert_eq!(tools[0].body, "查询成功，结果为空。");
         assert_eq!(tools.len(), 1);
+    }
+
+    fn with_customer(mut r: Request, c: &Ctx, token: &str, id: &str, name: &str) -> Request {
+        c.sessions.lock().unwrap().insert(
+            token.to_string(),
+            ma_studio::LoginInfo {
+                role: LoginRole::Customer,
+                name: name.into(),
+                staff_id: String::new(),
+                dept_id: String::new(),
+                dept_name: String::new(),
+                customer_id: id.into(),
+                customer_name: name.into(),
+                must_change_password: false,
+                wizard_done: true,
+            },
+        );
+        r.headers.insert("cookie".into(), format!("ma_sid={token}"));
+        r
+    }
+
+    #[test]
+    fn after_sales_locks_parts_by_customer_info_and_order() {
+        let c = ctx();
+        let locate_body = json!({
+            "billId": "b20261126102000",
+            "symptom": "再生灯常亮，动力发闷，压差偏高"
+        });
+        let as_cust = |r: Request| with_customer(r, &c, "tok-cust01", "c00001", "东岭工程机械");
+        let res = super::route(
+            &as_cust(req("POST", "/api/v1/after-sales/locate", locate_body.clone())),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["matched"], true);
+        assert_eq!(v["lockedPart"]["partNo"], "EGP-BOX-DPF-01");
+        assert_eq!(v["order"]["sku"], "EGP-BOX");
+        assert_eq!(v["customer"]["verifiedBy"], "session");
+        assert_eq!(v["customer"]["account"], "cust01");
+        assert!(v["bom"].as_array().unwrap().iter().all(|p| {
+            let no = p["partNo"].as_str().unwrap_or("");
+            no.starts_with("EGP-BOX-") || no.starts_with("EGP-CMN-")
+        }));
+
+        let other = super::route(
+            &with_customer(
+                req("POST", "/api/v1/after-sales/locate", locate_body.clone()),
+                &c,
+                "tok-cust02",
+                "c00002",
+                "鲁南农机合作社",
+            ),
+            &c,
+        );
+        assert_eq!(other.status, 403);
+
+        let no_id = super::route(
+            &with_owner(req("POST", "/api/v1/after-sales/locate", locate_body.clone()), &c),
+            &c,
+        );
+        assert_eq!(no_id.status, 422);
+        let no_id_v: Value = serde_json::from_slice(&no_id.body).unwrap();
+        assert_eq!(no_id_v["error"], "identity_required");
+
+        let wrong = super::route(
+            &with_owner(
+                req(
+                    "POST",
+                    "/api/v1/after-sales/locate",
+                    json!({"billId":"b20261126102000","account":"cust02","symptom":"再生灯常亮"}),
+                ),
+                &c,
+            ),
+            &c,
+        );
+        assert_eq!(wrong.status, 422);
+        let wrong_v: Value = serde_json::from_slice(&wrong.body).unwrap();
+        assert_eq!(wrong_v["error"], "identity_mismatch");
+
+        let ok_phone = super::route(
+            &with_owner(
+                req(
+                    "POST",
+                    "/api/v1/after-sales/locate",
+                    json!({"billId":"b20261126102000","phone":"13500004471","symptom":"再生灯常亮"}),
+                ),
+                &c,
+            ),
+            &c,
+        );
+        assert_eq!(ok_phone.status, 200);
+        let ok_v: Value = serde_json::from_slice(&ok_phone.body).unwrap();
+        assert_eq!(ok_v["customer"]["verifiedBy"], "body");
+        assert_eq!(ok_v["lockedPart"]["partNo"], "EGP-BOX-DPF-01");
+
+        let created = super::route(
+            &as_cust(req(
+                "POST",
+                "/api/v1/work-orders",
+                json!({
+                    "billId": "b20261008093000",
+                    "sku": "EGP-U",
+                    "processContent": "尿素喷嘴周围有白色结晶",
+                    "contact": "陈经理",
+                    "phone": "13500004471"
+                }),
+            )),
+            &c,
+        );
+        assert_eq!(created.status, 201);
+        let cv: Value = serde_json::from_slice(&created.body).unwrap();
+        assert_eq!(cv["workOrder"]["productSku"], "EGP-INLINE");
+        assert_eq!(cv["workOrder"]["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+        assert_eq!(cv["workOrder"]["identity"]["account"], "cust01");
+        assert!(cv["workOrder"]["remark"]
+            .as_str()
+            .unwrap_or("")
+            .contains("锁定零件：EGP-CMN-NOZ-01"));
+
+        let mine = super::route(&as_cust(req("GET", "/api/v1/me/orders", Value::Null)), &c);
+        assert_eq!(mine.status, 200);
+        let mv: Value = serde_json::from_slice(&mine.body).unwrap();
+        let bill = mv["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                let same = o["id"] == "b20261008093000" || o["id"] == "P20261008002";
+                same && o["workOrders"].as_array().map(|w| !w.is_empty()).unwrap_or(false)
+            })
+            .expect("me/orders 应包含该客户的订单及工单");
+        assert_eq!(bill["status"], "aftersales");
+        assert_eq!(bill["statusLabel"], "售后中");
+        let wos = bill["workOrders"].as_array().unwrap();
+        assert_eq!(wos.len(), 1);
+        assert_eq!(wos[0]["productSku"], "EGP-INLINE");
+        assert_eq!(wos[0]["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+        let parts_api = super::route(
+            &with_owner(req("GET", "/api/v1/studio/parts", Value::Null), &c),
+            &c,
+        );
+        assert_eq!(parts_api.status, 200);
+        let pv: Value = serde_json::from_slice(&parts_api.body).unwrap();
+        assert_eq!(pv["rule"]["format"], "EGP-{MODEL}-{MODULE}-{NN}");
+        assert!(pv["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["partNo"] == "EGP-BOX-DPF-01"));
+    }
+
+    fn with_staff(
+        mut r: Request,
+        c: &Ctx,
+        token: &str,
+        name: &str,
+        staff_id: &str,
+        dept_id: &str,
+        dept_name: &str,
+    ) -> Request {
+        store_session(
+            c,
+            token,
+            LoginInfo {
+                role: LoginRole::Employee,
+                name: name.into(),
+                staff_id: staff_id.into(),
+                dept_id: dept_id.into(),
+                dept_name: dept_name.into(),
+                customer_id: String::new(),
+                customer_name: String::new(),
+                must_change_password: false,
+                wizard_done: true,
+            },
+            true,
+        );
+        r.headers.insert("cookie".into(), format!("ma_sid={token}"));
+        r
+    }
+
+    #[test]
+    fn orders_and_work_orders_record_handlers() {
+        let c = ctx();
+        let cs = |r: Request| with_staff(r, &c, "tok-liqian", "李倩", "s00001cs", "cs", "客服");
+        let tech = |r: Request| with_staff(r, &c, "tok-sungong", "孙工", "s00006tech", "tech", "技术");
+        let cust = |r: Request| with_customer(r, &c, "tok-cust-handler", "c00001", "东岭工程机械");
+
+        // 员工建单：接单人 = 当前登录员工
+        let created = super::route(
+            &cs(req(
+                "POST",
+                "/api/v1/orders",
+                json!({
+                    "customer": "东岭工程机械",
+                    "customer_id": "cust01",
+                    "contact": "陈经理",
+                    "phone": "13500004471",
+                    "sku": "EGP-BOX",
+                    "qty": 2,
+                    "unit_price": 22400,
+                    "scenario": "挖机 8L",
+                    "displacement": "8L",
+                    "source": "workspace"
+                }),
+            )),
+            &c,
+        );
+        assert_eq!(created.status, 201);
+        let ov: Value = serde_json::from_slice(&created.body).unwrap();
+        assert_eq!(ov["acceptedBy"], "李倩");
+        assert_eq!(ov["servedBy"], "李倩");
+        let order_id = ov["id"].as_str().unwrap().to_string();
+
+        // 员工推进：服务人更新，接单人保持不变
+        let adv = super::route(
+            &cs(req(
+                "POST",
+                &format!("/api/v1/orders/{order_id}/advance"),
+                json!({}),
+            )),
+            &c,
+        );
+        assert_eq!(adv.status, 200);
+        let av: Value = serde_json::from_slice(&adv.body).unwrap();
+        assert_eq!(av["order"]["acceptedBy"], "李倩");
+        assert_eq!(av["order"]["servedBy"], "李倩");
+
+        // 客户自助建单：接单人为空，员工首次服务时补上
+        let portal = super::route(
+            &cust(req(
+                "POST",
+                "/api/v1/orders",
+                json!({
+                    "contact": "陈经理",
+                    "phone": "13500004471",
+                    "sku": "EGP-BOX",
+                    "qty": 1,
+                    "unit_price": 22400,
+                    "scenario": "挖机 8L",
+                    "source": "portal"
+                }),
+            )),
+            &c,
+        );
+        assert_eq!(portal.status, 201);
+        let pv: Value = serde_json::from_slice(&portal.body).unwrap();
+        assert_eq!(pv["acceptedBy"], "");
+        assert_eq!(pv["servedBy"], "");
+        let portal_id = pv["id"].as_str().unwrap().to_string();
+        let rec = super::route(
+            &cs(req(
+                "POST",
+                &format!("/api/v1/orders/{portal_id}/status"),
+                json!({"status": "making"}),
+            )),
+            &c,
+        );
+        assert_eq!(rec.status, 200);
+        let rv: Value = serde_json::from_slice(&rec.body).unwrap();
+        assert_eq!(rv["order"]["acceptedBy"], "李倩");
+        assert_eq!(rv["order"]["servedBy"], "李倩");
+
+        // 客户报修：工单待受理、无接单人 / 维修人
+        let wo = super::route(
+            &cust(req(
+                "POST",
+                "/api/v1/work-orders",
+                json!({
+                    "billId": "b20261008093000",
+                    "sku": "EGP-U",
+                    "processContent": "尿素喷嘴周围有白色结晶",
+                    "contact": "陈经理",
+                    "phone": "13500004471"
+                }),
+            )),
+            &c,
+        );
+        assert_eq!(wo.status, 201);
+        let wv: Value = serde_json::from_slice(&wo.body).unwrap();
+        let wo_id = wv["workOrderId"].as_str().unwrap().to_string();
+        assert_eq!(wv["workOrder"]["acceptedBy"], "");
+        assert_eq!(wv["workOrder"]["repairer"], "");
+        assert_eq!(wv["workOrder"]["service"], "");
+        assert_eq!(wv["workOrder"]["status"], "待受理");
+
+        // 客户不能处理工单
+        let denied = super::route(
+            &cust(req(
+                "POST",
+                &format!("/api/v1/work-orders/{wo_id}"),
+                json!({"action": "accept"}),
+            )),
+            &c,
+        );
+        assert_eq!(denied.status, 403);
+
+        // 技术员工受理 → 派工 → 完成并记录提供的服务
+        let accepted = super::route(
+            &tech(req(
+                "POST",
+                &format!("/api/v1/work-orders/{wo_id}"),
+                json!({"action": "accept"}),
+            )),
+            &c,
+        );
+        assert_eq!(accepted.status, 200);
+        let acv: Value = serde_json::from_slice(&accepted.body).unwrap();
+        assert_eq!(acv["workOrder"]["acceptedBy"], "孙工");
+        assert_eq!(acv["workOrder"]["status"], "已受理");
+
+        let assigned = super::route(
+            &tech(req(
+                "POST",
+                &format!("/api/v1/work-orders/{wo_id}"),
+                json!({"action": "assign", "repairer": "周航"}),
+            )),
+            &c,
+        );
+        assert_eq!(assigned.status, 200);
+        let asv: Value = serde_json::from_slice(&assigned.body).unwrap();
+        assert_eq!(asv["workOrder"]["repairer"], "周航");
+        assert_eq!(asv["workOrder"]["acceptedBy"], "孙工");
+        assert_eq!(asv["workOrder"]["status"], "维修中");
+
+        let no_service = super::route(
+            &tech(req(
+                "POST",
+                &format!("/api/v1/work-orders/{wo_id}"),
+                json!({"action": "complete"}),
+            )),
+            &c,
+        );
+        assert_eq!(no_service.status, 422);
+
+        let done = super::route(
+            &tech(req(
+                "POST",
+                &format!("/api/v1/work-orders/{wo_id}"),
+                json!({"action": "complete", "service": "更换尿素喷嘴并清洗结晶"}),
+            )),
+            &c,
+        );
+        assert_eq!(done.status, 200);
+        let dv: Value = serde_json::from_slice(&done.body).unwrap();
+        assert_eq!(dv["workOrder"]["status"], "已完成");
+        assert_eq!(dv["workOrder"]["repairer"], "周航");
+        assert_eq!(dv["workOrder"]["acceptedBy"], "孙工");
+        assert_eq!(dv["workOrder"]["service"], "更换尿素喷嘴并清洗结晶");
+        assert!(!dv["workOrder"]["completionTime"].as_str().unwrap_or("").is_empty());
+        assert_eq!(dv["workOrder"]["lockedPart"]["partNo"], "EGP-CMN-NOZ-01");
+
+        // 订单看板返回的售后工单带受理人 / 维修人 / 服务内容
+        let mut list_req = req("GET", "/api/v1/orders", Value::Null);
+        list_req.query = "scope=all".into();
+        let list = super::route(&cs(list_req), &c);
+        assert_eq!(list.status, 200);
+        let lv: Value = serde_json::from_slice(&list.body).unwrap();
+        let found = lv["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|o| {
+                o["workOrders"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .find(|w| w["orderId"] == wo_id.as_str())
+            .expect("订单列表应带售后工单");
+        assert_eq!(found["acceptedBy"], "孙工");
+        assert_eq!(found["repairer"], "周航");
+        assert_eq!(found["service"], "更换尿素喷嘴并清洗结晶");
+
+        // 单个订单详情与列表一致，也带售后工单
+        let detail = super::route(
+            &with_owner(req("GET", "/api/v1/orders/P20261008002", Value::Null), &c),
+            &c,
+        );
+        assert_eq!(detail.status, 200);
+        let dv2: Value = serde_json::from_slice(&detail.body).unwrap();
+        let dw = dv2["workOrders"]
+            .as_array()
+            .and_then(|a| a.iter().find(|w| w["orderId"] == wo_id.as_str()))
+            .expect("订单详情应带售后工单");
+        assert_eq!(dw["acceptedBy"], "孙工");
+        assert_eq!(dw["repairer"], "周航");
+        assert_eq!(dw["service"], "更换尿素喷嘴并清洗结晶");
+
+        // 客户中心也看到处理人信息
+        let mine = super::route(&cust(req("GET", "/api/v1/me/orders", Value::Null)), &c);
+        let mv: Value = serde_json::from_slice(&mine.body).unwrap();
+        let bill = mv["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| {
+                (o["id"] == "b20261008093000" || o["id"] == "P20261008002")
+                    && o["workOrders"].as_array().map(|w| !w.is_empty()).unwrap_or(false)
+            })
+            .expect("客户订单应带工单");
+        let cw = &bill["workOrders"].as_array().unwrap()[0];
+        assert_eq!(cw["acceptedBy"], "孙工");
+        assert_eq!(cw["repairer"], "周航");
+        assert_eq!(cw["service"], "更换尿素喷嘴并清洗结晶");
+        assert_eq!(bill["acceptedBy"], "孙工");
+
+        // 员工创建工单时可直接写接单人、维修人与服务内容
+        let direct = super::route(
+            &tech(req(
+                "POST",
+                "/api/v1/work-orders",
+                json!({
+                    "billId": "b20261008093000",
+                    "sku": "EGP-U",
+                    "processContent": "压差偏高",
+                    "repairer": "周航",
+                    "service": "清灰"
+                }),
+            )),
+            &c,
+        );
+        assert_eq!(direct.status, 201);
+        let drv: Value = serde_json::from_slice(&direct.body).unwrap();
+        assert_eq!(drv["workOrder"]["acceptedBy"], "孙工");
+        assert_eq!(drv["workOrder"]["repairer"], "周航");
+        assert_eq!(drv["workOrder"]["service"], "清灰");
+        assert_eq!(drv["workOrder"]["status"], "维修中");
+
+        // 员工名录供派工选择；客户不可读
+        let staff = super::route(&tech(req("GET", "/api/v1/staff", Value::Null)), &c);
+        assert_eq!(staff.status, 200);
+        let sv: Value = serde_json::from_slice(&staff.body).unwrap();
+        assert!(sv["data"].as_array().unwrap().iter().any(|s| s["name"] == "周航"));
+        assert!(sv["data"].as_array().unwrap().iter().all(|s| s.get("passwordHash").is_none()));
+        let staff_denied = super::route(&cust(req("GET", "/api/v1/staff", Value::Null)), &c);
+        assert_eq!(staff_denied.status, 403);
     }
 
 }

@@ -1,15 +1,17 @@
 import { state, auth, flow, people } from '../lib/store';
 import { STATUSES, dateTime, shortDate, timeAgo, statusMeta } from '../data/types';
-import type { Approval, Order, OrderStatus } from '../data/types';
+import type { Approval, Order, WorkOrder } from '../data/types';
 import { kernelApi as api } from '../lib/api';
 import { qs, qsa, toast, statusPill, esc, debounce } from '../lib/ui';
 
 const s = state.load();
 const session = auth.get();
 type KernelEvent = { from: string; to: string; topic: string; summary: string; at: number; orderId?: string };
+type StaffItem = { id: string; name: string; deptId: string; deptName: string; title?: string };
 let orders: Order[] = [];
 let approvals: Approval[] = [];
 let kernelEvents: KernelEvent[] = [];
+let staff: StaffItem[] = [];
 let query = '';
 let owner = '';
 let currentId: string | null = null;
@@ -113,9 +115,65 @@ function pipe(order: Order) {
     .join('');
 }
 
+function repairerOptions(w: WorkOrder) {
+  const names = new Set<string>();
+  for (const st of staff) {
+    if (st.name) names.add(st.name);
+  }
+  if (w.repairer) names.add(w.repairer);
+  const list = [...names];
+  if (!list.length) return `<option value="">暂无员工可选</option>`;
+  return (
+    `<option value="">选择维修人</option>` +
+    list
+      .map(
+        (name) =>
+          `<option value="${esc(name)}"${name === w.repairer ? ' selected' : ''}>${esc(name)}</option>`
+      )
+      .join('')
+  );
+}
+
+function workOrderActions(w: WorkOrder) {
+  if (w.status === '已完成') return '';
+  const woId = esc(w.orderId);
+  return `<div class="wo-actions" data-wo-box="${woId}" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;padding:8px;background:#fafbf7;border-radius:8px">
+    <select data-wo-repairer style="padding:4px 6px;border:1px solid #dfe3d8;border-radius:6px;font-size:12px">${repairerOptions(w)}</select>
+    <input data-wo-service value="${esc(w.service || '')}" placeholder="提供的服务，例如：清灰、更换 DPF 滤芯" style="flex:1;min-width:160px;padding:4px 6px;border:1px solid #dfe3d8;border-radius:6px;font-size:12px" />
+    ${w.acceptedBy ? '' : `<button class="btn ghost small" type="button" data-wo-action="accept" data-wo-id="${woId}">受理</button>`}
+    <button class="btn ghost small" type="button" data-wo-action="assign" data-wo-id="${woId}">派工维修</button>
+    <button class="btn primary small" type="button" data-wo-action="complete" data-wo-id="${woId}">完成维修</button>
+  </div>`;
+}
+
 function detailHtml(o: Order) {
   const pending = approvals.find((a) => a.orderId === o.id && a.status === 'pending');
   const a2a = kernelEvents.filter((e) => e.orderId === o.id).slice(0, 4);
+  const wos: WorkOrder[] = o.workOrders || [];
+  const canWork = !session?.deptId || session.deptId === 'delivery' || session.deptId === 'tech';
+  const workOrders = wos.length
+    ? wos
+        .map((w) => {
+          const lp = w.lockedPart || null;
+          const related = (w.relatedParts || [])
+            .map((p) => `<span class="mono">${esc(String(p.partNo || ''))}</span> ${esc(String(p.name || ''))}`)
+            .join('、');
+          return `<div style="padding:8px 0;border-top:1px solid #f0f2ec">
+            <b>${esc(String(w.status || '待受理'))}</b> <span class="mono small faint">${esc(String(w.orderId || ''))}</span>
+            <div class="small" style="margin-top:4px">接单人：<b>${esc(w.acceptedBy || '待接单')}</b> · 维修人：<b>${esc(w.repairer || '未派工')}</b></div>
+            <p class="small" style="margin:4px 0 0">故障现象：${esc(String(w.processContent || ''))}</p>
+            <div class="small" style="margin-top:2px">提供的服务：${w.service ? esc(w.service) : '<span class="faint">待记录</span>'}</div>
+            ${
+              lp && lp.partNo
+                ? `<div class="small" style="margin-top:4px">锁定零件：<span class="mono">${esc(String(lp.partNo))}</span> ${esc(String(lp.name || ''))}</div>`
+                : `<div class="small faint" style="margin-top:4px">未锁定具体零件，待交付人工判定</div>`
+            }
+            ${related ? `<div class="small faint" style="margin-top:2px">相关候选：${related}</div>` : ''}
+            ${canWork ? workOrderActions(w) : ''}
+          </div>`;
+        })
+        .join('')
+    : `<div class="small faint">暂无售后工单</div>`;
   const docs = (o.docs || []).length
     ? o.docs
         .map(
@@ -146,12 +204,15 @@ function detailHtml(o: Order) {
 
   const stage = flow.stage(s, o.stageId);
   const canOperate = !session?.deptId || (stage?.owner ?? o.owner) === session.deptId;
+  const isLast = !flow.next(s, o.stageId);
+  const canReceive = canOperate && isLast && o.status === 'ready';
+  const autoNote = isLast
+    ? (o.status === 'done' ? '物流已收货，订单已交付完成' : o.status === 'aftersales' ? '订单售后中，由交付部门跟进' : '物流显示已收货后，由交付确认完成交付')
+    : '订单状态随部门流程自动更新';
   const actions = canOperate
-    ? `<button class="btn primary" type="button" data-advance ${o.status === 'done' ? 'disabled' : ''}>推进到下一环节</button>
-    <select class="select" data-status-select aria-label="更新订单状态">
-      ${STATUSES.map((x) => `<option value="${x.id}" ${x.id === o.status ? 'selected' : ''}>${x.name}</option>`).join('')}
-    </select>
-    <button class="btn" type="button" data-status-apply>更新状态</button>`
+    ? `${!isLast ? `<button class="btn primary" type="button" data-advance ${o.status === 'done' ? 'disabled' : ''}>推进到下一环节</button>` : ''}
+    ${canReceive ? `<button class="btn primary" type="button" data-received>确认已收货</button>` : ''}
+    <span class="small faint">${autoNote}</span>`
     : `<span class="small faint">当前环节由${esc(people.agent(s, stage?.owner ?? o.owner).short)}处理，仅可查看</span>`;
 
   return `<div class="drawer-head">
@@ -190,10 +251,16 @@ function detailHtml(o: Order) {
         <dt>数量</dt><dd>${o.qty} 套</dd>
         <dt>工况</dt><dd>${esc(o.scenario)}</dd>
         <dt>排量</dt><dd>${esc(o.displacement)}</dd>
+        <dt>接单人</dt><dd>${esc(o.acceptedBy || '待接单')}</dd>
+        <dt>服务人</dt><dd>${esc(o.servedBy || '—')}</dd>
         <dt>建单</dt><dd>${dateTime(o.createdAt)}</dd>
         <dt>付款</dt><dd>${o.paidAt ? dateTime(o.paidAt) + ' 到账' : '未到账'}</dd>
       </dl>
       ${o.risk ? `<div class="small" style="margin-top:10px;color:var(--amber)">风险：${esc(o.risk)}</div>` : ''}
+    </div>
+    <div class="d-sec">
+      <h4>售后工单</h4>
+      ${workOrders}
     </div>
     <div class="d-sec">
       <h4>最近交接</h4>
@@ -223,14 +290,16 @@ function detailHtml(o: Order) {
 }
 
 async function refresh() {
-  const [orderList, approvalList, stateBody] = await Promise.all([
+  const [orderList, approvalList, stateBody, staffList] = await Promise.all([
     api<{ data: Order[] }>('/orders?scope=all'),
     api<{ data: Approval[]; recent?: Approval[] }>('/approvals').catch(() => ({ data: [] })),
     api<{ events?: KernelEvent[] }>('/state').catch(() => ({ events: [] })),
+    api<{ data: StaffItem[] }>('/staff').catch(() => ({ data: [] })),
   ]);
   orders = orderList.data || [];
   approvals = approvalList.data || [];
   kernelEvents = stateBody.events || [];
+  staff = staffList.data || [];
   if (badgeEl) {
     badgeEl.textContent = String(approvals.length);
     badgeEl.hidden = approvals.length === 0;
@@ -260,20 +329,56 @@ function openDrawer(id: string) {
       toast((e as Error).message, 'bad');
     }
   });
-  drawer.querySelector('[data-status-apply]')?.addEventListener('click', async () => {
-    const sel = drawer!.querySelector<HTMLSelectElement>('[data-status-select]');
-    if (!sel) return;
+  drawer.querySelector('[data-received]')?.addEventListener('click', async () => {
     try {
-      await api(`/orders/${encodeURIComponent(id)}/status`, {
+      await api(`/orders/${encodeURIComponent(id)}/received`, {
         method: 'POST',
-        body: JSON.stringify({ status: sel.value, by: session?.name ?? '员工' }),
+        body: JSON.stringify({ by: session?.name ?? '交付' }),
       });
       await refresh();
       openDrawer(id);
-      toast(`状态已更新为「${statusMeta(sel.value as OrderStatus).name}」`);
+      toast('物流显示已收货，订单已转为「完成交付」');
     } catch (e) {
       toast((e as Error).message, 'bad');
     }
+  });
+  drawer.querySelectorAll<HTMLElement>('[data-wo-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.woAction || '';
+      const woId = btn.dataset.woId || '';
+      const box = btn.closest<HTMLElement>('[data-wo-box]');
+      const repairer = box?.querySelector<HTMLSelectElement>('[data-wo-repairer]')?.value.trim() || '';
+      const service = box?.querySelector<HTMLInputElement>('[data-wo-service]')?.value.trim() || '';
+      if (action === 'assign' && !repairer) {
+        toast('请选择去维修的人', 'warn');
+        return;
+      }
+      if (action === 'complete' && !service) {
+        toast('请填写提供的服务', 'warn');
+        return;
+      }
+      const payload: Record<string, string> = { action };
+      if (action === 'assign' && repairer) payload.repairer = repairer;
+      if (action === 'complete' && repairer) payload.repairer = repairer;
+      if (service) payload.service = service;
+      try {
+        await api(`/work-orders/${encodeURIComponent(woId)}`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await refresh();
+        openDrawer(id);
+        toast(
+          action === 'accept'
+            ? `已受理工单 ${woId}`
+            : action === 'assign'
+              ? `已派工给 ${repairer}`
+              : `工单 ${woId} 已完成，已记录提供的服务`
+        );
+      } catch (e) {
+        toast((e as Error).message, 'bad');
+      }
+    });
   });
 }
 

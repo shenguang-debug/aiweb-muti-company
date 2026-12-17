@@ -154,7 +154,7 @@ import { renderMarkdown } from "../../lib/markdown";
       return folderOrders.flatMap((o) =>
         (o.workOrders || []).map(
           (w) =>
-            `<button class="file-row" type="button" data-order="${esc(o.id || "")}"><b>${esc(o.id || "")} ${esc(o.productName || "")}</b><span>${esc(w.status || "")}${w.processContent || w.remark ? " · " + esc(String(w.processContent || w.remark).slice(0, 40)) : ""}</span><span class="go">查看订单进度 →</span></button>`
+            `<button class="file-row" type="button" data-order="${esc(o.id || "")}"><b>${esc(o.id || "")} ${esc(o.productName || "")}</b><span>${esc(w.status || "")}${w.processContent || w.remark ? " · " + esc(String(w.processContent || w.remark).slice(0, 40)) : ""}${w.acceptedBy ? " · 接单人 " + esc(w.acceptedBy) : ""}${w.repairer ? " · 维修人 " + esc(w.repairer) : ""}</span><span class="go">查看订单进度 →</span></button>`
         )
       );
     }
@@ -216,7 +216,7 @@ import { renderMarkdown } from "../../lib/markdown";
         <div class="top"><b>${esc(o.productName || "")}</b><span class="status ${o.status === "done" ? "done" : o.risk ? "warn" : ""}">${esc(o.statusLabel || o.status)}</span></div>
         <div class="sub">${esc(o.id)} · ${o.qty} 套 · ${money(o.amount)} · 定金 ${money(o.deposit || 0)} · 尾款 ${money(o.balance != null ? o.balance : Math.max(0, Number(o.amount || 0) - Number(o.deposit || 0)))}</div>
         <div class="bar"><i style="width:${Math.max(2, Math.min(100, Number(o.progress) || 0))}%"></i></div>
-        <div class="sub">${esc(o.stageName || "")} · 进度 ${o.progress}% · 交期 ${day(o.dueAt)}</div>
+        <div class="sub">${esc(o.stageName || "")} · 进度 ${o.progress}% · 交期 ${day(o.dueAt)}${o.acceptedBy ? ` · 接单人 ${esc(o.acceptedBy)}` : ""}${o.servedBy ? ` · 服务人 ${esc(o.servedBy)}` : ""}</div>
         ${
           (o.events || []).length
             ? `<details><summary>看进度记录</summary><ul class="events">${o.events.map((e) => `<li>${day(e.at)} ${esc(e.title)}</li>`).join("")}</ul></details>`
@@ -225,7 +225,18 @@ import { renderMarkdown } from "../../lib/markdown";
         ${
           (o.workOrders || []).length
             ? `<details><summary>售后工单 ${o.workOrders.length}</summary><ul class="events">${o.workOrders
-                .map((w) => `<li>${esc(w.status)} · ${esc(w.processContent || w.remark || "")}</li>`)
+                .map((w) => {
+                  const lock = w.lockedPart && w.lockedPart.partNo
+                    ? `<br><span class="small muted">锁定零件：<span class="mono">${esc(w.lockedPart.partNo)}</span> ${esc(w.lockedPart.name || "")}</span>`
+                    : "";
+                  const handlers = [
+                    w.acceptedBy ? `接单人：${esc(w.acceptedBy)}` : "",
+                    w.repairer ? `维修人：${esc(w.repairer)}` : "",
+                    w.service ? `提供的服务：${esc(w.service)}` : "",
+                  ].filter(Boolean);
+                  const who = handlers.length ? `<br><span class="small muted">${handlers.join(" · ")}</span>` : "";
+                  return `<li>${esc(w.status)} · ${esc(w.processContent || w.remark || "")}${lock}${who}</li>`;
+                })
                 .join("")}</ul></details>`
             : ""
         }
@@ -712,6 +723,45 @@ import { renderMarkdown } from "../../lib/markdown";
     if (selectedId) sel.value = selectedId;
   }
 
+  let lockSeq = 0;
+  let lockTimer = 0;
+
+  async function refreshLockPreview() {
+    const hint = $("wo-lock-hint");
+    if (!hint) return;
+    const billId = $("wo-bill").value;
+    if (!billId) {
+      hint.hidden = true;
+      return;
+    }
+    const seq = ++lockSeq;
+    try {
+      const data = await post("/api/v1/after-sales/locate", {
+        billId,
+        symptom: $("wo-symptom").value.trim(),
+      });
+      if (seq !== lockSeq) return;
+      const order = data.order || {};
+      const p = data.lockedPart;
+      hint.hidden = false;
+      hint.textContent = p
+        ? `订单 ${order.id || billId} · ${order.productName || ""}（${order.sku || ""}）→ 将锁定零件 ${p.partNo} ${p.name || ""}`
+        : `订单 ${order.id || billId} · ${order.productName || ""}（${order.sku || ""}）· 填写故障现象后按订单 BOM 自动锁定零件`;
+    } catch (_) {
+      if (seq !== lockSeq) return;
+      hint.hidden = false;
+      hint.textContent = "选择订单后按故障现象自动锁定零件；无法匹配时由交付人工确认。";
+    }
+  }
+
+  function scheduleLockPreview() {
+    clearTimeout(lockTimer);
+    lockTimer = setTimeout(() => void refreshLockPreview(), 260);
+  }
+
+  $("wo-bill").addEventListener("change", () => void refreshLockPreview());
+  $("wo-symptom").addEventListener("input", scheduleLockPreview);
+
   async function openWorkForm(prefill, fromDemand) {
     const mask = $("wo-mask");
     mask.hidden = false;
@@ -745,12 +795,16 @@ import { renderMarkdown } from "../../lib/markdown";
       if (extra) $("wo-note").value = extra;
       const need = (draft.missing || []).includes("关联订单") && folderOrders.length ? ["wo-bill"] : [];
       highlightMissing($("wo-form"), need);
+      void refreshLockPreview();
       (draft.symptom ? $("wo-contact") : $("wo-symptom")).focus();
     } catch (_) {}
   }
 
   function closeWorkForm() {
     $("wo-mask").hidden = true;
+    lockSeq += 1;
+    const hint = $("wo-lock-hint");
+    if (hint) hint.hidden = true;
   }
 
   $("wo-close").addEventListener("click", closeWorkForm);
@@ -796,18 +850,20 @@ import { renderMarkdown } from "../../lib/markdown";
       });
       const woId = String(data.workOrderId || (data.workOrder && data.workOrder.orderId) || "");
       if (!woId) throw new Error("服务端没有返回工单号");
+      const locked = data.workOrder && data.workOrder.lockedPart;
+      const lockText = locked && locked.partNo ? `，锁定零件 ${locked.partNo} ${locked.name || ""}` : "";
       closeWorkForm();
       $("wo-form").reset();
       $("wo-hint").hidden = true;
       highlightMissing($("wo-form"), []);
-      toast(`工单 ${woId} 已提交，交付同事会联系确认`);
+      toast(`工单 ${woId} 已提交${lockText}，交付同事会联系确认`);
       await loadOrders();
       const order = billId ? folderOrders.find((o) => (o.id || "") === billId) : null;
       const productName = (order && order.productName) || product.name;
       const atts = billId
-        ? [{ id: billId, name: productName, kind: "order", detail: `售后工单 ${woId} · 待受理` }]
+        ? [{ id: billId, name: productName, kind: "order", detail: `售后工单 ${woId} · 待受理${locked && locked.partNo ? " · 锁定 " + locked.partNo : ""}` }]
         : [];
-      await send(`工单跟进：已提交工单 ${woId}${billId ? "（订单 " + billId + "）" : ""}，${productName}，现象：${symptom.slice(0, 60)}。`, atts);
+      await send(`工单跟进：已提交工单 ${woId}${billId ? "（订单 " + billId + "）" : ""}，${productName}，现象：${symptom.slice(0, 60)}${lockText}。`, atts);
     } catch (e) {
       fail(e.message);
     } finally {

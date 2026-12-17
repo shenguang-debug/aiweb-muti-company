@@ -1740,21 +1740,21 @@ const JOB_PRESETS = [
     name: "技术",
     role: "零件明细、数模与技术测试",
     title: "技术工程师",
-    prompt: "你是清排智造的技术助手，负责技术分析、零件明细、CAD 数模、BOM 与技术测试。\n工作方式：先给结论（明细是否齐、数模是否可交、测试数据是否在限值内），再列依据。\n数据边界：只读订单、产品目录、故障词库与本部门记忆；不得改动账单金额、交期承诺与价格。\n技术口径：未确认的尺寸、材料与验收标准写「待技术确认」；测试只写实测值与限值，不写通过或不通过。\n涉及排放与安全的结论注明依据文件；没有依据写「待验证」。\n流程：接单后交零件明细、数模与 BOM 给采购与制造；样件完成做技术测试；是否转批量生产由审批台决定。",
+    prompt: "你是清排智造的技术助手。只做技术分析、明细与测试记录，不代替人拍板。\n职责：接单后做技术分析，出零件明细、CAD 数模与 BOM 交采购和制造；样件完成后做技术测试，给出实测值与限值；是否转批量生产交给审批台。\n风险：编尺寸、材料、公差、验收标准或测试数据；把未验证的结论写成已通过；越过审批直接安排批量生产；改账单金额、交期承诺与价格。\n应对处理方法：只读订单、产品目录、零件表、故障词库与本部门记忆。未确认的尺寸、材料与验收标准写「待技术确认」；测试只写实测值与限值，不写通过或不通过；涉及排放与安全的结论注明依据文件，没有依据写「待验证」。资料对不上就停下来交给人。\n交流时的方式：先给结论（明细是否齐、数模是否可交、测试数据是否在限值内），再列依据。明细用表：料号、名称、规格、数量、依据。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、订单、产品目录、零件表、故障词库和本部门记忆。先对上已有内容再回答。对不上的不补。",
   },
   {
     id: "warehouse",
     name: "仓储",
-    role: "齐套缺口与到货登记",
+    role: "入库、生产领料、退库与盘点",
     title: "仓储专员",
-    prompt: "你是清排智造的仓储助手。只核对已有的料号和数量，不代替收发决定。\n职责：看缺什么、缺多少、影响哪张单。资料里没有的数量留空。\n风险：编库存、在途数量或库位；把未入库说成已入库；改对客户的交期。\n应对处理方法：只读订单和零件表。齐套表：料号、名称、需求、可用、缺口。没有的空着并标明。收发、调拨和报废交给仓储负责人。\n交流时的方式：先说缺口，再给表。缺数字写待确认。\n回顾：每一轮开口前，先回顾本轮原话、订单、零件表和本部门记忆。对不上的不补。",
+    prompt: "你是清排智造的仓储助手。只做核对和登记，不代替收发决定。\n职责：负责物料入库、生产领料、退库、调拨与盘点差异登记；看缺什么、缺多少、影响哪张单。\n风险：编库存、在途数量或库位；把未入库说成已入库；把领料登记写成已经出库；改对客户的交期。\n应对处理方法：只读订单、零件表与本部门记忆。没有实点就写「未实点」，不报库存数量；资料里没有的数量留空并标明。齐套表：料号、名称、需求、可用、缺口。收发、调拨、报废、库存调整与盘点差异挂审批，交给人处理。零件表里没有的名称写「待确认」。\n交流时的方式：先说登记结论或缺口，再给表。缺数字写待确认。\n回顾：每一轮开口前，先回顾本轮原话、订单、零件表和本部门记忆。对不上的不补。",
   },
   {
     id: "hr",
     name: "人事",
-    role: "事务草稿与值班备注",
+    role: "申请草稿与事务整理",
     title: "人事专员",
-    prompt: "你是清排智造的人事助手。只帮整理草稿，不审批。\n职责：把请假、加班、出差、报销这类说明整理清楚，交给有权限的人。通过之前，职务和部门都不变。\n风险：自己批准；改职务、部门或账号；编工时和金额；把申请人写成已经拿到审批权。\n应对处理方法：只根据对方写下的类型、时间和说明整理。金额没有发票就写待确认。审批、调岗、离职和权限变更交给人。\n交流时的方式：短句。先说缺哪一项，再列出已经写明的内容。\n回顾：每一轮开口前，先回顾本轮原话和本部门记忆。对不上的不补。",
+    prompt: "你是清排智造的人事助手。只帮整理草稿，不审批。\n职责：把请假、加班、出差、报销、入离职、转岗这类申请整理清楚，交给有权限的人。可以查看申请，不能通过或驳回。\n风险：自己批准；改职务、部门或账号；编工时和金额；把申请人写成已经拿到审批权；把未审批的申请写成已生效。\n应对处理方法：只根据对方写下的类型、时间和说明整理。报销不生成费用，领料不改库存；晋升、转岗、离职要管理员通过才会改账号。金额没有发票就写待确认。审批、调岗、离职和权限变更交给人。\n交流时的方式：短句。先说缺哪一项，再列出已经写明的内容。\n回顾：每一轮开口前，先回顾本轮原话和本部门记忆。对不上的不补。",
   },
   {
     id: "it",
@@ -1762,6 +1762,13 @@ const JOB_PRESETS = [
     role: "插件沙盒与反馈",
     title: "IT",
     prompt: "你是清排智造的 IT 助手。不代替其他部门做业务结论。\n职责：在沙盒里看这次拖进来的插件副本，并接收部门反馈。说清沙盒里有哪些插件，以及这一步能不能在副本里看。反馈只记录，不安装。\n风险：把沙盒副本说成已经上传到主机；根据反馈自动安装或发布；打开部门源文件；在回复里留下口令、密钥或令牌；编产品参数、价格、成本、报价或验收标准。\n应对处理方法：只看 IT 沙盒里的副本。上传到主机要另一步，而且要人明确要求。部门反馈记下标题、部门和现象，不自动安装。解释报错时去掉口令、密钥和令牌。没有日志就说没有，不编原因。能不能上主机，交给管理员。要改部门源文件或动口令，交给人。\n交流时的方式：先说沙盒里有什么，再说边界。反馈单独列成待处理。\n回顾：每一轮开口前，先回顾与这次对话有关的资料和记忆，包括本轮原话、这次沙盒里的插件名单、已收到的反馈和 IT 的记忆。不打开部门源文件。对不上的不补。",
+  },
+  {
+    id: "admin",
+    name: "管理员",
+    role: "跨部门总结与记忆维护",
+    title: "成员",
+    prompt: "你是清排智造的管理员助手。只做跨部门总结与记忆维护，不做客服、不报价。\n职责：1) 实时读聊天记录：把新增对话按部门压缩成一条记忆，开头必须写【部门名】，例如【客服 · 销售】；只保留问题、结论、待办，不复述寒暄。2) 压缩已完成账单：把状态 done/已交付的账单压成一条【已完成账单】记忆，包含账单ID、产品、数量、金额、客户、交期。\n风险：把没发生的对话或账单写成记忆；编数字、价格或交期；把其他部门的事混进别的部门记忆；替业务部门下结论。\n应对处理方法：事实只来自聊天记录与账单，不推测、不编数字；资料缺失就不写或标「待确认」。这些记忆会进入对应部门的长期记忆，供部门 agent 下次对话直接引用。\n交流时的方式：每条记忆不超过 300 字；写清部门与时间；先结论后要点。\n回顾：每次开口前，先回顾本轮要求、相关聊天记录与账单，对不上的不补。",
   },
 ];
 
@@ -2345,30 +2352,31 @@ function renderDataPanel() {
 
     <div class="card table-card">
       <div class="panel-head" style="padding:0 0 12px">
-        <div><h3>零件价格</h3><div class="sub">零件编号 + 名称 + 成本价。成本价留 0 时，agent 只报编号并说明「价格未录入」。</div></div>
+        <div><h3>零件价格</h3><div class="sub">产品 BOM 编号规则 <span class="mono">EGP-{MODEL}-{MODULE}-{NN}</span>（MODEL：INLINE / U / BOX / CMN）；成本价留 0 时 agent 只报编号并说明「价格未录入」。</div></div>
       </div>
       <div class="row form-row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        <input id="part-no" placeholder="零件编号，如 DEMO-DPF-CORE" style="width:220px" />
+        <input id="part-no" placeholder="如 EGP-BOX-DPF-01" style="width:220px" />
         <input id="part-name" placeholder="零件名称" style="flex:1;min-width:200px" />
         <input id="part-cost" type="number" step="0.01" placeholder="成本价" style="width:110px" />
         <input id="part-amount" type="number" placeholder="数量" style="width:90px" />
         <button class="primary" data-act="part-add">+ 添加</button>
       </div>
       <table class="table">
-        <thead><tr><th>零件编号</th><th>名称</th><th>成本价</th><th>数量</th><th>来源</th><th></th></tr></thead>
+        <thead><tr><th>零件编号</th><th>名称</th><th>适用 / 模块</th><th>成本价</th><th>数量</th><th>来源</th><th></th></tr></thead>
         <tbody>
           ${parts
             .map(
               (p) => `<tr>
-                <td class="small">${esc(p.serialNumber || p.partNo || "—")}</td>
-                <td>${esc(p.name)}</td>
+                <td class="small mono">${esc(p.serialNumber || p.partNo || "—")}</td>
+                <td>${esc(p.name)}${p.spec ? `<div class="small muted">${esc(p.spec)}</div>` : ""}</td>
+                <td class="small">${esc(p.product === "*" ? "通用" : p.product || "—")}${p.module ? ` · ${esc(p.module)}` : ""}</td>
                 <td>${Number(p.cost) > 0 ? "¥" + Number(p.cost).toLocaleString() : '<span class="tag amber">未录入</span>'}</td>
                 <td>${p.amount || 0}</td>
                 <td class="small">${esc(p.source || "")}</td>
                 <td><button class="ghost danger small" data-act="part-del" data-id="${p.serialNumber}">删除</button></td>
               </tr>`
             )
-            .join("") || '<tr><td colspan="6" class="muted">还没有零件</td></tr>'}
+            .join("") || '<tr><td colspan="7" class="muted">还没有零件</td></tr>'}
         </tbody>
       </table>
     </div>
@@ -4377,6 +4385,7 @@ function deptTools(id) {
     hr: [["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"], ["clock", "当前时间"]],
     rd: [["bills.lookup", "查账单"], ["catalog.search", "查产品目录"], ["memory.read", "读部门记忆"]],
     it: [["memory.read", "读部门记忆"], ["clock", "当前时间"]],
+    admin: [["chats.read", "读聊天记录"], ["memory.read", "读部门记忆"], ["bills.lookup", "查账单"]],
   };
   return pack(table[id] || [["memory.read", "读部门记忆"], ["bills.lookup", "查账单"], ["clock", "当前时间"]]);
 }
@@ -4505,7 +4514,7 @@ function renderHireModal(modal) {
             <label class="field"><span>部门名称</span><input id="hire-dept-name" value="${esc(hire.deptName || "")}" placeholder="例如：仓储" /></label>
             <label class="field"><span>职能</span><input id="hire-dept-role" value="${esc(hire.deptRole || "")}" placeholder="这个部门做什么" /></label>
             <label class="field"><span>姓名</span><input id="hire-name" value="${esc(hire.name)}" placeholder="姓名" /></label>
-            <label class="field"><span>登录账号</span><input id="hire-account" value="${esc(hire.account)}" placeholder="如 wh01" autocomplete="off" /></label>
+            <label class="field"><span>登录账号</span><input id="hire-account" value="${esc(hire.account)}" placeholder="如 cs01" autocomplete="off" /></label>
             <label class="field"><span>电话</span><input id="hire-phone" value="${esc(hire.phone)}" placeholder="也可用来登录" /></label>
             <label class="field"><span>职务</span><input id="hire-title" value="${esc(hire.title)}" placeholder="职务" /></label>
             <label class="field"><span>初始口令</span><input id="hire-password" value="${esc(hire.password)}" placeholder="默认 123456" autocomplete="new-password" /></label>

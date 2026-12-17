@@ -85,8 +85,8 @@ mod tests {
         let s = fresh();
         let c = counts(&s);
         assert_eq!(c.total(), 8);
-        assert_eq!(c.unpaid, 2);
-        assert_eq!(c.making, 2);
+        assert_eq!(c.unpaid, 1);
+        assert_eq!(c.making, 3);
         assert_eq!(c.ready, 1);
         assert_eq!(c.aftersales, 1);
         assert_eq!(c.done, 2);

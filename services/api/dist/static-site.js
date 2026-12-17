@@ -56,7 +56,12 @@ export function retiredTarget(pathname) {
     return null;
 }
 export function ownerHome(pathname) {
-    return pathname === "/workspace" || pathname === "/workspace/" || pathname === "/workspace/index.html";
+    if (pathname === "/workspace")
+        return true;
+    if (!pathname.startsWith("/workspace/"))
+        return false;
+    const rel = pathname.slice("/workspace/".length);
+    return !(rel === "admin" || rel.startsWith("admin/"));
 }
 export function tryServeStatic(req, res, staticRoot, entries) {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");

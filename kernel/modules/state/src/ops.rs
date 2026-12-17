@@ -38,6 +38,70 @@ fn add_event(s: &mut AppState, ev: A2AEvent) {
     s.events.insert(0, ev);
 }
 
+/// 判断是否为员工侧动作（客户侧文案以「客户」开头，不记为接单 / 服务人）。
+fn is_staff_actor(by: &str) -> bool {
+    let t = by.trim();
+    !t.is_empty() && !t.starts_with("客户")
+}
+
+/// 记录接单人与最近服务人：首次接单写入 acceptedBy，之后每次员工侧动作刷新 servedBy。
+fn stamp_handlers(order: &mut Order, by: &str) {
+    if !is_staff_actor(by) {
+        return;
+    }
+    let name = by.trim();
+    if order.accepted_by.trim().is_empty() {
+        order.accepted_by = name.to_string();
+    }
+    order.served_by = name.to_string();
+}
+
+/// 员工为订单提供服务（如创建 / 更新售后工单）时更新接单人与服务人。
+pub fn record_service(s: &mut AppState, order_id: &str, by: &str) -> bool {
+    let Some(order) = s
+        .orders
+        .iter_mut()
+        .find(|o| o.id.eq_ignore_ascii_case(order_id))
+    else {
+        return false;
+    };
+    if !is_staff_actor(by) {
+        return false;
+    }
+    stamp_handlers(order, by);
+    true
+}
+
+/// 老数据补全：从事件记录里挑出真实员工姓名，回填接单人 / 服务人（仅当字段为空）。
+pub fn backfill_handlers(s: &mut AppState, staff_names: &[String]) -> usize {
+    let is_staff = |by: &str| {
+        let t = by.trim();
+        !t.is_empty() && staff_names.iter().any(|n| n == t)
+    };
+    let mut changed = 0;
+    for order in s.orders.iter_mut() {
+        let first = order.events.iter().find(|e| is_staff(&e.by)).map(|e| e.by.clone());
+        let last = order.events.iter().rev().find(|e| is_staff(&e.by)).map(|e| e.by.clone());
+        let mut dirty = false;
+        if order.accepted_by.trim().is_empty() {
+            if let Some(name) = &first {
+                order.accepted_by = name.clone();
+                dirty = true;
+            }
+        }
+        if order.served_by.trim().is_empty() {
+            if let Some(name) = &last {
+                order.served_by = name.clone();
+                dirty = true;
+            }
+        }
+        if dirty {
+            changed += 1;
+        }
+    }
+    changed
+}
+
 fn system_message(agent_id: &str, text: String, order_id: &str) -> Message {
     Message {
         id: uid("m"),
@@ -53,6 +117,68 @@ fn system_message(agent_id: &str, text: String, order_id: &str) -> Message {
     }
 }
 
+/// 物流文本是否表示客户已收货 / 已签收。
+pub fn shipment_received(status: &str) -> bool {
+    let t = status.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let pending = ["待签收", "未签收", "待收货", "未收货", "待送达", "在途", "待发运", "已装车"];
+    if pending.iter().any(|k| t.contains(k)) {
+        return false;
+    }
+    ["已签收", "已收货", "已交付", "已送达", "签收完成", "客户签收"]
+        .iter()
+        .any(|k| t.contains(k))
+}
+
+fn received_status<'a>(shipments: &'a [Shipment]) -> Option<&'a str> {
+    shipments
+        .iter()
+        .map(|x| x.status.as_str())
+        .find(|s| shipment_received(s))
+}
+
+/// 按环节与物流状态推导订单状态：首环待支付，交付前制造中，发运待交付，已收货完成交付。
+fn status_for_stage(s: &AppState, stage: &FlowStage, shipments: &[Shipment]) -> OrderStatus {
+    let at_last = s.flow.last().map(|x| x.id == stage.id).unwrap_or(false);
+    if at_last && received_status(shipments).is_some() {
+        return OrderStatus::Done;
+    }
+    stage.status
+}
+
+/// 按流程校正订单状态：售后中保留；最后一环按物流签收落到完成交付（已完成不退回）。
+pub fn reconcile_statuses(s: &mut AppState) -> usize {
+    let flow = s.flow.clone();
+    let mut changed = 0;
+    for order in s.orders.iter_mut() {
+        if order.status == OrderStatus::Aftersales {
+            continue;
+        }
+        let Some(stage) = flow.iter().find(|x| x.id == order.stage_id) else {
+            continue;
+        };
+        let at_last = flow.last().map(|x| x.id == stage.id).unwrap_or(false);
+        let mut next = stage.status;
+        if at_last {
+            if received_status(&order.shipments).is_some() {
+                next = OrderStatus::Done;
+            } else if order.status == OrderStatus::Done {
+                next = OrderStatus::Done;
+            }
+        }
+        if next != order.status {
+            order.status = next;
+            if next == OrderStatus::Done && order.progress < 100 {
+                order.progress = 100;
+            }
+            changed += 1;
+        }
+    }
+    changed
+}
+
 /// 直接把订单放到某个环节（不审批）；环节不存在或订单不存在时返回 None。
 pub fn advance_to(
     s: &mut AppState,
@@ -64,21 +190,24 @@ pub fn advance_to(
     let target = s.stage(stage_id)?.clone();
     let before = s.order(order_id)?.owner.clone();
     let order_key = s.order(order_id)?.id.clone();
+    let shipments = s.order(order_id)?.shipments.clone();
+    let status = status_for_stage(s, &target, &shipments);
     let progress = flow::progress(&s.flow, &target.id);
     let note_text = note.unwrap_or(target.desc.as_str()).to_string();
 
     {
         let order = s.order_mut(&order_key)?;
         order.stage_id = target.id.clone();
-        order.status = target.status;
+        order.status = status;
         order.owner = target.owner.clone();
         order.progress = progress;
+        stamp_handlers(order, by);
         order.events.push(OrderEvent {
             at: now_ms(),
             title: format!("进入「{}」", target.name),
             by: by.to_string(),
             note: Some(note_text.clone()),
-            status: Some(target.status),
+            status: Some(status),
         });
     }
 
@@ -191,6 +320,7 @@ pub fn advance(s: &mut AppState, order_id: &str, by: &str) -> AdvanceOutcome {
     s.approvals.insert(0, approval.clone());
 
     if let Some(o) = s.orders.iter_mut().find(|o| o.id == order.id) {
+        stamp_handlers(o, by);
         o.events.push(OrderEvent {
             at: now_ms(),
             title: format!("提交{kind_label}审批"),
@@ -339,6 +469,7 @@ pub fn set_status(
     if status == OrderStatus::Aftersales && order.progress < 90 {
         order.progress = 95;
     }
+    stamp_handlers(order, by);
     order.events.push(OrderEvent {
         at: now_ms(),
         title: format!("状态更新为「{label}」"),
@@ -350,6 +481,105 @@ pub fn set_status(
     let text = format!("{} 状态更新为「{}」（{}）。", order.id, label, by);
     push_message(s, &owner, system_message(&owner, text, order_id));
     Some(())
+}
+
+/// 物流显示已收货 / 客户签收：更新运单为已签收，订单转为完成交付。
+/// 仅流程最后一环可确认；Some(false) 表示当前状态或环节不允许。
+pub fn mark_received(
+    s: &mut AppState,
+    order_id: &str,
+    by: &str,
+    note: Option<&str>,
+) -> Option<bool> {
+    let idx = {
+        let order = s.order(order_id)?;
+        flow::index(&s.flow, &order.stage_id)?
+    };
+    if idx + 1 != s.flow.len() {
+        return Some(false);
+    }
+    let now = now_ms();
+    let (owner, id) = {
+        let order = s.order_mut(order_id)?;
+        if order.status == OrderStatus::Done {
+            return Some(true);
+        }
+        if order.status == OrderStatus::Unpaid || order.status == OrderStatus::Aftersales {
+            return Some(false);
+        }
+        for ship in order.shipments.iter_mut() {
+            if !shipment_received(&ship.status) {
+                ship.status = "已签收".into();
+                ship.at = now;
+            }
+        }
+        if order.shipments.is_empty() {
+            order.shipments.push(Shipment {
+                carrier: "待物流确认".into(),
+                no: "待登记".into(),
+                status: "已签收".into(),
+                eta: "已收货".into(),
+                at: now,
+            });
+        }
+        order.status = OrderStatus::Done;
+        order.progress = 100;
+        stamp_handlers(order, by);
+        order.events.push(OrderEvent {
+            at: now,
+            title: "物流显示已收货，订单完成交付".into(),
+            by: by.to_string(),
+            note: note
+                .map(|n| n.to_string())
+                .or_else(|| Some("运单状态更新为已签收，订单转为完成交付".into())),
+            status: Some(OrderStatus::Done),
+        });
+        (order.owner.clone(), order.id.clone())
+    };
+    let text = format!("{id} 物流显示已收货，订单转为「完成交付」（{by}）。");
+    push_message(s, &owner, system_message(&owner, text, order_id));
+    Some(true)
+}
+
+/// 已完成交付的订单出现售后（报修 / 售后工单）时转入售后中；其他状态不变。
+pub fn mark_aftersales(
+    s: &mut AppState,
+    order_id: &str,
+    work_order_id: &str,
+    by: &str,
+) -> bool {
+    let Some(i) = s
+        .orders
+        .iter()
+        .position(|o| o.id.eq_ignore_ascii_case(order_id))
+    else {
+        return false;
+    };
+    let now = now_ms();
+    let (owner, id, changed) = {
+        let order = &mut s.orders[i];
+        if order.status != OrderStatus::Done {
+            return false;
+        }
+        order.status = OrderStatus::Aftersales;
+        if order.progress < 90 {
+            order.progress = 95;
+        }
+        stamp_handlers(order, by);
+        order.events.push(OrderEvent {
+            at: now,
+            title: "产品售后：订单转入「售后中」".into(),
+            by: by.to_string(),
+            note: Some(format!("售后工单 {work_order_id} 已创建")),
+            status: Some(OrderStatus::Aftersales),
+        });
+        (order.owner.clone(), order.id.clone(), true)
+    };
+    if changed {
+        let text = format!("{id} 已创建售后工单 {work_order_id}，订单转为「售后中」（{by}）。");
+        push_message(s, &owner, system_message(&owner, text, &id));
+    }
+    changed
 }
 
 pub struct NewOrder {
@@ -365,6 +595,8 @@ pub struct NewOrder {
     pub displacement: String,
     pub source: OrderSource,
     pub by: String,
+    /// 接单人（员工建单时为当前员工姓名；客户自助建单留空，员工首次处理时补上）。
+    pub accepted_by: String,
 }
 
 fn fresh_order_id(s: &AppState) -> String {
@@ -396,6 +628,7 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
         displacement,
         source,
         by,
+        accepted_by,
     } = input;
     let scenario = if scenario.is_empty() {
         "待补充".to_string()
@@ -427,10 +660,7 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
         unit_price,
         scenario: scenario.clone(),
         displacement,
-        status: first
-            .as_ref()
-            .map(|f| f.status)
-            .unwrap_or(OrderStatus::Unpaid),
+        status: OrderStatus::Unpaid,
         stage_id: first
             .as_ref()
             .map(|f| f.id.clone())
@@ -442,6 +672,8 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
             .as_ref()
             .map(|f| f.owner.clone())
             .unwrap_or_else(|| "cs".into()),
+        served_by: accepted_by.clone(),
+        accepted_by,
         risk: None,
         paid_at: None,
         source,
@@ -636,14 +868,100 @@ mod tests {
                 displacement: "10L".into(),
                 source: OrderSource::Portal,
                 by: "测试".into(),
+                accepted_by: "测试".into(),
             },
         );
         assert!(order.id.starts_with('P') && order.id.len() == 15);
         assert_eq!(order.amount, 67200);
         assert_eq!(order.stage_id, "intake");
+        assert_eq!(order.status, OrderStatus::Unpaid);
         assert_eq!(order.progress, 11);
         assert_eq!(s.orders[0].id, order.id);
         assert_eq!(s.events[0].topic, "order.draft");
+        assert_eq!(order.accepted_by, "测试");
+        assert_eq!(order.served_by, "测试");
+    }
+
+    #[test]
+    fn orders_track_accepted_and_service_staff() {
+        let mut s = fresh();
+        let make = |accepted_by: &str, by: &str| NewOrder {
+            customer: "测试客户".into(),
+            customer_id: "cust01".into(),
+            contact: "赵工".into(),
+            phone: "13800000000".into(),
+            sku: "EGP-BOX".into(),
+            product_name: "箱式 / 侧抽".into(),
+            qty: 1,
+            unit_price: 22400,
+            scenario: "矿卡 · 10L".into(),
+            displacement: "10L".into(),
+            source: if accepted_by.is_empty() { OrderSource::Portal } else { OrderSource::Workspace },
+            by: by.into(),
+            accepted_by: accepted_by.into(),
+        };
+        let order = create(&mut s, make("李倩", "李倩"));
+        let id = order.id.clone();
+        assert_eq!(order.accepted_by, "李倩");
+        assert_eq!(order.served_by, "李倩");
+
+        let out = advance(&mut s, &id, "王敏");
+        assert!(out.ok, "{}", out.message);
+        let o = s.order(&id).unwrap();
+        assert_eq!(o.accepted_by, "李倩");
+        assert_eq!(o.served_by, "王敏");
+
+        set_status(&mut s, &id, OrderStatus::Making, "陈立", Some("排产")).unwrap();
+        let o = s.order(&id).unwrap();
+        assert_eq!(o.accepted_by, "李倩");
+        assert_eq!(o.served_by, "陈立");
+
+        let portal = create(&mut s, make("", "客户中心"));
+        assert!(portal.accepted_by.is_empty());
+        assert!(portal.served_by.is_empty());
+        assert!(!record_service(&mut s, &portal.id, "客户中心"));
+        assert!(s.order(&portal.id).unwrap().accepted_by.is_empty());
+        assert!(record_service(&mut s, &portal.id, "李倩"));
+        let o = s.order(&portal.id).unwrap();
+        assert_eq!(o.accepted_by, "李倩");
+        assert_eq!(o.served_by, "李倩");
+    }
+
+    #[test]
+    fn backfills_handlers_from_staff_names() {
+        let mut s = fresh();
+        let id = "P20261126003".to_string();
+        {
+            let o = s.order_mut(&id).unwrap();
+            o.accepted_by.clear();
+            o.served_by.clear();
+            o.events.push(OrderEvent {
+                at: now_ms(),
+                title: "李倩接单".into(),
+                by: "李倩".into(),
+                note: None,
+                status: None,
+            });
+            o.events.push(OrderEvent {
+                at: now_ms(),
+                title: "王敏核价".into(),
+                by: "王敏".into(),
+                note: None,
+                status: None,
+            });
+            o.events.push(OrderEvent {
+                at: now_ms(),
+                title: "客户回复".into(),
+                by: "客户 东岭工程机械".into(),
+                note: None,
+                status: None,
+            });
+        }
+        let names = vec!["李倩".to_string(), "王敏".to_string(), "孙工".to_string()];
+        assert!(backfill_handlers(&mut s, &names) >= 1);
+        let o = s.order(&id).unwrap();
+        assert_eq!(o.accepted_by, "李倩");
+        assert_eq!(o.served_by, "王敏");
     }
 
     #[test]
@@ -661,5 +979,89 @@ mod tests {
         assert_eq!(order.progress, 100);
         assert_eq!(order.stage_id, "ship");
         assert_eq!(s.order("P20261120004").unwrap().status, OrderStatus::Done);
+    }
+
+    #[test]
+    fn status_follows_department_flow() {
+        let mut s = fresh();
+        // 订单确认（销售）→ 待支付；交到技术后 → 制造中
+        assert_eq!(
+            s.order("P20261126102000").unwrap().status,
+            OrderStatus::Unpaid
+        );
+        assert!(advance(&mut s, "P20261126102000", "测试员").ok);
+        assert_eq!(
+            s.order("P20261126102000").unwrap().stage_id,
+            "tech"
+        );
+        assert_eq!(
+            s.order("P20261126102000").unwrap().status,
+            OrderStatus::Making
+        );
+        // 量产完成进入交付发运 → 待交付
+        decide(
+            &mut s,
+            "AP-1044",
+            ApprovalStatus::Approved,
+            "林川",
+            Some("同意转段"),
+        )
+        .unwrap();
+        let order = s.order("P20261124001").unwrap();
+        assert_eq!(order.stage_id, "ship");
+        assert_eq!(order.status, OrderStatus::Ready);
+    }
+
+    #[test]
+    fn received_shipment_marks_order_done_and_aftersales_follows_work_order() {
+        let mut s = fresh();
+        assert!(shipment_received("已签收"));
+        assert!(shipment_received("物流显示已收货"));
+        assert!(!shipment_received("待签收"));
+        assert!(!shipment_received("郑州中转 · 已装车"));
+
+        assert_eq!(mark_received(&mut s, "P20261120004", "交付", None), Some(true));
+        let order = s.order("P20261120004").unwrap();
+        assert_eq!(order.status, OrderStatus::Done);
+        assert_eq!(order.progress, 100);
+        assert!(order.shipments.iter().all(|x| shipment_received(&x.status)));
+
+        assert!(mark_aftersales(&mut s, "P20261120004", "Q1", "客户"));
+        let order = s.order("P20261120004").unwrap();
+        assert_eq!(order.status, OrderStatus::Aftersales);
+        assert!(order.events.iter().any(|e| e.title.contains("售后")));
+        // 未完成的订单报修不改变订单状态
+        assert!(!mark_aftersales(&mut s, "P20261125002", "Q2", "客户"));
+        assert_eq!(
+            s.order("P20261125002").unwrap().status,
+            OrderStatus::Making
+        );
+    }
+
+    #[test]
+    fn reconcile_uses_stage_and_shipment() {
+        let mut s = fresh();
+        s.orders.iter_mut().find(|o| o.id == "P20261120004").unwrap().status =
+            OrderStatus::Making;
+        s.orders
+            .iter_mut()
+            .find(|o| o.id == "P20261120004")
+            .unwrap()
+            .shipments[0]
+            .status = "已签收".into();
+        s.orders
+            .iter_mut()
+            .find(|o| o.id == "P20261126102000")
+            .unwrap()
+            .status = OrderStatus::Making;
+        assert!(reconcile_statuses(&mut s) >= 2);
+        assert_eq!(
+            s.order("P20261120004").unwrap().status,
+            OrderStatus::Done
+        );
+        assert_eq!(
+            s.order("P20261126102000").unwrap().status,
+            OrderStatus::Unpaid
+        );
     }
 }

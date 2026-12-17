@@ -63,12 +63,34 @@ export type Order = {
   createdAt: number;
   dueAt: number;
   owner: string;
+  acceptedBy?: string;
+  servedBy?: string;
   risk?: string;
   paidAt?: number;
   source: 'portal' | 'workspace';
   events: OrderEvent[];
   shipments: Shipment[];
   docs: Doc[];
+  workOrders?: WorkOrder[];
+};
+
+export type WorkOrder = {
+  orderId: string;
+  billId: string;
+  staffId?: string;
+  creationTime?: string;
+  completionTime?: string;
+  processAmount?: string;
+  processContent: string;
+  remark?: string;
+  status: string;
+  productSku?: string;
+  acceptedBy?: string;
+  repairer?: string;
+  service?: string;
+  lockedPart?: { partNo?: string; name?: string; module?: string } | null;
+  relatedParts?: Array<{ partNo?: string; name?: string }>;
+  identity?: Record<string, unknown> | null;
 };
 
 export type ApprovalType = 'credit' | 'po' | 'release' | 'ship';

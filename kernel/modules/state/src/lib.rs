@@ -36,6 +36,7 @@ impl Store {
             let mut state = serde_json::from_str::<AppState>(&raw)
                 .map_err(|e| format!("状态文件 {} 不是合法的 AppState：{e}", path.display()))?;
             upgrade_flow(&mut state);
+            ops::reconcile_statuses(&mut state);
             state
         } else {
             seed::fresh()
@@ -50,6 +51,7 @@ impl Store {
 
     pub fn with_state(mut state: AppState) -> Store {
         upgrade_flow(&mut state);
+        ops::reconcile_statuses(&mut state);
         Store { state, path: None }
     }
 
@@ -90,20 +92,45 @@ impl Store {
     }
 }
 
-/// 旧版六环默认流程升级为新的九环流程。
-/// 只替换仍是旧默认 id 序列的流程；订单环节 id 不变，只重算进度。
+/// 旧版六环默认流程升级为新的九环流程；旧默认状态口径也同步到「待支付 → 制造中 → 待交付」。
+/// 只替换仍是默认 id 序列的流程；订单环节 id 不变，只重算进度。
 fn upgrade_flow(state: &mut AppState) {
+    use ma_model::OrderStatus::*;
     const LEGACY: [&str; 6] = ["intake", "finance", "procurement", "trial", "mass", "ship"];
+    const DEFAULT_IDS: [&str; 9] = [
+        "intake",
+        "tech",
+        "procurement",
+        "finance",
+        "warehouse",
+        "trial",
+        "test",
+        "mass",
+        "ship",
+    ];
+    const OLD_DEFAULT_STATUSES: [ma_model::OrderStatus; 9] = [
+        Unpaid, Unpaid, Making, Making, Making, Making, Making, Ready, Done,
+    ];
     let is_legacy = state.flow.len() == LEGACY.len()
         && state.flow.iter().zip(LEGACY).all(|(s, id)| s.id == id);
-    if !is_legacy {
+    if is_legacy {
+        state.flow = ma_model::default_flow().to_vec();
+        for order in state.orders.iter_mut() {
+            if ma_flow::index(&state.flow, &order.stage_id).is_some() {
+                order.progress = ma_flow::progress(&state.flow, &order.stage_id);
+            }
+        }
         return;
     }
-    state.flow = ma_model::default_flow().to_vec();
-    for order in state.orders.iter_mut() {
-        if ma_flow::index(&state.flow, &order.stage_id).is_some() {
-            order.progress = ma_flow::progress(&state.flow, &order.stage_id);
-        }
+    let is_old_default = state.flow.len() == DEFAULT_IDS.len()
+        && state.flow.iter().zip(DEFAULT_IDS).all(|(s, id)| s.id == id)
+        && state
+            .flow
+            .iter()
+            .zip(OLD_DEFAULT_STATUSES)
+            .all(|(s, st)| s.status == st);
+    if is_old_default {
+        state.flow = ma_model::default_flow().to_vec();
     }
 }
 

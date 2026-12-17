@@ -257,6 +257,12 @@ pub struct Order {
     pub created_at: i64,
     pub due_at: i64,
     pub owner: String,
+    /// 接单人：接受 / 创建这张订单的员工姓名；客户自助建单时为空，员工首次处理时写入。
+    #[serde(default)]
+    pub accepted_by: String,
+    /// 服务人：最近一次为这张订单提供服务的员工姓名。
+    #[serde(default)]
+    pub served_by: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub risk: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

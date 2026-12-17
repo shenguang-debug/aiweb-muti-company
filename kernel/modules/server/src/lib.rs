@@ -13,6 +13,7 @@ pub mod demand;
 pub mod customer_gate;
 pub mod duty_gate;
 pub mod appdb;
+pub mod partlock;
 pub mod approval_rules;
 pub mod bench;
 pub mod http;
@@ -130,12 +131,28 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    pub fn new(store: Store, web_root: PathBuf, var_dir: impl Into<PathBuf>) -> Ctx {
+    pub fn new(mut store: Store, web_root: PathBuf, var_dir: impl Into<PathBuf>) -> Ctx {
         let var = var_dir.into();
         let mut studio = StudioStore::open(&var)
             .unwrap_or_else(|e| panic!("初始化工作台失败（{}）：{e}", var.display()));
         // 部门提示词、部门工具、管理员 agent（幂等）
         presets::apply(&mut studio, &var);
+        // 老订单 / 老工单的接单人、服务人从历史事件里的员工姓名回填（只补空字段）。
+        {
+            let staff_names: Vec<String> = {
+                let doc = studio.doc();
+                doc.agents
+                    .iter()
+                    .flat_map(|a| {
+                        a.staff
+                            .iter()
+                            .filter(|s| s.enabled && !s.name.trim().is_empty())
+                            .map(|s| s.name.trim().to_string())
+                    })
+                    .collect()
+            };
+            ma_state::ops::backfill_handlers(store.state_mut(), &staff_names);
+        }
         let appdb = appdb::AppDb::open(&var);
         if let Err(e) = appdb.ensure() {
             eprintln!("  业务库初始化失败：{e}");

@@ -59,7 +59,10 @@ export function retiredTarget(pathname: string): string | null {
 }
 
 export function ownerHome(pathname: string): boolean {
-  return pathname === "/workspace" || pathname === "/workspace/" || pathname === "/workspace/index.html";
+  if (pathname === "/workspace") return true;
+  if (!pathname.startsWith("/workspace/")) return false;
+  const rel = pathname.slice("/workspace/".length);
+  return !(rel === "admin" || rel.startsWith("admin/"));
 }
 
 export function tryServeStatic(
