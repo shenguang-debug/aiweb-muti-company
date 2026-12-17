@@ -523,7 +523,7 @@ qs('[data-lightbox-close]')?.addEventListener('click', () => {
 lightbox?.addEventListener('click', (event) => {
   if (event.target === lightbox) lightbox.hidden = true;
 });
-msgsEl?.addEventListener('click', (event) => {
+msgsEl?.addEventListener('dblclick', (event) => {
   const img = (event.target as HTMLElement).closest<HTMLImageElement>('img.attach-pic');
   if (!img || !lightbox) return;
   const view = lightbox.querySelector('img');

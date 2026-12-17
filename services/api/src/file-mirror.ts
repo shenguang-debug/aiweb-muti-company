@@ -33,13 +33,26 @@ type StoredVersion = { at: number; engine: MirrorEngine; file: string };
 type StoredFile = { id: string; folder: "user" | "project"; name: string; orderId: string; sourceName: string; classification?: MirrorFile["classification"]; classificationSuggestion?: MirrorFile["classificationSuggestion"]; classificationEngine?: string; versions: StoredVersion[] };
 
 let dockerProbe: { at: number; ok: boolean } | null = null;
+const boxLocks = new Map<string, Promise<void>>();
+
+function withBoxLock<T>(root: string, box: string, task: () => Promise<T>): Promise<T> {
+  const key = `${path.resolve(root)}\u0000${box}`;
+  const previous = boxLocks.get(key) ?? Promise.resolve();
+  const result = previous.then(task, task);
+  const settled = result.then(() => undefined, () => undefined);
+  boxLocks.set(key, settled);
+  void settled.then(() => {
+    if (boxLocks.get(key) === settled) boxLocks.delete(key);
+  });
+  return result;
+}
 
 export function officeFile(root: string, box: string, id: string): { name: string; type: string; bytes: Buffer } {
   const row = readIndex(root, box).find((item) => item.id === id);
   if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
   const ext = path.extname(row.name).slice(1).toLowerCase();
   if (!OFFICE.has(ext)) throw new AppError(409, "office_only", "只有沙箱里的 Word、Excel、PowerPoint 副本可以下载");
-  const text = withText(treeOf(root, box), row).versions.at(-1)?.text ?? "";
+  const text = withTextRetry(root, box, id).versions.at(-1)?.text ?? "";
   return { name: row.name, type: officeType(ext), bytes: packOffice(ext, text) };
 }
 
@@ -50,63 +63,76 @@ function officeType(ext: string): string {
 }
 
 export function listSandbox(root: string, box: string): MirrorFile[] {
-  return readIndex(root, box).map((row) => withText(treeOf(root, box), row));
+  try {
+    return readIndex(root, box).map((row) => withText(treeOf(root, box), row));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return readIndex(root, box).map((row) => withText(treeOf(root, box), row));
+  }
 }
 
-export function setSandboxClassification(root: string, box: string, id: string, result: { classification: NonNullable<MirrorFile["classification"]>; suggestion: NonNullable<MirrorFile["classificationSuggestion"]>; engine: string }): void {
-  const index = readIndex(root, box);
-  const row = index.find((item) => item.id === requireBox(id));
-  if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
-  row.classification = result.classification;
-  row.classificationSuggestion = result.suggestion;
-  row.classificationEngine = result.engine;
-  writeIndex(root, box, index);
+export async function setSandboxClassification(root: string, box: string, id: string, result: { classification: NonNullable<MirrorFile["classification"]>; suggestion: NonNullable<MirrorFile["classificationSuggestion"]>; engine: string }): Promise<void> {
+  const targetBox = requireBox(box);
+  const targetId = requireBox(id);
+  await withBoxLock(root, targetBox, async () => {
+    const index = readIndex(root, targetBox);
+    const row = index.find((item) => item.id === targetId);
+    if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+    row.classification = result.classification;
+    row.classificationSuggestion = result.suggestion;
+    row.classificationEngine = result.engine;
+    writeIndex(root, targetBox, index);
+  });
 }
 
 export async function saveSandbox(root: string, input: { box: string; id?: string; folder: string; name: string; orderId?: string; sourceName?: string; text: string }): Promise<{ engine: MirrorEngine; file: MirrorFile }> {
   if (Buffer.byteLength(input.text, "utf8") > MAX_VERSION_BYTES) throw new AppError(413, "mirror_text_too_large", "单个镜像版本不能超过 1 MB");
   const box = requireBox(input.box);
-  const folder = requireFolder(input.folder);
-  const name = requireName(input.name);
-  const text = requireText(input.text);
-  const id = input.id ? requireBox(input.id) : randomUUID();
-  const orderId = requireOrder(input.orderId ?? "");
-  const sourceName = input.sourceName ? requireName(input.sourceName) : "";
-  const tree = treeOf(root, box);
-  const index = readIndex(root, box);
-  const existing = index.find((row) => row.id === id);
-  if (existing && (existing.folder !== folder || existing.name !== name)) throw new AppError(409, "mirror_conflict", "这份副本的文件夹或文件名对不上");
-  if (path.extname(name).slice(1).toLowerCase() === "pdf" && existing) {
-    throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
-  }
-  const row: StoredFile = existing ?? { id, folder, name, orderId, sourceName, versions: [] };
-  if (!existing) index.push(row);
-  const engine = await appendVersion(tree, row, text);
-  writeIndex(root, box, index);
-  return { engine, file: withText(tree, row) };
+  return withBoxLock(root, box, async () => {
+    const folder = requireFolder(input.folder);
+    const name = requireName(input.name);
+    const text = requireText(input.text);
+    const id = input.id ? requireBox(input.id) : randomUUID();
+    const orderId = requireOrder(input.orderId ?? "");
+    const sourceName = input.sourceName ? requireName(input.sourceName) : "";
+    const tree = treeOf(root, box);
+    const index = readIndex(root, box);
+    const existing = index.find((row) => row.id === id);
+    if (existing && (existing.folder !== folder || existing.name !== name)) throw new AppError(409, "mirror_conflict", "这份副本的文件夹或文件名对不上");
+    if (path.extname(name).slice(1).toLowerCase() === "pdf" && existing) {
+      throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
+    }
+    const row: StoredFile = existing ?? { id, folder, name, orderId, sourceName, versions: [] };
+    if (!existing) index.push(row);
+    const engine = await appendVersion(tree, row, text);
+    writeIndex(root, box, index);
+    return { engine, file: withText(tree, row) };
+  });
 }
 
 export async function rollbackSandbox(root: string, input: { box: string; id: string; version: number }): Promise<{ engine: MirrorEngine; file: MirrorFile }> {
   const box = requireBox(input.box);
   const id = requireBox(input.id);
-  const index = readIndex(root, box);
-  const row = index.find((item) => item.id === id);
-  if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
-  if (path.extname(row.name).slice(1).toLowerCase() === "pdf") throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
-  const picked = Number.isInteger(input.version) ? row.versions[input.version] : undefined;
-  if (!picked) throw new AppError(400, "mirror_version", "没有这一版");
-  const tree = treeOf(root, box);
-  const dropped = row.versions.slice(input.version + 1);
-  row.versions = row.versions.slice(0, input.version + 1);
-  writeIndex(root, box, index);
-  for (const version of dropped) {
-    try {
-      fs.unlinkSync(versionPath(tree, row, version.file));
-    } catch {
-      /* 清理失败的旧版本文件不影响当前版本 */
+  return withBoxLock(root, box, async () => {
+    const index = readIndex(root, box);
+    const row = index.find((item) => item.id === id);
+    if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+    if (path.extname(row.name).slice(1).toLowerCase() === "pdf") throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
+    const picked = Number.isInteger(input.version) ? row.versions[input.version] : undefined;
+    if (!picked) throw new AppError(400, "mirror_version", "没有这一版");
+    const tree = treeOf(root, box);
+    const dropped = row.versions.slice(input.version + 1);
+    row.versions = row.versions.slice(0, input.version + 1);
+    writeIndex(root, box, index);
+    for (const version of dropped) {
+      try {
+        fs.unlinkSync(versionPath(tree, row, version.file));
+      } catch {
+        /* 清理失败的旧版本文件不影响当前版本 */
+      }
     }
-  }
-  return { engine: picked.engine, file: withText(tree, row) };
+    return { engine: picked.engine, file: withText(tree, row) };
+  });
 }
 
 async function appendVersion(tree: string, row: StoredFile, text: string): Promise<MirrorEngine> {
@@ -229,6 +255,19 @@ function writeIndex(root: string, box: string, files: StoredFile[]): void {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ files }), "utf8");
   fs.renameSync(tmp, file);
+}
+
+function withTextRetry(root: string, box: string, id: string): MirrorFile {
+  try {
+    const row = readIndex(root, box).find((item) => item.id === id);
+    if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+    return withText(treeOf(root, box), row);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const row = readIndex(root, box).find((item) => item.id === id);
+    if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
+    return withText(treeOf(root, box), row);
+  }
 }
 
 function withText(tree: string, row: StoredFile): MirrorFile {

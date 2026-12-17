@@ -1,10 +1,10 @@
-import { state, auth, people } from '../lib/store';
+﻿import { state, auth, people } from '../lib/store';
 import type { Approval, ApprovalType } from '../data/types';
 import { money, timeAgo, dateTime } from '../data/types';
 import { APPROVAL_LABEL } from '../data/flow';
 import { PERMISSION_LABELS, ALLOW_SCOPE_NOTE } from '../data/rules';
 import { kernelApi as api } from '../lib/api';
-import { qs, toast, esc } from '../lib/ui';
+import { qs, qsa, toast, esc } from '../lib/ui';
 
 const s = state.load();
 const session = auth.get();
@@ -17,8 +17,21 @@ const noteEl = qs<HTMLElement>('[data-policy-note]');
 const countEl = qs<HTMLElement>('[data-pending-count]');
 const badgeEl = qs<HTMLElement>('[data-nav-ap-badge]');
 
-type ApiApproval = Approval & { type: ApprovalType };
-type ApiList = { data: ApiApproval[]; recent?: ApiApproval[]; pending?: number };
+type ApiRoute = { dept: string; name: string; rule: string };
+type ApiRiskDim = { id: string; name: string; weight: number; points: number; status: string; evidence: string[]; note?: string };
+type ApiRisk = {
+  score: number;
+  max: number;
+  tier: string;
+  tierId: string;
+  suggestion: string;
+  advisory: boolean;
+  note: string;
+  missing: string[];
+  dimensions: ApiRiskDim[];
+};
+type ApiApproval = Approval & { type: ApprovalType; route?: ApiRoute; risk?: ApiRisk };
+type ApiList = { data: ApiApproval[]; recent?: ApiApproval[]; pending?: number; routing?: string };
 
 let pending: ApiApproval[] = [];
 let recent: ApiApproval[] = [];
@@ -42,7 +55,23 @@ function approvalCard(a: ApiApproval, decided = false) {
       <div class="ap-amt"><b>${a.amount ? money(a.amount) : '—'}</b><span>${a.amount ? '涉及金额' : '无数额'}</span></div>
     </div>
     <div class="ap-need">${esc(a.need)}</div>
+    ${a.route ? `<div class="ap-route small">分流受理：<b>${esc(a.route.name)}</b> · <span class="faint">${esc(a.route.rule)}</span></div>` : ''}
     <ul class="ap-basis">${(a.basis || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+    ${
+      a.risk
+        ? `<div class="ap-risk">
+            <div class="ap-risk-head">
+              <span class="tag ${a.risk.tierId === 'low' ? 'green' : a.risk.tierId === 'medium' ? 'amber' : 'red'}">风险 ${esc(a.risk.tier)} · ${a.risk.score}/100</span>
+              <span class="faint small">AI 辅助评估：只给依据与建议，不审批、不驳回、不动资金</span>
+            </div>
+            <div class="small">${esc(a.risk.suggestion)}</div>
+            <details class="small"><summary>评分依据（六维度 · 100 分制）</summary>
+              <ul>${a.risk.dimensions.map((d) => `<li>${esc(d.name)}（权重 ${d.weight}）→ ${d.points} 分 · ${esc(d.status)}${d.evidence?.length ? `：${d.evidence.map(esc).join('；')}` : ''}</li>`).join('')}</ul>
+              <p class="faint">${esc(a.risk.note)}</p>
+            </details>
+          </div>`
+        : ''
+    }
     ${
       decided
         ? `<div class="ap-decided">
@@ -158,3 +187,26 @@ policyList?.addEventListener('click', (e) => {
 });
 
 void load();
+
+const apTabs = qsa<HTMLButtonElement>('[data-ap-tab]');
+function showApTab(name: string) {
+  apTabs.forEach((tab) => {
+    const on = tab.dataset.apTab === name;
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  qsa<HTMLElement>('[data-ap-pane]').forEach((pane) => {
+    pane.hidden = pane.dataset.apPane !== name;
+  });
+}
+apTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const name = tab.dataset.apTab || 'approvals';
+    showApTab(name);
+    const url = new URL(location.href);
+    if (name === 'approvals') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', name);
+    history.replaceState(null, '', url.pathname + url.search);
+  });
+});
+showApTab(new URLSearchParams(location.search).get('tab') === 'affairs' ? 'affairs' : 'approvals');

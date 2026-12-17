@@ -19,8 +19,10 @@ const DEMO = {
   employee: [
     { id: 'admin', name: '管理员', sub: '工作台 / 全部权限', pass: '123456' },
     { id: 'cs01', name: '李倩', sub: '客服 · 员工', pass: '123456' },
-    { id: 'fin01', name: '王敏', sub: '财务 · 员工', pass: '123456' },
+    { id: 'tech01', name: '孙工', sub: '技术 · 员工', pass: '123456' },
     { id: 'buy01', name: '赵岩', sub: '采购 · 员工', pass: '123456' },
+    { id: 'fin01', name: '王敏', sub: '财务 · 员工', pass: '123456' },
+    { id: 'wh01', name: '钱进', sub: '仓储 · 员工', pass: '123456' },
     { id: 'mfg01', name: '陈立', sub: '制造 · 员工', pass: '123456' },
     { id: 'dlv01', name: '周航', sub: '交付 · 员工', pass: '123456' },
   ],

@@ -2,11 +2,15 @@ import { auth, people, state } from "../lib/store";
 import { kernelApi } from "../lib/api";
 import { esc, qs, toast } from "../lib/ui";
 import { loadProposals } from "../lib/sandbox";
-import { DEPT_REQUIREMENT } from "../data/flow";
+import { renderMarkdown } from "../lib/markdown";
+import { DEPT_REQUIREMENT, APPROVAL_LABEL } from "../data/flow";
+import { agentById } from "../data/agents";
+import type { Approval } from "../data/types";
 
 type Doc = { name: string; kind: string };
 type OrderRow = { id: string; customer: string; product_name?: string; owner?: string; docs?: Doc[] };
 type EventRow = { id: string; at: number; from: string; to: string; topic: string; order_id?: string; summary: string };
+type ReviewApproval = Approval & { need?: string; productName?: string };
 
 const session = auth.get();
 const sessionDept = session?.role === "employee" ? session.deptId || "" : "";
@@ -31,8 +35,17 @@ function syncDept() {
     dept = "cs";
   }
 }
-const JUDGES = ["cs", "finance", "procurement", "manufacturing", "delivery"];
-const DEPTS = [...JUDGES, "quality", "warehouse", "rd", "hr"];
+const JUDGES = ["cs", "tech", "procurement", "finance", "warehouse", "manufacturing", "delivery"];
+const DEPTS = [...JUDGES, "hr"];
+const DEPT_APPROVAL: Record<string, Approval["type"]> = {
+  finance: "credit",
+  procurement: "po",
+  tech: "release",
+  manufacturing: "release",
+  delivery: "ship",
+};
+const NO_REVIEW = new Set(["warehouse", "hr"]);
+let liveApprovals: ReviewApproval[] = [];
 type Picked = { key: string; name: string; file: File };
 const picked: Picked[] = [];
 let orders: OrderRow[] = [];
@@ -59,6 +72,92 @@ async function load() {
   paintPicked();
 }
 
+function reviewPrompt(item: ReviewApproval): string {
+  const order = orders.find((row) => row.id === item.orderId);
+  const rules = (agentById(dept)?.rules || []).map((rule) => `- ${rule}`).join("\n");
+  return [
+    "请只做检查，给出建议。不要写成已经提交，也不要写成已经通过。",
+    `部门规则：\n${rules}`,
+    `待检查：${APPROVAL_LABEL[item.type] || item.type} ${item.id}`,
+    order ? `订单：${order.id} · ${order.customer} · ${order.product_name || ""}` : `订单：${item.orderId}`,
+    `事项：${item.title}。${item.need || ""}`,
+    "对照规则说明哪一条对得上、哪一条对不上。对不上的写待确认。最后用一句话写建议，并写明要由人决定。",
+  ].join("\n");
+}
+
+async function renderReview() {
+  const host = qs<HTMLElement>("[data-review-list]");
+  const note = qs<HTMLElement>("[data-review-note]");
+  if (!host) return;
+  if (!dept) {
+    host.innerHTML = `<div class="faint">先选择部门，再看这个部门的交接审批。</div>`;
+    return;
+  }
+  if (NO_REVIEW.has(dept)) {
+    host.innerHTML = `<div class="faint">本职登记在「本职」里。这里不代替审批。</div>`;
+    return;
+  }
+  try {
+    const body = await kernelApi<{ data?: ReviewApproval[] }>("/approvals");
+    liveApprovals = body.data || [];
+  } catch {
+    liveApprovals = [];
+  }
+  const kind = DEPT_APPROVAL[dept];
+  const list = liveApprovals.filter((item) => item.status === "pending" && (!kind || item.type === kind)).slice(0, 6);
+  host.innerHTML = list.length
+    ? list
+        .map((item) => {
+          const order = orders.find((row) => row.id === item.orderId);
+          return `<article class="review-item">
+            <b>${esc(item.id)} · ${esc(APPROVAL_LABEL[item.type] || item.type)}</b>
+            <span>${esc(order ? `${order.id} · ${order.customer}` : item.orderId)}</span>
+            <span>${esc(item.need || item.title)}</span>
+            <button class="btn sm" type="button" data-review="${esc(item.id)}">请助手检查</button>
+          </article>`;
+        })
+        .join("")
+    : `<div class="faint">这个部门没有待检查的交接。</div>`;
+  if (note) note.textContent = "";
+}
+
+qs("[data-review-list]")?.addEventListener("click", async (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-review]");
+  if (!button || !dept) return;
+  const item = liveApprovals.find((row) => row.id === button.dataset.review);
+  if (!item) return;
+  const replyBox = qs<HTMLElement>("[data-review-reply]");
+  const note = qs<HTMLElement>("[data-review-note]");
+  button.disabled = true;
+  if (replyBox) {
+    replyBox.hidden = false;
+    replyBox.innerHTML = `<p class="small faint">助手正在检查 ${esc(item.id)}…</p>`;
+  }
+  try {
+    const res = await fetch(`/api/v1/agents/${encodeURIComponent(dept)}/chat`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: reviewPrompt(item) }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { reply?: { text?: string }; answer?: string; message?: string };
+    if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+    const text = data.reply?.text || data.answer || "（没有返回内容）";
+    if (replyBox) {
+      replyBox.hidden = false;
+      replyBox.innerHTML = `<div class="small faint">${esc(item.id)} · 助手检查结果</div><div class="md">${renderMarkdown(text)}</div>`;
+    }
+    if (note) note.textContent = "助手只写建议，不会提交，也不会通过审批。";
+  } catch (error) {
+    if (replyBox) {
+      replyBox.hidden = false;
+      replyBox.innerHTML = `<p class="small">助手暂时不可用：${esc((error as Error).message)}</p>`;
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function render() {
   const orderPick = qs<HTMLSelectElement>("[data-ho-order]");
   const target = qs<HTMLSelectElement>("[data-ho-to]");
@@ -69,8 +168,10 @@ function render() {
   syncDept();
   if (!dept) {
     inbox.innerHTML = `<div class="empty"><b>需要员工部门</b><span>用本部门账号登录后才能交接。</span></div>`;
+    void renderReview();
     return;
   }
+  void renderReview();
   const current = orderPick.value;
   orderPick.innerHTML = orders.map((o) => `<option value="${esc(o.id)}">${esc(o.id)} · ${esc(o.customer)}</option>`).join("");
   if (current) orderPick.value = current;
@@ -178,7 +279,13 @@ function presentSummary(summary: string): { text: string; files: Array<{ id: str
 function attachLinks(files: Array<{ id: string; name: string }>): string {
   if (!files.length) return "";
   return `<div class="attach-links">${files
-    .map((file) => `<a href="/api/v1/handoff/files/${esc(file.id)}">${esc(file.name)}</a>`)
+    .map((file) => {
+      const url = `/api/v1/handoff/files/${esc(file.id)}`;
+      if (/\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)) {
+        return `<img class="attach-pic" src="${url}" alt="${esc(file.name)}" title="双击预览" />`;
+      }
+      return `<a href="${url}">${esc(file.name)}</a>`;
+    })
     .join("")}</div>`;
 }
 

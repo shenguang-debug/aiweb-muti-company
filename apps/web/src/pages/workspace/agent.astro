@@ -58,14 +58,6 @@ import Workspace from '../../layouts/Workspace.astro';
               <div data-order-list></div>
             </div>
           </div>
-          <div class="side-card review-card">
-            <div class="sc-head">交接审批</div>
-            <div class="sc-body">
-              <p class="small faint">助手按这个部门的规则检查，只写建议。不会提交，也不会通过。</p>
-              <div data-review-list></div>
-              <p class="small" data-review-note></p>
-            </div>
-          </div>
         </div>
       </div>
     </section>
@@ -246,6 +238,34 @@ import Workspace from '../../layouts/Workspace.astro';
         </div>
       </section>
     </div>
+    </div>
+  </div>
+
+  <div class="modal" data-upload-modal hidden>
+    <button class="modal-backdrop" type="button" data-upload-close aria-label="关闭上传窗口"></button>
+    <div class="modal-card upload-card" role="dialog" aria-modal="true" aria-labelledby="upload-title">
+      <div class="modal-head">
+        <h3 id="upload-title">上传用户文件</h3>
+        <button class="btn sm ghost" type="button" data-upload-close>关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="small faint">支持一次挑选多个文件：md、txt、json、csv、svg、dxf、step、docx、xlsx、pptx、pdf。文件写入用户文件夹的沙箱副本，项目源文件不改。</p>
+        <label class="field">
+          <span>放到订单（可选）</span>
+          <select class="select" data-upload-order></select>
+        </label>
+        <div class="upload-pick">
+          <input data-upload-input type="file" multiple accept=".md,.txt,.json,.csv,.svg,.dxf,.step,.stp,.docx,.xlsx,.pptx,.pdf" hidden />
+          <button class="btn" type="button" data-upload-pick>选择文件（可多选）</button>
+          <span class="small faint" data-upload-count>还没有选择文件</span>
+        </div>
+        <ul class="upload-list" data-upload-list></ul>
+        <p class="small" data-upload-msg hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" data-upload-close>取消</button>
+        <button class="btn primary" type="button" data-upload-submit disabled>上传到用户文件夹</button>
+      </div>
     </div>
   </div>
 </Workspace>

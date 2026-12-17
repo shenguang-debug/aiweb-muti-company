@@ -64,6 +64,8 @@ pub fn preset_workbench(agent_id: &str) -> Workbench {
         "procurement" => ("supply-desk", "three-pane", vec!["files", "editor", "sql", "orders", "chat"], "office", vec!["xlsx", "pdf", "docx", "png"], "light"),
         "manufacturing" => ("factory-floor", "editor-first", vec!["files", "editor", "chat", "sql", "orders"], "cad", vec!["pdf", "dwg", "step", "dxf", "png", "xlsx"], "dark"),
         "delivery" => ("delivery-board", "board-first", vec!["files", "orders", "chat", "map"], "builtin", vec!["pdf", "png", "jpg", "xlsx"], "light"),
+        "tech" => ("tech-desk", "three-pane", vec!["files", "editor", "chat", "orders", "knowledge"], "cad", vec!["pdf", "dwg", "step", "dxf", "png", "xlsx", "md"], "light"),
+        "warehouse" => ("warehouse-desk", "split", vec!["files", "editor", "chat", "orders", "sql"], "office", vec!["xlsx", "csv", "pdf", "png", "md"], "light"),
         "admin" => ("admin-console", "three-pane", vec!["files", "editor", "chat", "monitor", "sql"], "all", vec!["txt", "md", "pdf", "docx", "xlsx", "csv", "png", "jpg", "dwg", "step"], "dark"),
         _ => ("custom", "three-pane", vec!["files", "editor", "chat"], "builtin", vec!["txt", "md", "png", "pdf"], "light"),
     };
@@ -2093,7 +2095,9 @@ mod tests {
     fn seed_has_agents_rules_skills_workflows_and_sql() {
         let s = store("seed");
         let doc = s.doc();
-        assert_eq!(doc.agents.len(), 9);
+        assert_eq!(doc.agents.len(), 8);
+        assert!(doc.agents.iter().any(|a| a.id == "tech"));
+        assert!(!doc.agents.iter().any(|a| a.id == "quality" || a.id == "rd"));
         assert!(doc.agents[0].rules.len() >= 3);
         assert!(doc.agents[0].skills.len() >= 3);
         assert_eq!(doc.workflows.len(), 2);

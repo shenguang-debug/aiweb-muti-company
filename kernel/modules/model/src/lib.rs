@@ -869,16 +869,18 @@ mod tests {
 
     #[test]
     fn roster_is_exported_from_web() {
-        assert_eq!(agents().len(), 9);
-        assert!(agent_by_id("quality").is_some());
+        assert_eq!(agents().len(), 8);
+        assert!(agent_by_id("tech").is_some(), "技术部门必须在花名册里");
         assert!(agent_by_id("warehouse").is_some());
         assert!(agent_by_id("hr").is_some());
-        assert!(agent_by_id("rd").is_some());
-        assert_eq!(default_flow().len(), 6);
+        assert!(agent_by_id("quality").is_none(), "质量不再单列工作台");
+        assert!(agent_by_id("rd").is_none(), "研发已并入技术部门");
+        assert_eq!(default_flow().len(), 9);
         assert_eq!(products().len(), 3);
         let cs = agent_by_id("cs").expect("客服必须在花名册里");
         assert_eq!(cs.id, "cs");
         assert_eq!(handle_of("procurement"), Some("buy@qingpai.demo"));
+        assert_eq!(handle_of("tech"), Some("tech@qingpai.demo"));
     }
 
     #[test]

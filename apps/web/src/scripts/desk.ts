@@ -30,7 +30,7 @@ let selectedKey = "";
 let writing = false;
 
 type DeskPane = "agent" | "files" | "plugins" | "customers" | "memory" | "query" | "duty";
-const DUTY_IDS = new Set(["quality", "warehouse", "hr", "rd"]);
+const DUTY_IDS = new Set(["warehouse", "hr"]);
 
 function dutyAllowed(): boolean {
   return DUTY_IDS.has(new URLSearchParams(location.search).get("id") || "");
@@ -455,6 +455,9 @@ qs("[data-file-download]")?.addEventListener("click", () => {
   link.click();
 });
 qs("[data-file-new]")?.addEventListener("click", () => void newPersonal());
+document.addEventListener("desk:mirrors-refresh", () => {
+  void refreshMirrors();
+});
 qs("[data-file-history]")?.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-file-rollback]");
   if (!button?.dataset.fileRollback) return;

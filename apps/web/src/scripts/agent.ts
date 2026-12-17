@@ -1,11 +1,11 @@
 import { state, auth, people } from '../lib/store';
 import { agentById } from '../data/agents';
-import { APPROVAL_LABEL } from '../data/flow';
 import { timeAgo, uid, statusMeta } from '../data/types';
 import type { Approval, Message } from '../data/types';
 import { renderMarkdown } from '../lib/markdown';
 import { kernelApi } from '../lib/api';
 import { qs, qsa, toast, esc } from '../lib/ui';
+import { sandboxBox } from '../lib/sandbox';
 
 let s = state.load();
 const session = auth.get();
@@ -199,23 +199,16 @@ function paintAttach() {
     .join('');
 }
 
-const DEPT_APPROVAL: Record<string, Approval['type']> = {
-  finance: 'credit',
-  procurement: 'po',
-  manufacturing: 'release',
-  quality: 'release',
-  delivery: 'ship',
-};
-const NO_REVIEW = new Set(['warehouse', 'hr', 'rd']);
-let liveApprovals: Approval[] = [];
-
 const STAGE_NAME: Record<string, string> = {
-  intake: '接单与选型',
-  finance: '核价与信用',
-  procurement: '采购与齐套',
-  trial: '实验批与台架',
-  mass: '量产与质检',
-  ship: '发运与签收',
+  intake: '订单确认',
+  tech: '技术分析',
+  procurement: '采购确认',
+  finance: '资金确定',
+  warehouse: '货物登记',
+  trial: '样件制造',
+  test: '技术测试',
+  mass: '批量生产',
+  ship: '交付发运',
 };
 
 type LiveOrder = {
@@ -267,49 +260,6 @@ async function renderOrders() {
         )
         .join('')
     : `<div class="faint">这个账号现在看不到订单。</div>`;
-}
-
-async function renderReview() {
-  const host = qs<HTMLElement>('[data-review-list]');
-  if (!host) return;
-  if (NO_REVIEW.has(id)) {
-    host.innerHTML = `<div class="faint">本职登记在「本职」里。这里不代替审批。</div>`;
-    return;
-  }
-  try {
-    const body = await kernelApi<{ data?: Approval[] }>('/approvals');
-    liveApprovals = body.data || [];
-  } catch {
-    liveApprovals = [];
-  }
-  const kind = DEPT_APPROVAL[id];
-  const list = liveApprovals.filter((item) => item.status === 'pending' && (!kind || item.type === kind)).slice(0, 6);
-  host.innerHTML = list.length
-    ? list
-        .map((item) => {
-          const order = s.orders.find((row) => row.id === item.orderId);
-          return `<article class="review-item">
-            <b>${esc(item.id)} · ${esc(APPROVAL_LABEL[item.type] || item.type)}</b>
-            <span>${esc(order ? `${order.id} · ${order.customer}` : item.orderId)}</span>
-            <span>${esc(item.need)}</span>
-            <button class="btn sm" type="button" data-review="${esc(item.id)}">请助手检查</button>
-          </article>`;
-        })
-        .join('')
-    : `<div class="faint">这个部门没有待检查的交接。</div>`;
-}
-
-function reviewPrompt(item: Approval): string {
-  const order = s.orders.find((row) => row.id === item.orderId);
-  const rules = meta.rules.map((rule) => `- ${rule}`).join('\n');
-  return [
-    '请只做检查，给出建议。不要写成已经提交，也不要写成已经通过。',
-    `部门规则：\n${rules}`,
-    `待检查：${APPROVAL_LABEL[item.type] || item.type} ${item.id}`,
-    order ? `订单：${order.id} · ${order.customer} · ${order.productName} · ${statusMeta(order.status).name}` : `订单：${item.orderId}`,
-    `事项：${item.title}。${item.need}`,
-    '对照规则说明哪一条对得上、哪一条对不上。对不上的写待确认。最后用一句话写建议，并写明要由人决定。',
-  ].join('\n');
 }
 
 async function send(raw?: string, advisory = false, brief?: { title: string; lines: string[] }) {
@@ -387,11 +337,6 @@ async function send(raw?: string, advisory = false, brief?: { title: string; lin
     toast((e as Error).message, 'bad');
   }
   renderMsgs();
-  renderReview();
-  if (advisory) {
-    const note = qs<HTMLElement>('[data-review-note]');
-    if (note) note.textContent = '回复在左边的对话里。助手不能改订单，也不能通过审批。';
-  }
 }
 
 qs('[data-send]')?.addEventListener('click', () => void send());
@@ -462,6 +407,7 @@ function openPlus(html: string) {
 
 function plusHome() {
   openPlus(`<button type="button" data-plus-act="file">上传文件</button>
+    <button type="button" data-plus-act="user-file">上传用户文件</button>
     <button type="button" data-plus-act="skill">选 skill</button>
     <button type="button" data-plus-act="chat">选对话</button>
     <button type="button" data-plus-act="biz">选业务</button>`);
@@ -479,6 +425,11 @@ plusMenu?.addEventListener('click', (event) => {
   if (name === 'file') {
     closePlus();
     filePick?.click();
+    return;
+  }
+  if (name === 'user-file') {
+    closePlus();
+    openUpload();
     return;
   }
   if (name === 'skill') {
@@ -547,6 +498,202 @@ filePick?.addEventListener('change', async () => {
   paintAttach();
 });
 
+/* ---------- 上传用户文件（多选挑选窗口） ---------- */
+const uploadModal = qs<HTMLElement>('[data-upload-modal]');
+const uploadInput = qs<HTMLInputElement>('[data-upload-input]');
+const uploadList = qs<HTMLElement>('[data-upload-list]');
+const uploadCount = qs<HTMLElement>('[data-upload-count]');
+const uploadMsg = qs<HTMLElement>('[data-upload-msg]');
+const uploadSubmit = qs<HTMLButtonElement>('[data-upload-submit]');
+const uploadOrder = qs<HTMLSelectElement>('[data-upload-order]');
+const UPLOAD_EXT = /\.(md|txt|json|csv|svg|dxf|step|stp|docx|xlsx|pptx|pdf)$/i;
+const UPLOAD_MAX_BYTES = 1_000_000;
+const UPLOAD_MAX_FILES = 20;
+
+type PickedUpload = { file: File; key: string };
+let pickedUploads: PickedUpload[] = [];
+let uploadingFiles = false;
+
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function setUploadNotice(text: string, bad = false) {
+  if (!uploadMsg) return;
+  uploadMsg.hidden = !text;
+  uploadMsg.textContent = text;
+  uploadMsg.classList.toggle('bad', bad);
+}
+
+function paintUpload() {
+  if (uploadList) {
+    uploadList.innerHTML = pickedUploads.length
+      ? pickedUploads
+          .map(
+            (item, index) =>
+              `<li><b title="${esc(item.file.name)}">${esc(item.file.name)}</b><span>${esc(sizeLabel(item.file.size))}</span><button type="button" data-upload-remove="${index}" aria-label="移除 ${esc(item.file.name)}">×</button></li>`,
+          )
+          .join('')
+      : `<li class="upload-empty">还没有选择文件。点「选择文件」可以一次挑多个。</li>`;
+  }
+  if (uploadCount) {
+    uploadCount.textContent = pickedUploads.length
+      ? `已选 ${pickedUploads.length} 个文件，共 ${sizeLabel(pickedUploads.reduce((sum, item) => sum + item.file.size, 0))}`
+      : '还没有选择文件';
+  }
+  if (uploadSubmit) {
+    uploadSubmit.disabled = uploadingFiles || pickedUploads.length === 0;
+    uploadSubmit.textContent = uploadingFiles ? '正在上传…' : pickedUploads.length > 1 ? `上传 ${pickedUploads.length} 个文件` : '上传到用户文件夹';
+  }
+}
+
+function setUploadOpen(open: boolean) {
+  if (!uploadModal) return;
+  uploadModal.hidden = !open;
+  uploadModal.classList.toggle('is-on', open);
+  uploadModal.querySelector('.modal-card')?.classList.toggle('is-on', open);
+  uploadModal.setAttribute('aria-hidden', open ? 'false' : 'true');
+  if (open) qs<HTMLButtonElement>('[data-upload-pick]')?.focus();
+}
+
+function openUpload() {
+  if (uploadingFiles) return;
+  pickedUploads = [];
+  if (uploadInput) uploadInput.value = '';
+  setUploadNotice('');
+  const rows: Array<{ id: string; customer?: string }> = liveOrders.length ? liveOrders : s.orders;
+  if (uploadOrder) {
+    const seen = new Set<string>();
+    const options = rows.filter((row) => (seen.has(row.id) ? false : seen.add(row.id)));
+    uploadOrder.innerHTML =
+      `<option value="">不绑定订单（用户文件夹）</option>` +
+      options.map((row) => `<option value="${esc(row.id)}">${esc(row.id)}${row.customer ? ` · ${esc(row.customer)}` : ''}</option>`).join('');
+    uploadOrder.value = '';
+  }
+  paintUpload();
+  setUploadOpen(true);
+}
+
+function addUploadFiles(files: FileList | File[]) {
+  const list = Array.from(files);
+  if (!list.length) return;
+  const problems: string[] = [];
+  for (const file of list) {
+    if (pickedUploads.length >= UPLOAD_MAX_FILES) {
+      problems.push(`一次最多 ${UPLOAD_MAX_FILES} 个文件`);
+      break;
+    }
+    if (!UPLOAD_EXT.test(file.name)) {
+      problems.push(`${file.name} 格式不支持`);
+      continue;
+    }
+    if (!file.size) {
+      problems.push(`${file.name} 是空文件`);
+      continue;
+    }
+    if (file.size > UPLOAD_MAX_BYTES) {
+      problems.push(`${file.name} 超过 1 MB`);
+      continue;
+    }
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    if (pickedUploads.some((item) => item.key === key)) continue;
+    pickedUploads.push({ file, key });
+  }
+  paintUpload();
+  setUploadNotice(problems.length ? problems.join('；') : '', problems.length > 0);
+}
+
+function readUploadBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || '');
+      const comma = raw.indexOf(',');
+      resolve(comma >= 0 ? raw.slice(comma + 1) : '');
+    };
+    reader.onerror = () => reject(new Error(`读取 ${file.name} 失败`));
+    reader.readAsDataURL(file);
+  });
+}
+
+qs('[data-upload-pick]')?.addEventListener('click', () => {
+  if (uploadingFiles) return;
+  uploadInput?.click();
+});
+
+uploadInput?.addEventListener('change', () => {
+  if (uploadInput.files?.length) addUploadFiles(uploadInput.files);
+  uploadInput.value = '';
+});
+
+uploadList?.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-upload-remove]');
+  if (!button || uploadingFiles) return;
+  const index = Number(button.dataset.uploadRemove);
+  if (!Number.isInteger(index) || index < 0 || index >= pickedUploads.length) return;
+  pickedUploads.splice(index, 1);
+  setUploadNotice('');
+  paintUpload();
+});
+
+qsa<HTMLElement>('[data-upload-close]').forEach((button) => {
+  button.addEventListener('click', () => {
+    if (uploadingFiles) return;
+    setUploadOpen(false);
+  });
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && uploadModal && !uploadModal.hidden && !uploadingFiles) setUploadOpen(false);
+});
+
+uploadSubmit?.addEventListener('click', async () => {
+  if (uploadingFiles || !pickedUploads.length) return;
+  uploadingFiles = true;
+  const chosen = [...pickedUploads];
+  const orderId = uploadOrder?.value || '';
+  paintUpload();
+  setUploadNotice(`正在读取 ${chosen.length} 个文件…`);
+  try {
+    const payload = [];
+    for (const [index, item] of chosen.entries()) {
+      setUploadNotice(`正在读取 ${index + 1}/${chosen.length}：${item.file.name}`);
+      payload.push({ name: item.file.name, data: await readUploadBase64(item.file) });
+    }
+    setUploadNotice(`正在上传 ${chosen.length} 个文件到用户文件夹…`);
+    const response = await fetch('/api/sandbox/mirror', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'upload', box: sandboxBox(), orderId, files: payload }),
+    });
+    const json = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      files?: Array<{ name: string }>;
+      failed?: Array<{ name: string; message: string }>;
+    };
+    if (!response.ok) throw new Error(json.message || `上传失败（HTTP ${response.status}）`);
+    const saved = json.files || [];
+    const failed = json.failed || [];
+    uploadingFiles = false;
+    pickedUploads = [];
+    setUploadOpen(false);
+    document.dispatchEvent(new Event('desk:mirrors-refresh'));
+    if (failed.length) {
+      toast(`已上传 ${saved.length} 份到用户文件夹；${failed.length} 份没上传：${failed[0].name || '文件'}（${failed[0].message}）`, 'warn');
+    } else {
+      toast(`已上传 ${saved.length} 份用户文件到用户文件夹，可在「文件」里查看。`);
+    }
+  } catch (error) {
+    uploadingFiles = false;
+    paintUpload();
+    setUploadNotice((error as Error).message, true);
+    toast((error as Error).message, 'bad');
+  }
+});
+
 qs('[data-attach]')?.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-attach-drop]');
   if (!button) return;
@@ -571,19 +718,9 @@ document.addEventListener('click', (event) => {
     });
     return;
   }
-  const review = target.closest<HTMLButtonElement>('[data-review]');
-  if (!review) return;
-  const item = liveApprovals.find((row) => row.id === review.dataset.review);
-  if (!item) return;
-  const order = s.orders.find((row) => row.id === item.orderId);
-  void send(reviewPrompt(item), true, {
-    title: item.id,
-    lines: [APPROVAL_LABEL[item.type] || item.type, order ? `${order.id} · ${order.customer}` : item.orderId].filter(Boolean),
-  });
 });
 
 /* ---------- 启动 ---------- */
 renderMsgs();
-renderReview();
 void renderOrders();
 if (location.hash === '#caps') switchTab('caps');

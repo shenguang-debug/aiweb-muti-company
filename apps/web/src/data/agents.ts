@@ -1,13 +1,12 @@
 export type AgentId =
   | "cs"
-  | "finance"
+  | "tech"
   | "procurement"
+  | "finance"
+  | "warehouse"
   | "manufacturing"
   | "delivery"
-  | "quality"
-  | "warehouse"
-  | "hr"
-  | "rd";
+  | "hr";
 
 export type Skill = { name: string; desc: string; calls: number };
 export type DataSet = { name: string; desc: string; rows: string };
@@ -233,68 +232,38 @@ export const AGENTS: Agent[] = [
     sample: "P20261120004 发到哪了？",
   },
   {
-    id: "quality",
-    name: "质量",
-    short: "质量",
-    role: "检验意见，不代替放行",
-    dept: "质量",
-    color: "#1c6b52",
-    soft: "#e7f1ec",
-    initial: "质",
-    tagline: "意见给人看，放行仍由人决定",
-    purpose: "对照已有记录写检验意见。不写通过、不合格，也不代替转段或发货放行。",
-    model: "deepseek-chat · 温度 0.2",
-    rules: [
-      "没有检验记录就写待确认。",
-      "助手不写通过或不合格。",
-      "放行仍走审批台，由人决定。",
-    ],
-    skills: [
-      { name: "检验意见", desc: "把现象和待确认项写成草稿", calls: 0 },
-      { name: "故障对照", desc: "只查已有故障词，不新增结论", calls: 0 },
-    ],
-    datasets: [{ name: "故障词库", desc: "已导入的故障名称", rows: "只读" }],
-    handoffTo: ["manufacturing", "delivery"],
-    topics: ["quality.note"],
-    sla: "意见当天可交",
-    actions: [
-      { name: "对话", method: "POST", path: "/chat", desc: "起草检验意见" },
-      { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
-      { name: "交接", method: "POST", path: "/handoff", desc: "把意见交给制造或交付" },
-    ],
-    sample: "这张单的检验意见还缺什么？",
-  },
-  {
     id: "warehouse",
     name: "仓储",
     short: "仓储",
-    role: "领料登记，不改库存",
+    role: "入库、领料与盘点登记",
     dept: "仓储",
     color: "#6a5a32",
     soft: "#f4efe4",
     initial: "仓",
     tagline: "先登记，数量以实点为准",
-    purpose: "登记领料的物料和去向。没有实点就不写数量，也不改库存。",
+    purpose: "负责物料入库、生产领料、退库、调拨与盘点差异登记。没有实点就不写数量，登记不等于库存已改。",
     model: "deepseek-chat · 温度 0.2",
     rules: [
       "没有实点就写未实点。",
-      "领料登记不是出库单。",
-      "不报库存数量。",
+      "入库、领料登记不是库存调整单。",
+      "库存数量、金额以人工复核为准。",
+      "报废、盘点差异挂审批，由人处理。",
     ],
     skills: [
+      { name: "入库登记", desc: "记下物料、数量来源和存放去向", calls: 0 },
       { name: "领料登记", desc: "记下物料和去向", calls: 0 },
       { name: "零件对照", desc: "只查已有零件名称", calls: 0 },
     ],
     datasets: [{ name: "零件表", desc: "已有名称。单价未确认的不报金额", rows: "只读" }],
-    handoffTo: ["manufacturing", "procurement"],
-    topics: ["draw.note"],
+    handoffTo: ["manufacturing", "procurement", "delivery"],
+    topics: ["goods.register", "draw.note"],
     sla: "登记后交给制造",
     actions: [
-      { name: "对话", method: "POST", path: "/chat", desc: "起草领料说明" },
+      { name: "对话", method: "POST", path: "/chat", desc: "起草入库或领料登记" },
       { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
-      { name: "交接", method: "POST", path: "/handoff", desc: "把领料登记交给制造" },
+      { name: "交接", method: "POST", path: "/handoff", desc: "把登记交给制造、采购或交付" },
     ],
-    sample: "这张领料要交到哪个部门？",
+    sample: "这张单的物料入库和领料要登记哪些？",
   },
   {
     id: "hr",
@@ -328,36 +297,40 @@ export const AGENTS: Agent[] = [
     sample: "现在有哪些还没处理的申请？",
   },
   {
-    id: "rd",
-    name: "研发",
-    short: "研发",
-    role: "变更说明，不写未确认参数",
-    dept: "研发",
+    id: "tech",
+    name: "技术",
+    short: "技术",
+    role: "技术分析、数模与测试",
+    dept: "技术",
     color: "#3f4f86",
     soft: "#eceef8",
-    initial: "研",
-    tagline: "说明交给制造，参数仍要人确认",
-    purpose: "把变更说明交给制造。不写未确认的尺寸、材料和验收标准。",
+    initial: "技",
+    tagline: "先出零件明细与数模，测试只交实测证据",
+    purpose: "接单后做技术分析：零件明细、CAD 数模与 BOM；样件出来后负责技术测试。测试结论只列实测值与限值，是否转批量由人审批。",
     model: "deepseek-chat · 温度 0.2",
     rules: [
       "未确认的尺寸、材料和验收标准不写。",
-      "变更说明不是已发布的图纸。",
-      "制造是否采用，由人决定。",
+      "测试记录只写实测值与限值，不写通过或不通过。",
+      "是否转批量生产，仍由审批台决定。",
     ],
     skills: [
-      { name: "变更说明", desc: "写下要制造注意的点", calls: 0 },
-      { name: "目录对照", desc: "只查产品目录里已有的名称", calls: 0 },
+      { name: "零件明细", desc: "按机型列零件明细与 BOM 草稿", calls: 0 },
+      { name: "数模说明", desc: "写清 CAD 数模交付要点", calls: 0 },
+      { name: "测试记录", desc: "整理实测值、限值与差异", calls: 0 },
     ],
-    datasets: [{ name: "产品目录", desc: "已有名称。演示参考价不是报价", rows: "只读" }],
-    handoffTo: ["manufacturing", "quality"],
-    topics: ["change.note"],
-    sla: "说明当天可交",
+    datasets: [
+      { name: "产品目录", desc: "已有名称。演示参考价不是报价", rows: "只读" },
+      { name: "故障词库", desc: "已导入的故障名称", rows: "只读" },
+    ],
+    handoffTo: ["procurement", "manufacturing", "delivery"],
+    topics: ["tech.analysis", "tech.test"],
+    sla: "分析当天交，测试按台架排期",
     actions: [
-      { name: "对话", method: "POST", path: "/chat", desc: "起草变更说明" },
+      { name: "对话", method: "POST", path: "/chat", desc: "起草技术分析或测试记录" },
       { name: "在建订单", method: "GET", path: "/orders", desc: "查看相关订单" },
-      { name: "交接", method: "POST", path: "/handoff", desc: "把说明交给制造" },
+      { name: "交接", method: "POST", path: "/handoff", desc: "把明细、数模或测试记录交给采购、制造或交付" },
     ],
-    sample: "这张单要补一句变更说明",
+    sample: "这张单的零件明细和数模还缺什么？",
   },
 ];
 
@@ -365,12 +338,11 @@ export const agentById = (id: string) => AGENTS.find((a) => a.id === id);
 
 export const HANDLE: Record<string, string> = {
   cs: "cs@qingpai.demo",
-  finance: "finance@qingpai.demo",
+  tech: "tech@qingpai.demo",
   procurement: "buy@qingpai.demo",
+  finance: "finance@qingpai.demo",
+  warehouse: "warehouse@qingpai.demo",
   manufacturing: "plant@qingpai.demo",
   delivery: "delivery@qingpai.demo",
-  quality: "quality@qingpai.demo",
-  warehouse: "warehouse@qingpai.demo",
   hr: "hr@qingpai.demo",
-  rd: "rd@qingpai.demo",
 };

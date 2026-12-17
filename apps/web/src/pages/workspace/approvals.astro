@@ -9,43 +9,78 @@ import RuleNote from '../../components/RuleNote.astro';
     <div>
       <div class="page-kicker kicker">HUMAN IN THE LOOP</div>
       <h1>审批台</h1>
-      <p class="sub">超额度、采购付款、转段与发货由人签字。策略只管权限范围，不改变业务判断。</p>
+      <p class="sub">超额度、采购付款、转段与发货由人签字。策略只管权限范围，不改变业务判断。人事申请也在这里提交和处理。</p>
     </div>
     <div class="head-actions">
       <a class="btn" href="/workspace/orders/"><Icon name="orders" size={14} />去订单看板</a>
     </div>
   </div>
 
-  <div class="cols">
-    <div class="stack">
-      <div>
-        <div class="section-head plain">
-          <h3>待处理 <span class="tag" data-pending-count>0</span></h3>
-          <span class="small faint">按提交时间排序</span>
+  <div class="tabs ap-tabs" role="tablist" aria-label="审批分类">
+    <button class="tab on" type="button" role="tab" data-ap-tab="approvals" aria-selected="true">业务审批</button>
+    <button class="tab" type="button" role="tab" data-ap-tab="affairs" aria-selected="false">人事申请</button>
+  </div>
+
+  <div data-ap-pane="approvals">
+    <div class="cols">
+      <div class="stack">
+        <div>
+          <div class="section-head plain">
+            <h3>待处理 <span class="tag" data-pending-count>0</span></h3>
+            <span class="small faint">按提交时间排序</span>
+          </div>
+          <div class="ap-list" data-pending-list></div>
         </div>
-        <div class="ap-list" data-pending-list></div>
+
+        <div>
+          <div class="section-head plain mt-12">
+            <h3>已处理</h3>
+            <span class="small faint">最近 5 条</span>
+          </div>
+          <div class="ap-list" data-decided-list></div>
+        </div>
       </div>
 
-      <div>
-        <div class="section-head plain mt-12">
-          <h3>已处理</h3>
-          <span class="small faint">最近 5 条</span>
-        </div>
-        <div class="ap-list" data-decided-list></div>
+      <div class="rail">
+        <section class="panel">
+          <div class="section-head"><h3>审批权限</h3><span class="small faint">按类型</span></div>
+          <div class="policy" data-policy-list></div>
+          <div class="policy-note" data-policy-note></div>
+        </section>
+
+        <section class="panel">
+          <div class="section-head"><h3>这页怎么用</h3></div>
+          <RuleNote icon="info">「每次询问」是默认值：通过时要再确认一次。「从不允许」会直接锁住通过按钮，只能先改策略或驳回。</RuleNote>
+          <RuleNote class="rule-split">通过后订单会按流程进入下一环节，并写一条 A2A 交接；驳回则停留在当前环节，备注会进事件记录。</RuleNote>
+        </section>
       </div>
     </div>
+  </div>
 
-    <div class="rail">
-      <section class="panel">
-        <div class="section-head"><h3>审批权限</h3><span class="small faint">按类型</span></div>
-        <div class="policy" data-policy-list></div>
-        <div class="policy-note" data-policy-note></div>
+  <div data-ap-pane="affairs" hidden>
+    <p class="small faint affair-note" data-affair-note></p>
+    <div class="cols">
+      <section class="panel pad">
+        <h3>提交一条</h3>
+        <form class="stack affair-form" data-affair-form>
+          <label class="field"><span>类型</span><select class="input" name="kind" data-affair-kind></select></label>
+          <label class="field" data-affair-field="nextTitle"><span>新职务</span><input class="input" name="nextTitle" maxlength="40" placeholder="通过之前，现在的职务不变" /></label>
+          <label class="field" data-affair-field="nextAgent"><span>调去的部门</span><select class="input" name="nextAgentId" data-affair-agents><option value="">不换部门</option></select></label>
+          <label class="field" data-affair-field="start"><span data-affair-start>开始</span><input class="input" name="start" type="date" lang="en-CA" /></label>
+          <label class="field" data-affair-field="end"><span data-affair-end>结束</span><input class="input" name="end" type="date" lang="en-CA" /></label>
+          <label class="field" data-affair-field="place"><span>地点</span><input class="input" name="place" maxlength="80" /></label>
+          <label class="field" data-affair-field="item"><span data-affair-item>事项</span><input class="input" name="item" maxlength="80" /></label>
+          <label class="field" data-affair-field="amount"><span>申请金额</span><input class="input" name="amount" maxlength="40" placeholder="照实填写。未确认，不是报价或成本" /></label>
+          <label class="field" data-affair-field="cover"><span>申请人</span><input class="input" name="cover" maxlength="40" placeholder="这次是谁申请的" /></label>
+          <label class="field" data-affair-field="note"><span>说明</span><textarea class="textarea" name="note" maxlength="400" rows="3"></textarea></label>
+          <button class="btn primary" type="submit">提交</button>
+          <p class="small faint" data-affair-msg></p>
+        </form>
+        <p class="small faint" data-affair-admin-note hidden>管理员在右侧列表直接处理人事申请。</p>
       </section>
-
-      <section class="panel">
-        <div class="section-head"><h3>这页怎么用</h3></div>
-        <RuleNote icon="info">「每次询问」是默认值：通过时要再确认一次。「从不允许」会直接锁住通过按钮，只能先改策略或驳回。</RuleNote>
-        <RuleNote class="rule-split">通过后订单会按流程进入下一环节，并写一条 A2A 交接；驳回则停留在当前环节，备注会进事件记录。</RuleNote>
+      <section class="panel pad">
+        <h3 data-affair-heading>我提交的</h3>
+        <div data-affair-list></div>
       </section>
     </div>
   </div>
@@ -53,4 +88,5 @@ import RuleNote from '../../components/RuleNote.astro';
 
 <script>
   import '../../scripts/approvals.ts';
+  import '../../scripts/affairs.ts';
 </script>

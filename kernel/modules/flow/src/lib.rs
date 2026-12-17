@@ -1,6 +1,6 @@
 //! 流程状态机（module: flow）
 //!
-//! 六个环节：接单与选型 → 核价与信用 → 采购与齐套 → 实验批与台架 → 量产与质检 → 发运与签收。
+//! 九个环节：订单确认 → 技术分析 → 采购确认 → 资金确定 → 货物登记 → 样件制造 → 技术测试 → 批量生产 → 交付发运。
 //! 这里只回答「第几环、下一环是谁、要不要审批、进度多少」，不改任何状态；
 //! 真正的推进（写事件、发消息、挂审批）在 `ma-state::ops`。
 
@@ -55,13 +55,17 @@ mod tests {
     use ma_model::OrderStatus;
 
     #[test]
-    fn flow_is_the_six_stages() {
+    fn flow_is_the_nine_stages() {
         let f = flow();
-        assert_eq!(f.len(), 6);
+        assert_eq!(f.len(), 9);
         assert_eq!(f[0].id, "intake");
-        assert_eq!(f[5].id, "ship");
+        assert_eq!(f[1].id, "tech");
+        assert_eq!(f[8].id, "ship");
         assert_eq!(f[2].status, OrderStatus::Making);
-        assert!(f[1].approval, "核价环必须走审批");
+        assert!(f[2].approval, "采购确认必须走审批");
+        assert!(f[3].approval, "资金确定必须走审批");
+        assert_eq!(f[6].owner, "tech");
+        assert_eq!(f[4].owner, "warehouse");
     }
 
     #[test]
@@ -69,7 +73,11 @@ mod tests {
         let f = flow();
         assert_eq!(
             next_stage(&f, "intake").map(|s| s.id.as_str()),
-            Some("finance")
+            Some("tech")
+        );
+        assert_eq!(
+            next_stage(&f, "test").map(|s| s.id.as_str()),
+            Some("mass")
         );
         assert_eq!(next_stage(&f, "ship").map(|s| s.id.as_str()), None);
         assert_eq!(next_stage(&f, "不存在").map(|s| s.id.as_str()), None);
@@ -104,8 +112,9 @@ mod tests {
     #[test]
     fn progress_is_rounded_percent() {
         let f = flow();
-        assert_eq!(progress(&f, "intake"), 17);
-        assert_eq!(progress(&f, "finance"), 33);
+        assert_eq!(progress(&f, "intake"), 11);
+        assert_eq!(progress(&f, "tech"), 22);
+        assert_eq!(progress(&f, "finance"), 44);
         assert_eq!(progress(&f, "ship"), 100);
         assert_eq!(progress(&f, "missing"), 0);
     }

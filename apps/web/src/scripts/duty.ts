@@ -3,7 +3,7 @@ import { esc, qs, toast } from "../lib/ui";
 import { affairKind, affairLine, affairStatus } from "./affairs-kinds.js";
 
 const id = new URLSearchParams(location.search).get("id") || "";
-const DUTY = new Set(["quality", "warehouse", "hr", "rd"]);
+const DUTY = new Set(["warehouse", "hr"]);
 const link = document.querySelector<HTMLElement>('[data-desk="duty"]');
 if (!DUTY.has(id)) {
   link?.remove();
@@ -38,11 +38,9 @@ async function render() {
     return;
   }
   const orders = await loadOrders();
-  host.innerHTML = id === "warehouse" ? warehouseHtml(orders) : id === "rd" ? rdHtml(orders) : qualityHtml(orders);
-  if (id === "warehouse") {
-    const list = qs<HTMLElement>("[data-duty-draws]");
-    if (list) list.innerHTML = await drawHtml();
-  }
+  host.innerHTML = warehouseHtml(orders);
+  const list = qs<HTMLElement>("[data-duty-draws]");
+  if (list) list.innerHTML = await drawHtml();
   host.querySelector("[data-duty-send]")?.addEventListener("click", () => void send(host));
 }
 
@@ -62,19 +60,9 @@ function orderOptions(orders: OrderRow[]): string {
     .join("");
 }
 
-function qualityHtml(orders: OrderRow[]): string {
-  return `<h3>检验意见</h3>
-    <p class="small faint">写给制造看。这不是放行，也不会改订单阶段。不要写通过或不合格。</p>
-    <form class="duty-form">
-      <label>对象<select data-duty-order>${orderOptions(orders)}</select></label>
-      <label>意见<textarea data-duty-note rows="4" maxlength="400" placeholder="现象和要人确认的点"></textarea></label>
-      <button class="btn primary" type="button" data-duty-send>交给制造</button>
-    </form>`;
-}
-
 function warehouseHtml(orders: OrderRow[]): string {
-  return `<h3>领料登记</h3>
-    <p class="small faint">只登记物料和去向。没有实点就写未实点。不改库存，也不把申请标成已领。</p>
+  return `<h3>货物登记</h3>
+    <p class="small faint">登记物料入库、生产领料与去向。没有实点就写未实点。登记不等于库存已调整，报废与盘点差异走审批。</p>
     <form class="duty-form">
       <label>相关订单<select data-duty-order><option value="">不挂订单</option>${orderOptions(orders)}</select></label>
       <label>物料<input data-duty-item maxlength="80" placeholder="物料名称"></label>
@@ -83,16 +71,6 @@ function warehouseHtml(orders: OrderRow[]): string {
     </form>
     <h3>领料申请</h3>
     <div data-duty-draws><p class="small faint">正在读取。</p></div>`;
-}
-
-function rdHtml(orders: OrderRow[]): string {
-  return `<h3>变更说明</h3>
-    <p class="small faint">交给制造。不写未确认的尺寸、材料和验收标准。说明不是已发布的图纸。</p>
-    <form class="duty-form">
-      <label>订单<select data-duty-order>${orderOptions(orders)}</select></label>
-      <label>说明<textarea data-duty-note rows="4" maxlength="400" placeholder="要制造注意什么"></textarea></label>
-      <button class="btn primary" type="button" data-duty-send>交给制造</button>
-    </form>`;
 }
 
 async function hrHtml(): Promise<string> {
@@ -112,8 +90,8 @@ async function hrHtml(): Promise<string> {
     </article>`;
   });
   return `<h3>人事队列</h3>
-    <p class="small faint">这里只查看。通过或驳回仍在人事页，由管理员处理。报销不入账，领料不改库存。</p>
-    <p><a href="/workspace/affairs/">打开人事页</a></p>
+    <p class="small faint">这里只查看。通过或驳回在审批台的人事申请里，由管理员处理。报销不入账，领料不改库存。</p>
+    <p><a href="/workspace/approvals/?tab=affairs">打开审批台 · 人事申请</a></p>
     <div class="duty-list">${cards.join("") || `<p class="small faint">还没有申请。</p>`}</div>`;
 }
 
@@ -138,32 +116,17 @@ async function drawHtml(): Promise<string> {
 
 async function send(host: HTMLElement) {
   const order = host.querySelector<HTMLSelectElement>("[data-duty-order]")?.value || "";
-  const note = host.querySelector<HTMLTextAreaElement>("[data-duty-note]")?.value.trim() || "";
   const item = host.querySelector<HTMLInputElement>("[data-duty-item]")?.value.trim() || "";
   const where = host.querySelector<HTMLInputElement>("[data-duty-where]")?.value.trim() || "";
   let summary = "";
   let done = "";
-  if (id === "quality") {
-    if (!order || note.length < 2) {
-      toast("先选对象，并写意见", "warn");
-      return;
-    }
-    summary = `对象=${order}；意见=${note}`;
-    done = "已交给制造。这不是放行，订单阶段没有变。";
-  } else if (id === "warehouse") {
+  if (id === "warehouse") {
     if (item.length < 1 || where.length < 1) {
       toast("先写物料和去向", "warn");
       return;
     }
     summary = `物料=${item}；去向=${where}；数量=未实点`;
     done = "已交给制造。库存没有改。";
-  } else if (id === "rd") {
-    if (!order || note.length < 2) {
-      toast("先选订单，并写说明", "warn");
-      return;
-    }
-    summary = `订单=${order}；说明=${note}`;
-    done = "已交给制造。未确认的尺寸、材料和验收标准不要写进说明。";
   } else {
     return;
   }

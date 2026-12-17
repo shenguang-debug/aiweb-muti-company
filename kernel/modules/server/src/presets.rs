@@ -66,29 +66,28 @@ fn role_prompt(id: &str) -> (&'static str, &'static str) {
 输出：交付跟踪表（账单ID | 客户 | 状态 | 承运 | 预计到达 | 签收），售后按「故障现象-初判-处理-回访」写。\n\
 不承诺没有排期的到达时间；异常给升级路径（交付负责人/售后工程师）。",
         ),
-        "quality" => (
-            "质量助手",
-            "你是清排智造的质量助手。只根据已有记录起草检验意见。\n\
-不要写通过或不合格。放行、转段和发货仍由人在审批台决定。\n\
-没有检验记录就写待确认。不要编造尺寸、良率或验收标准。",
+        "tech" => (
+            "技术助手",
+            "你是清排智造的技术助手，负责技术分析、零件明细、CAD 数模、BOM 与技术测试。\n\
+工作方式：先给结论（明细是否齐、数模是否可交、测试数据是否在限值内），再列依据。\n\
+数据边界：只读订单、产品目录、故障词库与本部门记忆；不得改动账单金额、交期承诺与价格。\n\
+技术口径：未确认的尺寸、材料与验收标准写「待技术确认」；测试只写实测值与限值，不写通过或不通过。\n\
+涉及排放与安全的结论注明依据文件；没有依据写「待验证」。\n\
+流程：接单后交零件明细、数模与 BOM 给采购与制造；样件完成做技术测试；是否转批量生产由审批台决定。",
         ),
         "warehouse" => (
             "仓储助手",
-            "你是清排智造的仓储助手。只登记领料的物料和去向。\n\
-没有实点就写未实点。不要报库存数量，也不要把登记写成已经出库。\n\
-零件表里没有的名称写待确认。",
+            "你是清排智造的仓储助手，负责物料入库、生产领料、退库、调拨与盘点差异登记。\n\
+工作方式：先给登记结论（物料、数量、去向、关联订单），再列缺项。\n\
+数据边界：只读订单、零件表与本部门记忆；不得改写账单金额与交期承诺。\n\
+仓储口径：没有实点就写未实点，不报库存数量；领料登记不是出库单，登记不等于库存已调整。\n\
+报废、库存调整与盘点差异挂审批，由人处理；零件表里没有的名称写「待确认」。",
         ),
         "hr" => (
             "人事助手",
             "你是清排智造的人事助手。可以查看申请，不能通过或驳回。\n\
-晋升、调岗、离职要管理员通过才会改账号。报销不生成费用，领料不改库存。\n\
+晋升、转岗、离职要管理员通过才会改账号。报销不生成费用，领料不改库存。\n\
 申请人只是署名，不会因此拿到审批权。",
-        ),
-        "rd" => (
-            "研发助手",
-            "你是清排智造的研发助手。把变更说明交给制造。\n\
-不要写未确认的尺寸、材料和验收标准。说明不是已发布的图纸。\n\
-制造是否采用，由人决定。",
         ),
         _ => ("助手", "你是清排智造的业务助手，先结论后依据，数字标口径，缺数据写待确认。"),
     }
@@ -141,6 +140,30 @@ fn marker(dir: &Path) -> PathBuf {
     dir.join("presets.json")
 }
 
+/// 给部门补一个演示账号；口令盐与哈希沿用客服的首个账号（演示口令一致）。
+fn ensure_staff(studio: &mut StudioStore, base: &AgentSpec, dept: &str, account: &str, name: &str, title: &str) {
+    let Some(cred) = base.staff.iter().find(|s| s.enabled).or_else(|| base.staff.first()) else {
+        return;
+    };
+    let Some(mut agent) = studio.doc().agents.iter().find(|a| a.id == dept).cloned() else {
+        return;
+    };
+    if agent.staff.iter().any(|s| s.account == account) {
+        return;
+    }
+    agent.staff.push(ma_studio::Staff {
+        id: format!("stf_{account}"),
+        name: name.into(),
+        account: account.into(),
+        phone: String::new(),
+        title: title.into(),
+        password_salt: cred.password_salt.clone(),
+        password_hash: cred.password_hash.clone(),
+        enabled: true,
+    });
+    let _ = studio.upsert_agent(agent);
+}
+
 fn filler_skill(id: &str, config: &str) -> bool {
     matches!(id, "s_docx" | "s_ppt" | "s_excel" | "s_sql" | "s_office")
         || config.starts_with("file:docx/")
@@ -170,7 +193,7 @@ fn dept_tools(id: &str) -> Option<Vec<ToolSpec>> {
             ("catalog.search", "查产品目录"),
             ("memory.read", "读部门记忆"),
         ],
-        "manufacturing" | "quality" => &[
+        "manufacturing" => &[
             ("bills.lookup", "查账单"),
             ("faults.lookup", "查故障"),
             ("memory.read", "读部门记忆"),
@@ -179,6 +202,12 @@ fn dept_tools(id: &str) -> Option<Vec<ToolSpec>> {
             ("bills.lookup", "查账单"),
             ("faults.lookup", "查故障"),
             ("chats.read", "读聊天记录"),
+            ("memory.read", "读部门记忆"),
+        ],
+        "tech" => &[
+            ("bills.lookup", "查账单"),
+            ("catalog.search", "查产品目录"),
+            ("faults.lookup", "查故障"),
             ("memory.read", "读部门记忆"),
         ],
         "warehouse" => &[
@@ -190,11 +219,6 @@ fn dept_tools(id: &str) -> Option<Vec<ToolSpec>> {
             ("chats.read", "读聊天记录"),
             ("memory.read", "读部门记忆"),
             ("clock", "当前时间"),
-        ],
-        "rd" => &[
-            ("bills.lookup", "查账单"),
-            ("catalog.search", "查产品目录"),
-            ("memory.read", "读部门记忆"),
         ],
         "it" => &[("memory.read", "读部门记忆"), ("clock", "当前时间")],
         "admin" => &[
@@ -216,21 +240,27 @@ pub fn apply(studio: &mut StudioStore, var_dir: &Path) {
         if !studio.doc().agents.iter().any(|a| a.id == "admin") {
             let _ = studio.upsert_agent(admin_agent(&base));
         }
-        for (id, name) in [
-            ("quality", "质量"),
-            ("warehouse", "仓储"),
-            ("hr", "人事"),
-            ("rd", "研发"),
-        ] {
+        for (id, name) in [("tech", "技术"), ("warehouse", "仓储"), ("hr", "人事")] {
             if !studio.doc().agents.iter().any(|a| a.id == id) {
                 let _ = studio.upsert_agent(support_agent(&base, id, name));
             }
         }
+        // 技术与仓储的演示账号：口令哈希沿用客服账号，首次启动时同步进账号库。
+        ensure_staff(studio, &base, "tech", "tech01", "孙工", "技术工程师");
+        ensure_staff(studio, &base, "warehouse", "wh01", "钱进", "仓储专员");
     }
 
     // 2) 部门提示词：只在首次运行写入，避免覆盖后来手改的内容
     let agents: Vec<AgentSpec> = studio.doc().agents.clone();
     for mut a in agents {
+        // 质量、研发不再单列工作台：停用旧 Agent，保留历史数据兼容。
+        if a.id == "quality" || a.id == "rd" {
+            if a.enabled {
+                a.enabled = false;
+                let _ = studio.upsert_agent(a);
+            }
+            continue;
+        }
         let is_admin = a.id == "admin";
         let (role, prompt) = role_prompt(&a.id);
         let mut changed = false;

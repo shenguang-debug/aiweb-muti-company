@@ -12,6 +12,19 @@ const form = document.querySelector<HTMLFormElement>('[data-mail-form]');
 let room = 'group:company';
 let directory: Directory | null = null;
 let pendingImage: { name: string; type: string; data: string } | null = null;
+let renderedRoom = '';
+let renderedHtml = '';
+let loadSeq = 0;
+let followBottom = true;
+
+box?.addEventListener(
+  'scroll',
+  () => {
+    if (!box) return;
+    followBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  },
+  { passive: true },
+);
 
 const SESSION_EXPIRED = '<div class="empty">登录状态已失效。请点设置里的「退出登录」重新登录。</div>';
 
@@ -41,17 +54,22 @@ function renderList() {
   ].join('');
 }
 
-async function loadThread() {
-  if (title) title.textContent = roomTitle(room);
-  const res = await fetch(`/api/desk/messages?room=${encodeURIComponent(room)}`, { credentials: 'same-origin' });
+async function loadThread(options: { forceBottom?: boolean } = {}) {
+  const seq = ++loadSeq;
+  const requestedRoom = room;
+  if (title) title.textContent = roomTitle(requestedRoom);
+  const res = await fetch(`/api/desk/messages?room=${encodeURIComponent(requestedRoom)}`, { credentials: 'same-origin' });
+  if (seq !== loadSeq || requestedRoom !== room) return;
   if (res.status === 401) {
     if (box) box.innerHTML = SESSION_EXPIRED;
+    renderedRoom = '';
+    renderedHtml = '';
     return;
   }
   if (!res.ok || !box) return;
   const data = (await res.json()) as { messages?: Note[] };
   const notes = data.messages || [];
-  box.innerHTML = notes.length
+  const html = notes.length
     ? notes
         .map((note) => {
           const pic = note.image
@@ -62,7 +80,27 @@ async function loadThread() {
         })
         .join('')
     : '<div class="empty">这个会话还没有消息。</div>';
-  box.scrollTop = box.scrollHeight;
+  if (requestedRoom === renderedRoom && html === renderedHtml) return;
+  const roomChanged = requestedRoom !== renderedRoom;
+  const stick = options.forceBottom || roomChanged || followBottom;
+  const prevTop = box.scrollTop;
+  box.innerHTML = html;
+  renderedRoom = requestedRoom;
+  renderedHtml = html;
+  followBottom = stick;
+  if (stick) box.scrollTop = box.scrollHeight;
+  else box.scrollTop = prevTop;
+  box.querySelectorAll<HTMLImageElement>('.mail-pic').forEach((img) => {
+    if (img.complete) return;
+    img.addEventListener(
+      'load',
+      () => {
+        if (!followBottom || renderedHtml !== html) return;
+        box.scrollTop = box.scrollHeight;
+      },
+      { once: true },
+    );
+  });
 }
 
 async function boot() {
@@ -147,7 +185,7 @@ form?.addEventListener('submit', async (event) => {
   if (input) input.value = '';
   pendingImage = null;
   paintPreview();
-  await loadThread();
+  await loadThread({ forceBottom: true });
 });
 
 void boot();

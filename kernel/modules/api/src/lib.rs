@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(r.status, 200);
         assert_eq!(r.body["count"], 1);
         assert_eq!(r.body["data"][0]["order_id"], "P20261126003");
-        assert_eq!(r.body["data"][0]["stage"], "核价与信用");
+        assert_eq!(r.body["data"][0]["stage"], "资金确定");
     }
 
     #[test]
@@ -376,13 +376,14 @@ mod tests {
     #[test]
     fn agent_docs_and_mechanisms_expose_real_values() {
         let index = agents_index();
-        assert_eq!(index["count"], 9);
+        assert_eq!(index["count"], 8);
+        assert!(index["data"].as_array().unwrap().iter().any(|a| a["id"] == "tech"));
         let one = agent_detail("cs").expect("客服详情");
         assert!(one.get("token").is_none());
         assert!(agent_detail("nobody").is_none());
         let m = mechanisms();
         assert_eq!(m["limits"]["edit_file_max_chars"], 150_000);
         assert_eq!(m["retry"]["example_third_attempt_ms"], 2000);
-        assert_eq!(m["flow"].as_array().unwrap().len(), 6);
+        assert_eq!(m["flow"].as_array().unwrap().len(), 9);
     }
 }

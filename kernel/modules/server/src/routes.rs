@@ -10,6 +10,7 @@ use ma_studio::{
 };
 use ma_state::ops::{self, NewOrder};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub fn route(req: &Request, ctx: &Ctx) -> Response {
@@ -313,6 +314,8 @@ fn api_route(req: &Request, ctx: &Ctx) -> Option<Response> {
         ("GET", ["mechanisms"]) => Some(Response::json(200, &api::mechanisms())),
         ("GET", ["flow"]) => Some(Response::json(200, &flow_json(ctx))),
         ("GET", ["stats"]) => Some(Response::json(200, &stats_json(ctx))),
+        ("GET", ["org"]) => Some(Response::json(200, &org_json())),
+        ("GET", ["cockpit"]) => Some(cockpit(req, ctx)),
         ("GET", ["state"]) => Some(scoped_state(req, ctx)),
         ("POST", ["state", "reset"]) => Some(reset(req, ctx)),
         ("GET", ["orders"]) => Some(list_orders(req, ctx)),
@@ -877,6 +880,277 @@ fn stats_json(ctx: &Ctx) -> Value {
     })
 }
 
+/// 七个业务工作台：id、名称、工作台、职责、演示账号。
+const ORG_DEPTS: [(&str, &str, &str, &str, &str); 7] = [
+    ("cs", "客服", "销售与客服工作台", "接单、客户对话、订单跟踪", "cs01"),
+    ("tech", "技术", "技术分析与测试工作台", "零件明细、CAD 数模、BOM、技术测试", "tech01"),
+    ("procurement", "采购", "采购工作台", "比价、齐套、交期", "buy01"),
+    ("finance", "财务", "财务工作台（支持部门）", "核价、信用、资金与审批分流", "fin01"),
+    ("warehouse", "仓储", "仓储工作台", "入库、生产领料、退库、盘点登记", "wh01"),
+    ("manufacturing", "制造", "制造工作台", "样件制造、批量生产、质检", "mfg01"),
+    ("delivery", "交付", "交付工作台", "发运、在途、签收与售后", "dlv01"),
+];
+
+/// 四个审批受理方向：部门、名称、受理范围。
+const APPROVAL_ROUTES: [(&str, &str, &str); 4] = [
+    ("hr", "人事", "入职、离职、转正、调岗、晋升、请假、加班、出差、招聘、薪资"),
+    ("finance", "财务", "费用报销、付款申请、借款、采购预算、项目预算、资金拨付、退款"),
+    ("it", "IT", "系统账号开通、权限变更与注销、软件采购、设备领用、数据导出、系统变更"),
+    ("warehouse", "仓储", "物料入库、物料出库、生产领料、物料退库、库存调拨、库存调整、报废、盘点差异"),
+];
+
+/// 组织与岗位：七个业务工作台 + 四个审批受理方向。
+fn org_json() -> Value {
+    let data: Vec<Value> = ORG_DEPTS
+        .iter()
+        .map(|(id, name, kind, scope, account)| {
+            json!({
+                "id": id, "name": name, "kind": kind, "workbench": true,
+                "scope": scope, "demoAccount": account
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = APPROVAL_ROUTES
+        .iter()
+        .map(|(dept, name, scope)| json!({ "dept": dept, "name": name, "scope": scope }))
+        .collect();
+    json!({
+        "object": "org",
+        "data": data,
+        "approvalRoutes": routes,
+        "retired": ["quality", "rd"],
+        "note": "质量、研发不再单列工作台；质量并入制造与技术的检验/测试记录，研发并入技术部门。历史数据保留。"
+    })
+}
+
+/// 经营驾驶舱（只读）：汇总经营、部门、订单、审批、风险与 Agent 运行数据。
+/// 只给管理员看；不提供任何修改业务数据的入口；缺失数据一律标注「暂无数据」。
+fn cockpit(req: &Request, ctx: &Ctx) -> Response {
+    if !is_owner(req, ctx) {
+        return Response::json(
+            403,
+            &json!({"error":"forbidden","message":"经营驾驶舱只对管理员开放，且只读"}),
+        );
+    }
+    let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
+    let s = store.state();
+
+    // 订单口径
+    let mut by_status: Vec<Value> = Vec::new();
+    for st in OrderStatus::ALL {
+        let rows: Vec<&Order> = s.orders.iter().filter(|o| o.status == st).collect();
+        by_status.push(json!({
+            "status": st.as_str(),
+            "label": ma_model::status_meta(st).name,
+            "count": rows.len(),
+            "amount": rows.iter().map(|o| o.amount).sum::<i64>(),
+            "dataKind": "真实数据"
+        }));
+    }
+    let total_amount: i64 = s.orders.iter().map(|o| o.amount).sum();
+    let open_orders = s.orders.iter().filter(|o| o.status != OrderStatus::Done).count();
+
+    // 部门运行
+    let mut approvals_by_route: HashMap<&'static str, (usize, usize, Vec<Value>)> = HashMap::new();
+    let mut tier_counts = HashMap::from([
+        ("low", 0usize),
+        ("medium", 0usize),
+        ("high", 0usize),
+        ("critical", 0usize),
+    ]);
+    let is_high = |tier_id: &str| matches!(tier_id, "high" | "critical");
+    for a in &s.approvals {
+        let r = crate::approval_rules::route(a);
+        let risk = crate::approval_rules::risk(a);
+        *tier_counts.entry(risk.tier_id).or_insert(0) += 1;
+        let e = approvals_by_route.entry(r.dept).or_insert((0, 0, Vec::new()));
+        if a.status == ApprovalStatus::Pending {
+            e.0 += 1;
+            if is_high(risk.tier_id) {
+                e.2.push(json!({
+                    "id": a.id, "title": a.title, "score": risk.score, "tier": risk.tier,
+                    "route": r.name, "orderId": a.order_id
+                }));
+            }
+        } else {
+            e.1 += 1;
+        }
+    }
+
+    let departments: Vec<Value> = ORG_DEPTS
+        .iter()
+        .map(|(id, name, ..)| {
+            let stage_ids: Vec<&str> = s.flow.iter().filter(|f| f.owner == *id).map(|f| f.id.as_str()).collect();
+            let current: Vec<&Order> = s
+                .orders
+                .iter()
+                .filter(|o| stage_ids.contains(&o.stage_id.as_str()))
+                .collect();
+            let (ap_pending, ap_decided, risky) = approvals_by_route.get(id).cloned().unwrap_or((0, 0, Vec::new()));
+            let msgs = s.messages.get(*id).map(|v| v.len()).unwrap_or(0);
+            let events = s.events.iter().filter(|e| e.from == *id || e.to == *id).count();
+            json!({
+                "id": id, "name": name,
+                "stages": stage_ids,
+                "orders": current.len(),
+                "orderAmount": current.iter().map(|o| o.amount).sum::<i64>(),
+                "pendingApprovals": ap_pending,
+                "decidedApprovals": ap_decided,
+                "highRiskApprovals": risky,
+                "messages": msgs,
+                "events": events,
+                "dataKind": "统计"
+            })
+        })
+        .collect();
+
+    // 审批与风险
+    let mut pending_list: Vec<Value> = Vec::new();
+    let mut pending_high: Vec<Value> = Vec::new();
+    for a in s.approvals.iter().filter(|a| a.status == ApprovalStatus::Pending) {
+        let r = crate::approval_rules::route(a);
+        let risk = crate::approval_rules::risk(a);
+        let item = json!({
+            "id": a.id, "orderId": a.order_id, "title": a.title, "amount": a.amount,
+            "route": r.name, "routeDept": r.dept, "score": risk.score, "tier": risk.tier,
+            "tierId": risk.tier_id, "missing": risk.missing, "dataKind": "统计"
+        });
+        if is_high(risk.tier_id) {
+            pending_high.push(item.clone());
+        }
+        pending_list.push(item);
+    }
+    let high_risk_pending = pending_high.len();
+    let approved = s.approvals.iter().filter(|a| a.status == ApprovalStatus::Approved).count();
+    let rejected = s.approvals.iter().filter(|a| a.status == ApprovalStatus::Rejected).count();
+    let pending = s.approvals.iter().filter(|a| a.status == ApprovalStatus::Pending).count();
+
+    // Agent 运行
+    let handoffs = ctx.handoffs.lock().unwrap_or_else(|e| e.into_inner()).list(None).len();
+    let (agent_total, agent_enabled, runs, knowledge) = {
+        let studio = ctx.studio.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = studio.doc();
+        (
+            doc.agents.len(),
+            doc.agents.iter().filter(|a| a.enabled).count(),
+            doc.runs.len(),
+            doc.knowledge.len(),
+        )
+    };
+    let messages_total: usize = s.messages.values().map(|v| v.len()).sum();
+    let production_orders = s
+        .orders
+        .iter()
+        .filter(|o| matches!(o.stage_id.as_str(), "trial" | "test" | "mass"))
+        .count();
+    let warehouse_orders = s.orders.iter().filter(|o| o.stage_id == "warehouse").count();
+    let delivery_orders = s.orders.iter().filter(|o| matches!(o.stage_id.as_str(), "mass" | "ship")).count();
+
+    let pending_txt = if pending == 0 {
+        "当前没有待审批事项".to_string()
+    } else {
+        format!("当前有 {pending} 项待审批，其中高风险及以上 {high_risk_pending} 项")
+    };
+    let basis = vec![
+        format!("订单 {} 张，合计 {} 元，未完结 {} 张（来源：state.orders）", s.orders.len(), total_amount, open_orders),
+        format!("审批 {} 项：待处理 {}、已通过 {}、已驳回 {}（来源：state.approvals）", s.approvals.len(), pending, approved, rejected),
+        format!("在制生产环节订单 {} 张，仓储登记环节 {} 张（来源：state.flow + state.orders）", production_orders, warehouse_orders),
+        format!("交接记录 {} 条，Agent {}/{} 启用，运行记录 {} 条（来源：handoffs.json、studio.json）", handoffs, agent_enabled, agent_total, runs),
+    ];
+    let mut risks: Vec<String> = pending_high
+        .iter()
+        .map(|v| format!("{} {}（{}，风险 {} 分 · {}）", v["id"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["route"].as_str().unwrap_or(""), v["score"], v["tier"].as_str().unwrap_or("")))
+        .collect();
+    if pending == 0 {
+        risks.push("暂无待处理的高风险审批".into());
+    }
+    let missing_data = vec![
+        "财务总账、回款台账与账期明细：暂无数据（演示数据不含财务台账）",
+        "库存台账与库存金额：暂无数据（仓储工作台登记未汇总为库存报表）",
+        "售后成本、客户满意度与投诉率：暂无数据",
+    ];
+    let ai = json!({
+        "advisory": true,
+        "dataKind": "统计",
+        "source": "state.json + studio.json + handoffs.json",
+        "summary": format!("{}；{} 张订单未完结，其中生产环节 {} 张、交付环节 {} 张、仓储登记 {} 张。", pending_txt, open_orders, production_orders, delivery_orders, warehouse_orders),
+        "basis": basis,
+        "risks": risks,
+        "suggestions": [
+            if high_risk_pending > 0 { "优先人工复核高风险审批，补齐缺失维度依据后再决定。" } else { "按常规节奏人工复核待审批事项。" },
+            "经营分析为规则汇总（统计口径），不是预测；如需预测请补充历史财务与售后数据。",
+            "缺失数据不推算、不补零，统一标注「暂无数据」。"
+        ],
+        "missing": missing_data,
+        "note": "AI 经营分析只读、只汇总既有数据；不审批、不改订单、不执行资金操作。"
+    });
+
+    let value = json!({
+        "object": "cockpit",
+        "readonly": true,
+        "generatedAt": ma_model::now_ms(),
+        "kpis": {
+            "orders": { "value": s.orders.len(), "dataKind": "真实数据", "source": "state.orders" },
+            "orderAmount": { "value": total_amount, "dataKind": "统计", "source": "state.orders" },
+            "openOrders": { "value": open_orders, "dataKind": "统计", "source": "state.orders" },
+            "pendingApprovals": { "value": pending, "dataKind": "真实数据", "source": "state.approvals" },
+            "highRiskPending": { "value": high_risk_pending, "dataKind": "统计", "source": "approval_rules.risk" },
+            "handoffs": { "value": handoffs, "dataKind": "真实数据", "source": "handoffs.json" },
+            "agentRuns": { "value": runs, "dataKind": "真实数据", "source": "studio.json" },
+            "messages": { "value": messages_total, "dataKind": "真实数据", "source": "state.messages" }
+        },
+        "orders": { "total": s.orders.len(), "amount": total_amount, "byStatus": by_status, "dataKind": "统计" },
+        "departments": departments,
+        "approvals": {
+            "pending": pending, "approved": approved, "rejected": rejected,
+            "byRoute": APPROVAL_ROUTES
+                .iter()
+                .map(|(dept, name, _)| json!({
+                    "dept": dept, "name": name,
+                    "pending": approvals_by_route.get(dept).map(|x| x.0).unwrap_or(0)
+                }))
+                .collect::<Vec<_>>(),
+            "pendingList": pending_list,
+            "dataKind": "统计"
+        },
+        "finance": {
+            "orderAmount": { "value": total_amount, "dataKind": "统计", "note": "订单口径，不等于会计口径" },
+            "receivables": { "value": null, "dataKind": "暂无数据", "note": "回款台账：暂无数据" },
+            "ledger": { "value": null, "dataKind": "暂无数据", "note": "财务总账：暂无数据" }
+        },
+        "supply": {
+            "warehouseOrders": { "value": warehouse_orders, "dataKind": "统计", "source": "state.orders" },
+            "inventory": { "value": null, "dataKind": "暂无数据", "note": "库存台账：暂无数据" },
+            "purchaseLedger": { "value": null, "dataKind": "暂无数据", "note": "采购到货台账：暂无数据" }
+        },
+        "production": {
+            "orders": { "value": production_orders, "dataKind": "统计", "source": "state.orders" },
+            "workOrders": { "value": null, "dataKind": "暂无数据", "note": "生产工单明细：暂无数据（以制造工作台为准）" },
+            "defectRate": { "value": null, "dataKind": "暂无数据", "note": "质量不良率：暂无数据" }
+        },
+        "delivery": {
+            "orders": { "value": delivery_orders, "dataKind": "统计", "source": "state.orders" },
+            "done": { "value": s.orders.iter().filter(|o| o.status == OrderStatus::Done).count(), "dataKind": "统计" },
+            "aftersales": { "value": s.orders.iter().filter(|o| o.status == OrderStatus::Aftersales).count(), "dataKind": "统计" },
+            "afterSalesCost": { "value": null, "dataKind": "暂无数据", "note": "售后成本：暂无数据" }
+        },
+        "risk": {
+            "tiers": tier_counts,
+            "highRiskPending": high_risk_pending,
+            "pendingHighRisk": pending_high,
+            "method": "100 分制六维度：资金来源 20 / 交易真实性 25 / 财务合规 20 / 成本合理性 15 / 资金安全 10 / 经营决策合理性 10；0–19 低、20–39 中、40–59 高、60–100 重大",
+            "advisory": true
+        },
+        "agents": {
+            "total": agent_total, "enabled": agent_enabled, "runs": runs, "knowledge": knowledge,
+            "handoffs": handoffs, "messages": messages_total, "dataKind": "真实数据"
+        },
+        "ai": ai,
+        "missing": missing_data
+    });
+    Response::json(200, &value)
+}
+
 fn handoff_file_save(req: &Request, ctx: &Ctx) -> Response {
     let Some(info) = current_login(req, ctx) else {
         return unauthorized("请先登录");
@@ -1072,18 +1346,7 @@ fn with_reply_alias(response: Response) -> Response {
 /// 部门当前能看到的订单：管理员看全部；员工只看流程当前阶段属于自己部门的订单。
 /// 订单一旦交接给下一部门，上一部门就不再从该接口看到客户与订单详情。
 fn dept_desk(id: &str) -> &'static str {
-    match id {
-        "cs" => "客服",
-        "finance" => "财务",
-        "procurement" => "采购",
-        "manufacturing" => "制造",
-        "delivery" => "交付",
-        "quality" => "质量",
-        "warehouse" => "仓储",
-        "hr" => "人事",
-        "rd" => "研发",
-        _ => "当前环节的部门",
-    }
+    crate::approval_rules::dept_name(id)
 }
 
 /// 发给助手时，把员工订单列表里已有的这张单附上。不含价格、交期和验收标准。
@@ -1325,24 +1588,34 @@ fn list_approvals(req: &Request, ctx: &Ctx) -> Response {
     }
     let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let state = store.state();
+    // 可见范围：流程当前环节属于本部门的订单，或分流到本部门处理的审批。
+    let mine = |a: &Approval| -> bool {
+        let visible = state
+            .order(&a.order_id)
+            .map(|o| order_visible_to(&info, state, o))
+            .unwrap_or(false);
+        let routed = !info.dept_id.is_empty()
+            && crate::approval_rules::route(a).dept == info.dept_id;
+        visible || routed
+    };
     let pending: Vec<Value> = state
         .approvals
         .iter()
         .filter(|a| a.status == ApprovalStatus::Pending)
-        .filter(|a| state.order(&a.order_id).map(|o| order_visible_to(&info, state, o)).unwrap_or(false))
-        .filter_map(|a| serde_json::to_value(a).ok())
+        .filter(|a| mine(a))
+        .map(crate::approval_rules::approval_value)
         .collect();
     let mut decided: Vec<&Approval> = state
         .approvals
         .iter()
         .filter(|a| a.status != ApprovalStatus::Pending)
-        .filter(|a| state.order(&a.order_id).map(|o| order_visible_to(&info, state, o)).unwrap_or(false))
+        .filter(|a| mine(a))
         .collect();
     decided.sort_by(|a, b| b.decided_at.unwrap_or(b.at).cmp(&a.decided_at.unwrap_or(a.at)));
     let recent: Vec<Value> = decided
         .into_iter()
         .take(5)
-        .filter_map(|a| serde_json::to_value(a).ok())
+        .map(crate::approval_rules::approval_value)
         .collect();
     Response::json(
         200,
@@ -1350,7 +1623,8 @@ fn list_approvals(req: &Request, ctx: &Ctx) -> Response {
             "object":"list",
             "pending": pending.len(),
             "data": pending,
-            "recent": recent
+            "recent": recent,
+            "routing": "审批按类型分流：人事 / 财务 / IT / 仓储；风险评分为确定性初筛，仅作人工审批辅助。"
         }),
     )
 }
@@ -1362,11 +1636,23 @@ fn decide(req: &Request, id: &str, ctx: &Ctx) -> Response {
     if info.role != LoginRole::Owner {
         let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
         let state = store.state();
-        let ap = state.approval(id);
-        let visible = ap.and_then(|a| state.order(&a.order_id))
-            .map(|o| order_visible_to(&info, state, o)).unwrap_or(false);
-        if !visible {
-            return Response::json(403, &json!({"error":"forbidden","message":"这个审批还在其他部门"}));
+        let Some(ap) = state.approval(id) else {
+            return Response::json(404, &json!({"error":"approval_not_found","message": format!("没有审批 {id}")}));
+        };
+        let visible = state
+            .order(&ap.order_id)
+            .map(|o| order_visible_to(&info, state, o))
+            .unwrap_or(false);
+        let r = crate::approval_rules::route(ap);
+        if !visible && r.dept != info.dept_id {
+            return Response::json(
+                403,
+                &json!({
+                    "error":"forbidden",
+                    "message": format!("这个审批已分流到「{}」，只能由该部门或管理员处理", r.name),
+                    "route": { "dept": r.dept, "name": r.name, "rule": r.rule }
+                }),
+            );
         }
     }
     let body = match body_or_400(req) {
@@ -1398,7 +1684,7 @@ fn decide(req: &Request, id: &str, ctx: &Ctx) -> Response {
             let approval = store
                 .state()
                 .approval(id)
-                .and_then(|a| serde_json::to_value(a).ok())
+                .map(crate::approval_rules::approval_value)
                 .unwrap_or(Value::Null);
             Response::json(200, &json!({"ok":true,"approval": approval}))
         }
@@ -1815,14 +2101,17 @@ pub fn agent_tool_allowed(agent_id: &str, tool_id: &str) -> bool {
         "procurement" => {
             matches!(tool_id, "bills.lookup" | "parts.lookup" | "catalog.search" | "memory.read")
         }
-        "manufacturing" | "quality" => matches!(tool_id, "bills.lookup" | "faults.lookup" | "memory.read"),
+        "manufacturing" => matches!(tool_id, "bills.lookup" | "faults.lookup" | "memory.read"),
         "delivery" => matches!(tool_id, "bills.lookup" | "faults.lookup" | "chats.read" | "memory.read"),
+        "tech" => matches!(tool_id, "bills.lookup" | "catalog.search" | "faults.lookup" | "memory.read"),
         "warehouse" => matches!(tool_id, "bills.lookup" | "parts.lookup" | "memory.read"),
         "hr" => matches!(tool_id, "chats.read" | "memory.read" | "clock"),
-        "rd" => matches!(tool_id, "bills.lookup" | "catalog.search" | "memory.read"),
         "it" => matches!(tool_id, "memory.read" | "clock"),
-        "admin" => matches!(tool_id, "bills.lookup" | "chats.read" | "memory.read"),
-        _ => matches!(tool_id, "memory.read" | "bills.lookup" | "clock"),
+        "admin" | "owner" => matches!(tool_id, "bills.lookup" | "chats.read" | "memory.read"),
+        // 质量、研发已并入技术 / 制造；旧 Agent 只留只读记忆，不能再调业务工具。
+        "quality" => matches!(tool_id, "memory.read"),
+        "rd" => matches!(tool_id, "memory.read" | "bills.lookup" | "catalog.search"),
+        _ => matches!(tool_id, "memory.read"),
     }
 }
 
@@ -4940,6 +5229,9 @@ fn portal_file_save(req: &Request, ctx: &Ctx) -> Response {
         if !crate::inbox::customer_ok(customer) {
             return Response::json(422, &json!({"error":"attachment","message":"先选中一通客户对话"}));
         }
+        if customer_who(ctx, customer).is_none() {
+            return Response::json(422, &json!({"error":"attachment","message":"没有这个客户，附件没有保存"}));
+        }
         customer.to_string()
     } else {
         return Response::json(403, &json!({"error":"forbidden","message":"只有客户和客服可以上传这份附件"}));
@@ -5999,9 +6291,11 @@ mod tests {
         assert_eq!(res.status, 200);
         let v: Value = serde_json::from_slice(&res.body).unwrap();
         let agents = v["doc"]["agents"].as_array().unwrap();
-        assert_eq!(agents.len(), 10);
+        assert_eq!(agents.len(), 9);
         assert!(agents.iter().any(|a| a["id"] == "admin"));
-        assert!(agents.iter().any(|a| a["id"] == "quality"));
+        assert!(agents.iter().any(|a| a["id"] == "tech" && a["enabled"] == true));
+        assert!(!agents.iter().any(|a| a["id"] == "quality"));
+        assert!(!agents.iter().any(|a| a["id"] == "rd"));
         let cs = agents.iter().find(|a| a["id"] == "cs").unwrap();
         assert!(!cs["skills"].as_array().unwrap().iter().any(|s| s["id"] == "s_docx"));
         assert!(cs["tools"].as_array().unwrap().iter().any(|t| t["id"] == "bills.lookup"));
@@ -6485,6 +6779,18 @@ mod tests {
         assert_eq!(res.status, 200);
         let v: Value = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(v["ok"], true);
+        // 新流程：订单确认 → 技术分析（无需审批）→ 采购确认（需审批）。
+        let res = route(
+            &with_owner(req(
+                "POST",
+                "/api/v1/orders/P20261126102000/advance",
+                json!({"by":"林川"}),
+            ), &c),
+            &c,
+        );
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["ok"], true);
         let approval_id = v["approval"]["id"].as_str().unwrap().to_string();
         assert!(approval_id.starts_with("AP-"));
 
@@ -6502,7 +6808,38 @@ mod tests {
             &c,
         );
         let v: Value = serde_json::from_slice(&res.body).unwrap();
-        assert_eq!(v["stageId"], "finance");
+        assert_eq!(v["stageId"], "procurement");
+    }
+
+    #[test]
+    fn cockpit_is_readonly_for_owner_only() {
+        let c = ctx();
+        let res = route(&req("GET", "/api/v1/cockpit", Value::Null), &c);
+        assert_eq!(res.status, 403, "未登录不能看驾驶舱");
+        let res = route(&with_owner(req("GET", "/api/v1/cockpit", Value::Null), &c), &c);
+        assert_eq!(res.status, 200, "{}", String::from_utf8_lossy(&res.body));
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["readonly"], true);
+        assert_eq!(v["kpis"]["orders"]["value"], 8);
+        assert!(v["departments"].as_array().unwrap().iter().any(|d| d["id"] == "tech"));
+        assert_eq!(v["ai"]["advisory"], true);
+        assert!(!v["missing"].as_array().unwrap().is_empty());
+        // 只读：没有写入口
+        let res = route(&with_owner(req("POST", "/api/v1/cockpit", json!({})), &c), &c);
+        assert!(res.status == 404 || res.status == 405);
+        // 审批列表带分流部门与风险评分
+        let res = route(&with_owner(req("GET", "/api/v1/approvals", Value::Null), &c), &c);
+        assert_eq!(res.status, 200);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        let first = &v["data"][0];
+        assert!(first["route"]["dept"].is_string());
+        assert!(first["risk"]["score"].is_number());
+        assert_eq!(first["risk"]["advisory"], true);
+        // 组织：七个工作台 + 四条审批分流
+        let res = route(&with_owner(req("GET", "/api/v1/org", Value::Null), &c), &c);
+        let v: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(v["data"].as_array().unwrap().len(), 7);
+        assert_eq!(v["approvalRoutes"].as_array().unwrap().len(), 4);
     }
 
     #[test]

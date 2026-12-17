@@ -56,6 +56,7 @@ import { hashPassword, verifyPassword } from "./crypto.js";
 import { all, get, run, withTransaction } from "./db.js";
 import { AppError, isAppError } from "./errors.js";
 import { listSandbox, officeFile, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.js";
+import { extractUpload, MAX_UPLOAD_BYTES } from "./upload-extract.js";
 import { createMirror, currentPointer, decideFileChangeReview, diffLines, readAuthorizedFile, requestFileChangeReview, restoreVersion, saveProposal, writeback } from "./files.js";
 import { assertBindHost, isPrivateIpv4, lanIpv4 } from "./host.js";
 import { decideKernelRequest, decideRequest, listGrants, listGrantsForAdmin, listQueue, listQueueForKernel, listSubjects, revokeGrant, revokeGrantForAdmin, submitCompanyIndex, submitGrantRequest, submitKernelCompanyIndex, submitKernelGrantRequest, } from "./access.js";
@@ -366,8 +367,60 @@ async function handle(req, res, options, sessionLoginLimiter) {
                     throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
                 const text = currentFile.versions.at(-1)?.text ?? "";
                 const result = await classifyFile(currentFile.name, "text/plain", Buffer.from(text, "utf8"), currentFile.classification ?? "internal");
-                setSandboxClassification(mirrorRoot, box, id, result);
+                await setSandboxClassification(mirrorRoot, box, id, result);
                 send(res, 200, result, req, options);
+                return;
+            }
+            if (op === "upload") {
+                const box = String(body.box ?? "");
+                assertSandboxBox(options.db, actor, box, true);
+                const orderId = typeof body.orderId === "string" ? body.orderId : "";
+                const items = Array.isArray(body.files) ? body.files : [];
+                if (!items.length)
+                    throw new AppError(400, "upload_empty", "先选择要上传的文件");
+                if (items.length > 20)
+                    throw new AppError(400, "upload_count", "一次最多上传 20 个文件");
+                const files = [];
+                const failed = [];
+                for (const item of items) {
+                    const itemName = typeof item?.name === "string" ? item.name : "";
+                    try {
+                        if (typeof item?.data !== "string" || !item.data)
+                            throw new AppError(400, "upload_empty", "文件是空的");
+                        const bytes = Buffer.from(item.data, "base64");
+                        if (!bytes.length)
+                            throw new AppError(400, "upload_empty", "文件是空的");
+                        if (bytes.length > MAX_UPLOAD_BYTES)
+                            throw new AppError(413, "upload_size", "单个文件不能超过 1 MB");
+                        const text = extractUpload(itemName, bytes);
+                        const saved = await saveSandbox(mirrorRoot, {
+                            box,
+                            folder: "user",
+                            name: itemName.trim(),
+                            orderId,
+                            sourceName: "",
+                            text,
+                        });
+                        try {
+                            const classified = await classifyFile(saved.file.name, "text/plain", Buffer.from(text, "utf8"), saved.file.classification ?? "internal");
+                            await setSandboxClassification(mirrorRoot, box, saved.file.id, classified);
+                            saved.file.classification = classified.classification;
+                            saved.file.classificationSuggestion = classified.suggestion;
+                        }
+                        catch {
+                            /* 分类失败不影响文件上传，服务端默认按 internal 保护 */
+                        }
+                        files.push(saved.file);
+                    }
+                    catch (error) {
+                        failed.push({ name: itemName, message: error instanceof AppError ? error.message : "文件没有上传" });
+                    }
+                }
+                if (!files.length) {
+                    const first = failed[0];
+                    throw new AppError(400, "upload_failed", first ? `${first.name || "文件"}：${first.message}` : "文件没有上传");
+                }
+                send(res, 200, { files, failed }, req, options);
                 return;
             }
             throw new AppError(400, "unknown_action", "没有这个沙箱动作");
@@ -1251,7 +1304,7 @@ function readJson(req) {
             if (tooLarge)
                 return;
             size += chunk.length;
-            if (size > 1_000_000) {
+            if (size > 8_000_000) {
                 tooLarge = true;
                 chunks.length = 0;
                 return;

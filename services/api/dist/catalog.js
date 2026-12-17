@@ -8,12 +8,14 @@ export const WORK_DEPT = {
     procurement: "10000000-0000-4000-8000-000000000007",
     manufacturing: "10000000-0000-4000-8000-000000000008",
     delivery: "10000000-0000-4000-8000-000000000009",
+    warehouse: "10000000-0000-4000-8000-00000000000b",
 };
 export const KERNEL_BRIDGE = "20000000-0000-4000-8000-000000000099";
 const WORK_USER = {
     procurement: "20000000-0000-4000-8000-00000000000a",
     manufacturing: "20000000-0000-4000-8000-00000000000b",
     delivery: "20000000-0000-4000-8000-00000000000c",
+    warehouse: "20000000-0000-4000-8000-00000000000e",
 };
 const PLUGINS = [
     ["text", "文本预览"],
@@ -57,13 +59,15 @@ export function ensureCatalog(db) {
     run(db, `INSERT OR IGNORE INTO departments (id, code, name, department_type, is_seeded)
      VALUES (?, 'procurement', '采购', 'business', 1),
             (?, 'manufacturing', '制造', 'business', 1),
-            (?, 'delivery', '交付', 'business', 1)`, WORK_DEPT.procurement, WORK_DEPT.manufacturing, WORK_DEPT.delivery);
+            (?, 'delivery', '交付', 'business', 1),
+            (?, 'warehouse', '仓储', 'business', 1)`, WORK_DEPT.procurement, WORK_DEPT.manufacturing, WORK_DEPT.delivery, WORK_DEPT.warehouse);
     run(db, `INSERT OR IGNORE INTO internal_users (id, username, display_name, email, principal_class, status)
      VALUES (?, 'kernel-bridge', '内核员工镜像', 'kernel-bridge@example.invalid', 'employee', 'active')`, KERNEL_BRIDGE);
     const departmentUsers = [
         [WORK_USER.procurement, "demo-procurement", "合成采购员工", "demo-procurement@example.invalid", WORK_DEPT.procurement],
         [WORK_USER.manufacturing, "demo-manufacturing", "合成制造员工", "demo-manufacturing@example.invalid", WORK_DEPT.manufacturing],
         [WORK_USER.delivery, "demo-delivery", "合成交付员工", "demo-delivery@example.invalid", WORK_DEPT.delivery],
+        [WORK_USER.warehouse, "demo-warehouse-desk", "合成仓储员工", "demo-warehouse-desk@example.invalid", WORK_DEPT.warehouse],
     ];
     for (const [userId, username, displayName, email, departmentId] of departmentUsers) {
         run(db, `INSERT OR IGNORE INTO internal_users (id, username, display_name, email, principal_class, status)
@@ -113,7 +117,7 @@ export function ensureCatalog(db) {
         },
     });
     run(db, "UPDATE tools SET input_schema = ? WHERE code = 'fixed_cost_template'", excelSchema);
-    for (const departmentId of [DEPT.customer_service, DEPT.sales, DEPT.technology, DEPT.finance, WORK_DEPT.procurement, WORK_DEPT.manufacturing, WORK_DEPT.delivery]) {
+    for (const departmentId of [DEPT.customer_service, DEPT.sales, DEPT.technology, DEPT.finance, WORK_DEPT.procurement, WORK_DEPT.manufacturing, WORK_DEPT.delivery, WORK_DEPT.warehouse]) {
         run(db, `INSERT OR IGNORE INTO department_tool_bindings (department_id, tool_id, visible, enabled, configured_by)
        VALUES (?, '80000000-0000-4000-8000-000000000003', 1, 1, ?)`, departmentId, USER.super);
     }
@@ -174,5 +178,9 @@ export function kernelDepartmentId(deptCode) {
         return WORK_DEPT.manufacturing;
     if (deptCode === "delivery")
         return WORK_DEPT.delivery;
+    if (deptCode === "tech" || deptCode === "rd")
+        return DEPT.technology;
+    if (deptCode === "warehouse")
+        return WORK_DEPT.warehouse;
     return null;
 }

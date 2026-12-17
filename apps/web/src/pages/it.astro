@@ -149,7 +149,7 @@ import '../styles/workspace.css';
 </Document>
 
 <script>
-  import { qs } from '../lib/ui';
+  import { qs, esc } from '../lib/ui';
 
   const PLUGINS = [
     { key: "text", name: "文本" },
@@ -177,10 +177,6 @@ import '../styles/workspace.css';
   const deptSel = qs<HTMLSelectElement>("[data-it-dept]");
   const log = qs<HTMLElement>("[data-it-log]");
   const input = qs<HTMLTextAreaElement>("[data-it-input]");
-
-  function esc(value: string): string {
-    return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-  }
 
   function say(text: string) {
     if (note) note.textContent = text;

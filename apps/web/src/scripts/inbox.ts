@@ -41,7 +41,7 @@ function fileHtml(files: InboxFile[] | undefined): string {
         return `<div class="attach-order"><b>${esc(file.name)}</b><span>${esc(file.id)}</span><span>${esc(file.detail || "")}</span></div>`;
       }
       if (file.kind === "image") {
-        return `<a href="/api/v1/portal/files/${encodeURIComponent(file.id)}" target="_blank" rel="noopener"><img class="attach-pic" src="/api/v1/portal/files/${encodeURIComponent(file.id)}" alt="${esc(file.name)}" /></a>`;
+        return `<img class="attach-pic" src="/api/v1/portal/files/${encodeURIComponent(file.id)}" alt="${esc(file.name)}" title="双击预览" />`;
       }
       return `<a class="attach-file" href="/api/v1/portal/files/${encodeURIComponent(file.id)}">${esc(file.name)}</a>`;
     })

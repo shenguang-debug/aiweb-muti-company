@@ -199,9 +199,12 @@ function applyDecision(db, requestId, decision, note, deciderUserId, label) {
     return { id: row.id, status, tool };
 }
 const NEXT_DEPT = {
-    cs: { dept: "finance", name: "王敏 · 财务" },
-    finance: { dept: "procurement", name: "赵岩 · 采购" },
-    procurement: { dept: "manufacturing", name: "陈立 · 制造" },
+    cs: { dept: "tech", name: "孙工 · 技术" },
+    tech: { dept: "procurement", name: "赵岩 · 采购" },
+    rd: { dept: "procurement", name: "赵岩 · 采购" },
+    procurement: { dept: "finance", name: "王敏 · 财务" },
+    finance: { dept: "warehouse", name: "钱进 · 仓储" },
+    warehouse: { dept: "manufacturing", name: "陈立 · 制造" },
     manufacturing: { dept: "delivery", name: "周航 · 交付" },
     delivery: { dept: "cs", name: "李倩 · 客服" },
 };

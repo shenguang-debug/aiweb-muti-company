@@ -1,40 +1,17 @@
 ---
-import Workspace from '../../layouts/Workspace.astro';
+// 人事功能已并入审批台；保留旧地址，跳到审批台的人事页签。
 ---
-
-<Workspace title="人事" active="affairs">
-  <div class="page-head">
-    <div>
-      <div class="page-kicker kicker">PEOPLE</div>
-      <h1>人事</h1>
-      <p class="sub" data-affair-note></p>
-    </div>
-  </div>
-  <div class="cols">
-    <section class="panel pad">
-      <h3>提交一条</h3>
-      <form class="stack affair-form" data-affair-form>
-        <label class="field"><span>类型</span><select class="input" name="kind" data-affair-kind></select></label>
-        <label class="field" data-affair-field="nextTitle"><span>新职务</span><input class="input" name="nextTitle" maxlength="40" placeholder="通过之前，现在的职务不变" /></label>
-        <label class="field" data-affair-field="nextAgent"><span>调去的部门</span><select class="input" name="nextAgentId" data-affair-agents><option value="">不换部门</option></select></label>
-        <label class="field" data-affair-field="start"><span data-affair-start>开始</span><input class="input" name="start" type="date" lang="en-CA" /></label>
-        <label class="field" data-affair-field="end"><span data-affair-end>结束</span><input class="input" name="end" type="date" lang="en-CA" /></label>
-        <label class="field" data-affair-field="place"><span>地点</span><input class="input" name="place" maxlength="80" /></label>
-        <label class="field" data-affair-field="item"><span data-affair-item>事项</span><input class="input" name="item" maxlength="80" /></label>
-        <label class="field" data-affair-field="amount"><span>申请金额</span><input class="input" name="amount" maxlength="40" placeholder="照实填写。未确认，不是报价或成本" /></label>
-        <label class="field" data-affair-field="cover"><span>申请人</span><input class="input" name="cover" maxlength="40" placeholder="这次是谁申请的" /></label>
-        <label class="field" data-affair-field="note"><span>说明</span><textarea class="textarea" name="note" maxlength="400" rows="3"></textarea></label>
-        <button class="btn primary" type="submit">提交</button>
-        <p class="small faint" data-affair-msg></p>
-      </form>
-    </section>
-    <section class="panel pad">
-      <h3>我提交的</h3>
-      <div data-affair-list></div>
-    </section>
-  </div>
-</Workspace>
-
-<script>
-  import '../../scripts/affairs.ts';
-</script>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="refresh" content="0; url=/workspace/approvals/?tab=affairs" />
+    <title>人事 · 已并入审批台</title>
+  </head>
+  <body>
+    <p>人事申请已并入 <a href="/workspace/approvals/?tab=affairs">审批台</a>，正在跳转…</p>
+    <script is:inline>
+      location.replace('/workspace/approvals/?tab=affairs');
+    </script>
+  </body>
+</html>

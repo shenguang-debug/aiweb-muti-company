@@ -17,7 +17,6 @@ import '../../styles/legacy/studio.css';
       <div class="nav-label">工作区</div>
       <button data-tab="overview" class="tab active" type="button">总览</button>
       <button data-tab="staff" class="tab" type="button">员工</button>
-      <button data-tab="affairs" class="tab" type="button">人事</button>
       <button data-tab="mail" class="tab" type="button">消息</button>
       <button data-tab="knowledge" class="tab" type="button">知识库</button>
       <button data-tab="workflows" class="tab" type="button">工作流</button>
@@ -107,5 +106,7 @@ import '../../styles/legacy/studio.css';
 
 <script>
   import '../../scripts/legacy/studio.js';
+  import { mountCockpit } from '../../scripts/cockpit';
+  mountCockpit();
 </script>
 </Document>

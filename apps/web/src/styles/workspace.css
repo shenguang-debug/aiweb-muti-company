@@ -1,4 +1,4 @@
-/* ---------- 工作台外壳 ---------- */
+﻿/* ---------- 工作台外壳 ---------- */
 .ws {
   display: flex;
   min-height: 100vh;
@@ -2003,6 +2003,64 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
   color: var(--muted);
   padding: 0;
 }
+.upload-card {
+  width: min(620px, 100%);
+}
+.upload-pick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.upload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.upload-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 13px;
+}
+.upload-list li b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.upload-list li span {
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+.upload-list li button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  flex: none;
+}
+.upload-empty {
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  padding: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
 .review-item {
   display: grid;
   gap: 4px;
@@ -3557,3 +3615,13 @@ html[data-dept="rd"] .agents .agent-item:not([data-side-agent="rd"]){display:non
 .duty-list { display: grid; margin-top: 8px; }
 .duty-list article { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
 .duty-list span, .duty-list p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.affair-note { margin: 0 0 12px; }
+.affair-actions { display: flex; gap: 8px; margin-top: 8px; }
+.ap-tabs { margin: 0 0 16px; }
+.review-reply { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); max-height: 260px; overflow: auto; }
+.review-card .section-head { margin-bottom: 6px; }
+.ws-lightbox { position: fixed; inset: 0; z-index: 90; background: rgba(12, 20, 16, 0.82); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.ws-lightbox[hidden] { display: none; }
+.ws-lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); }
+.ws-lightbox button { position: absolute; top: 18px; right: 22px; width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.92); color: #12201a; font-size: 16px; cursor: pointer; }
+img.attach-pic, img.mail-pic { cursor: zoom-in; }

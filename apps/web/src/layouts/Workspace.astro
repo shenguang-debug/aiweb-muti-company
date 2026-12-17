@@ -15,7 +15,6 @@ const nav = [
   { id: 'agents', href: '/workspace/agent/', label: '工作台', short: '工作台', icon: 'bot' },
   { id: 'flow', href: '/workspace/flow/', label: '任务交接', short: '交接', icon: 'flow' },
   { id: 'messages', href: '/workspace/messages/', label: '消息', short: '消息', icon: 'chat' },
-  { id: 'affairs', href: '/workspace/affairs/', label: '人事', short: '人事', icon: 'user' },
 ];
 ---
 
@@ -71,14 +70,13 @@ const nav = [
             if (!raw || raw.role !== 'employee') return;
             var depts = {
               cs: ['客服 · 销售', '客', '对客咨询与接单', '#f6ecdd', '#9a6a2a'],
-              finance: ['财务', '财', '核价、账期与放行', '#e9f1eb', '#2a5b46'],
+              tech: ['技术', '技', '零件明细、数模与测试', '#eceef8', '#3f4f86'],
               procurement: ['采购', '采', '比价、齐套与交期', '#eceaf5', '#5b4b9a'],
-              manufacturing: ['制造', '造', '实验批到量产', '#e7eef8', '#335e91'],
+              finance: ['财务', '财', '核价、资金与审批支持', '#e9f1eb', '#2a5b46'],
+              warehouse: ['仓储', '仓', '入库、领料与盘点登记', '#f4efe4', '#6a5a32'],
+              manufacturing: ['制造', '造', '样件制造到批量生产', '#e7eef8', '#335e91'],
               delivery: ['交付', '交', '发运、安装与售后', '#f8e9e6', '#9a4438'],
-              quality: ['质量', '质', '检验意见，不代替放行', '#e7f1ec', '#1c6b52'],
-              warehouse: ['仓储', '仓', '领料登记，不改库存', '#f4efe4', '#6a5a32'],
-              hr: ['人事', '人', '查看申请，不代替审批', '#e7eef2', '#3d5c6e'],
-              rd: ['研发', '研', '变更说明，不写未确认参数', '#eceef8', '#3f4f86']
+              hr: ['人事', '人', '查看申请，不代替审批', '#e7eef2', '#3d5c6e']
             };
             if (!raw.deptId) {
               depts.admin = ['管理员', '管', '管理工作台', '#e7f1ec', '#1c6b52'];

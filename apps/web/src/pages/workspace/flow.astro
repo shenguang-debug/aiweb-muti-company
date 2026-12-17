@@ -58,6 +58,13 @@ import Workspace from '../../layouts/Workspace.astro';
         <div class="section-head"><h3>已发出</h3></div>
         <div class="stack" data-ho-out></div>
       </section>
+      <section class="panel review-card" data-ho-review>
+        <div class="section-head"><h3>交接审批</h3><span class="small faint">只检查，不代替审批</span></div>
+        <p class="small faint">助手按这个部门的规则检查，只写建议。不会提交，也不会通过。</p>
+        <div data-review-list></div>
+        <div class="review-reply" data-review-reply hidden></div>
+        <p class="small" data-review-note></p>
+      </section>
     </div>
   </div>
 </Workspace>

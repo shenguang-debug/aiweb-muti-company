@@ -13,6 +13,7 @@ pub mod demand;
 pub mod customer_gate;
 pub mod duty_gate;
 pub mod appdb;
+pub mod approval_rules;
 pub mod bench;
 pub mod http;
 pub mod memory;

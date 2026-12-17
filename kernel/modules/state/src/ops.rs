@@ -408,6 +408,11 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
         displacement
     };
     let first = s.flow.first().cloned();
+    // 与推进时同一口径：首环进度取自流程（9 环时首环为 11%），避免新单与种子单口径不一致。
+    let progress = first
+        .as_ref()
+        .map(|f| flow::progress(&s.flow, &f.id))
+        .unwrap_or(5);
     let amount = unit_price * qty;
     let order = Order {
         id: fresh_order_id(s),
@@ -430,7 +435,7 @@ pub fn create(s: &mut AppState, input: NewOrder) -> Order {
             .as_ref()
             .map(|f| f.id.clone())
             .unwrap_or_else(|| "intake".into()),
-        progress: 5,
+        progress,
         created_at: now_ms(),
         due_at: now_ms() + 26 * 86_400_000,
         owner: first
@@ -526,16 +531,16 @@ mod tests {
         )
         .expect("审批存在");
         let before_events = s.events.len();
-        let out = advance(&mut s, order_id, "测试员");
+        let out = advance(&mut s, order_id, "测试员"); // 资金确定 → 货物登记（无需审批）
         assert!(out.ok, "{}", out.message);
-        assert!(out.message.contains("采购与齐套"));
+        assert!(out.message.contains("货物登记"));
         let order = s.order(order_id).unwrap();
-        assert_eq!(order.stage_id, "procurement");
-        assert_eq!(order.owner, "procurement");
+        assert_eq!(order.stage_id, "warehouse");
+        assert_eq!(order.owner, "warehouse");
         assert_eq!(order.status, OrderStatus::Making);
         assert!(order.events.len() > 3);
         assert_eq!(s.events.len(), before_events + 1);
-        assert!(s.messages["procurement"]
+        assert!(s.messages["warehouse"]
             .iter()
             .any(|m| m.text.contains(order_id)));
     }
@@ -543,12 +548,18 @@ mod tests {
     #[test]
     fn advance_into_approval_stage_creates_pending_approval() {
         let mut s = fresh();
-        let out = advance(&mut s, "P20261126102000", "测试员"); // intake → finance（需审批）
+        // intake → tech（无需审批）
+        let first = advance(&mut s, "P20261126102000", "测试员");
+        assert!(first.ok, "{}", first.message);
+        assert!(first.approval.is_none());
+        assert_eq!(s.order("P20261126102000").unwrap().stage_id, "tech");
+        // tech → procurement（需审批）
+        let out = advance(&mut s, "P20261126102000", "测试员");
         assert!(out.ok, "{}", out.message);
         let approval = out.approval.expect("应生成审批");
-        assert_eq!(approval.kind, ApprovalType::Credit);
+        assert_eq!(approval.kind, ApprovalType::Po);
         assert_eq!(approval.status, ApprovalStatus::Pending);
-        assert_eq!(approval.stage_id.as_deref(), Some("finance"));
+        assert_eq!(approval.stage_id.as_deref(), Some("procurement"));
         assert_eq!(s.approvals[0].id, approval.id);
         // 再推一次被待审批挡住
         let again = advance(&mut s, "P20261126102000", "测试员");
@@ -559,8 +570,10 @@ mod tests {
     #[test]
     fn never_policy_blocks_advance() {
         let mut s = fresh();
-        s.policy.credit = PermissionMode::Never;
-        let out = advance(&mut s, "P20261126102000", "测试员");
+        s.policy.po = PermissionMode::Never;
+        let first = advance(&mut s, "P20261126102000", "测试员"); // intake → tech
+        assert!(first.ok, "{}", first.message);
+        let out = advance(&mut s, "P20261126102000", "测试员"); // tech → procurement（Po）
         assert!(!out.ok);
         assert!(out.message.contains("从不允许"));
     }
@@ -628,7 +641,7 @@ mod tests {
         assert!(order.id.starts_with('P') && order.id.len() == 15);
         assert_eq!(order.amount, 67200);
         assert_eq!(order.stage_id, "intake");
-        assert_eq!(order.progress, 5);
+        assert_eq!(order.progress, 11);
         assert_eq!(s.orders[0].id, order.id);
         assert_eq!(s.events[0].topic, "order.draft");
     }

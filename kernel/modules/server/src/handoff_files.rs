@@ -92,7 +92,24 @@ fn clean_name(name: &str) -> Result<String, String> {
     if base.is_empty() || base.contains("..") {
         return Err("附件名不能用".into());
     }
-    Ok(base.chars().take(40).collect())
+    let limit = 40usize;
+    if base.chars().count() <= limit {
+        return Ok(base);
+    }
+    let (stem, ext) = match base.rfind('.') {
+        Some(idx)
+            if idx > 0
+                && base.len() - idx <= 12
+                && base[idx + 1..].chars().all(|ch| ch.is_ascii_alphanumeric()) =>
+        {
+            (&base[..idx], &base[idx..])
+        }
+        _ => (base.as_str(), ""),
+    };
+    let room = limit.saturating_sub(ext.chars().count());
+    let mut out: String = stem.chars().take(room).collect();
+    out.push_str(ext);
+    Ok(out)
 }
 
 fn is_id(id: &str) -> bool {
@@ -181,5 +198,21 @@ mod tests {
         assert_eq!(bytes, "台架说明".as_bytes());
         assert!(load(&dir, "../secrets").is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_name_keeps_the_extension() {
+        let long_pdf = format!("{}.pdf", "x".repeat(56));
+        let cleaned = clean_name(&long_pdf).unwrap();
+        assert_eq!(cleaned.chars().count(), 40);
+        assert!(cleaned.ends_with(".pdf"));
+        let long_cn = format!("{}.PNG", "图".repeat(50));
+        let cleaned_cn = clean_name(&long_cn).unwrap();
+        assert_eq!(cleaned_cn.chars().count(), 40);
+        assert!(cleaned_cn.ends_with(".PNG"));
+        let no_ext = clean_name(&"a".repeat(60)).unwrap();
+        assert_eq!(no_ext.chars().count(), 40);
+        assert_eq!(clean_name("说明.txt").unwrap(), "说明.txt");
+        assert_eq!(clean_name("a；b:c.png").unwrap(), "a_b_c.png");
     }
 }

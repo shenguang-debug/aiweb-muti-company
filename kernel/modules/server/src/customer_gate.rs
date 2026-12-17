@@ -42,7 +42,32 @@ fn product_task(text: &str) -> bool {
     contains_any(text, &TASKS)
 }
 
+/// 算术题（如「1+1是多少」「23*45等于几」「算一下 100 除以 3」）：有数字与运算符，且有求结果的问法。
+fn arithmetic(text: &str) -> bool {
+    const CUES: [&str; 8] = ["等于", "是多少", "多少", "得几", "等于几", "算一下", "算一算", "计算"];
+    if !contains_any(text, &CUES) {
+        return false;
+    }
+    let compact: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let symbol = |c: char| matches!(c, '+' | '-' | '*' | '/' | '×' | '÷' | '=');
+    if compact.windows(3).any(|w| is_digit(w[0]) && symbol(w[1]) && is_digit(w[2])) {
+        return true;
+    }
+    const WORDS: [&str; 8] = ["加", "减", "乘", "除以", "除", "乘以", "的平方", "开方"];
+    WORDS.iter().any(|word| {
+        let chars: Vec<char> = word.chars().collect();
+        let n = chars.len();
+        compact
+            .windows(n + 2)
+            .any(|w| is_digit(w[0]) && is_digit(w[n + 1]) && w[1..=n] == chars[..])
+    })
+}
+
 fn off_product(text: &str) -> bool {
+    if arithmetic(text) {
+        return true;
+    }
     const MARKS: [&str; 42] = [
         "写诗", "写一首", "写代码", "写程序", "编程", "代码", "翻译", "天气", "股票", "基金", "比特币", "彩票",
         "作业", "论文", "作文", "数学题", "做饭", "菜谱", "食谱", "吃什么", "吃饭", "游戏", "八卦", "算命", "占卜", "情书",
@@ -69,6 +94,10 @@ mod tests {
         assert!(reject("帮我算一卦").is_some());
         assert!(reject("写一首关于DPF的诗").is_some());
         assert!(reject("你好，帮我写一首诗").is_some());
+        assert!(reject("1+1是多少").is_some());
+        assert!(reject("23*45等于几").is_some());
+        assert!(reject("算一下 100 除以 3").is_some());
+        assert!(reject("12 加 34 等于多少").is_some());
     }
 
     #[test]
@@ -82,5 +111,10 @@ mod tests {
         assert!(reject("在吗").is_none());
         assert!(reject("帮我写一下 DPF 的选型说明").is_none());
         assert!(reject("今天天气不好，我的订单进度呢").is_none());
+        // 带数字的交付/合同信息不能被当成算术题
+        assert!(reject("12-17 前能交货吗").is_none());
+        assert!(reject("合同 HT-20261217 的订单进度").is_none());
+        assert!(reject("10L 的车 6 台，报个价").is_none());
+        assert!(reject("P20261124001 到哪了").is_none());
     }
 }

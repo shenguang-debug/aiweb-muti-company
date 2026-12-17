@@ -94,92 +94,82 @@
       "sample": "矿卡 10L，高粉尘，40 套怎么选？"
     },
     {
-      "id": "finance",
-      "name": "财务",
-      "short": "财务",
-      "role": "核价、账期与放行",
-      "dept": "财务",
-      "color": "#9a6a1f",
-      "soft": "#f7efdf",
-      "initial": "财",
-      "tagline": "每一笔报价都算得清",
-      "purpose": "核价、毛利校验、客户信用额度复核、开票与回款对账；超额度或低于毛利下限的单据必须人工审批。",
+      "id": "tech",
+      "name": "技术",
+      "short": "技术",
+      "role": "技术分析、数模与测试",
+      "dept": "技术",
+      "color": "#3f4f86",
+      "soft": "#eceef8",
+      "initial": "技",
+      "tagline": "先出零件明细与数模，测试只交实测证据",
+      "purpose": "接单后做技术分析：零件明细、CAD 数模与 BOM；样件出来后负责技术测试。测试结论只列实测值与限值，是否转批量由人审批。",
       "model": "deepseek-chat · 温度 0.2",
       "rules": [
-        "报价必须带成本、毛利、税率三行，不给区间模糊数。",
-        "首单客户额度超过 20 万，自动生成信用复核审批。",
-        "毛利低于 18% 一律驳回，并注明可调整项。"
+        "未确认的尺寸、材料和验收标准不写。",
+        "测试记录只写实测值与限值，不写通过或不通过。",
+        "是否转批量生产，仍由审批台决定。"
       ],
       "skills": [
         {
-          "name": "核价单",
-          "desc": "成本 + 运费 + 税率 → 单价",
-          "calls": 512
+          "name": "零件明细",
+          "desc": "按机型列零件明细与 BOM 草稿",
+          "calls": 0
         },
         {
-          "name": "信用复核",
-          "desc": "额度、账期、历史回款",
-          "calls": 87
+          "name": "数模说明",
+          "desc": "写清 CAD 数模交付要点",
+          "calls": 0
         },
         {
-          "name": "开票计划",
-          "desc": "按节点开票与收款提醒",
-          "calls": 143
-        },
-        {
-          "name": "毛利预警",
-          "desc": "低于阈值自动挂起",
-          "calls": 39
+          "name": "测试记录",
+          "desc": "整理实测值、限值与差异",
+          "calls": 0
         }
       ],
       "datasets": [
         {
-          "name": "bills.sqlite",
-          "desc": "订单金额与状态",
-          "rows": "1.2k 行"
+          "name": "产品目录",
+          "desc": "已有名称。演示参考价不是报价",
+          "rows": "只读"
         },
         {
-          "name": "信用额度表",
-          "desc": "客户额度与账期",
-          "rows": "96 家"
-        },
-        {
-          "name": "成本卡",
-          "desc": "载体、衬垫、封装工时",
-          "rows": "42 项"
+          "name": "故障词库",
+          "desc": "已导入的故障名称",
+          "rows": "只读"
         }
       ],
       "handoffTo": [
         "procurement",
-        "cs"
+        "manufacturing",
+        "delivery"
       ],
       "topics": [
-        "quote.approved",
-        "credit.check",
-        "invoice.plan"
+        "tech.analysis",
+        "tech.test"
       ],
-      "sla": "核价 < 2 小时",
+      "sla": "分析当天交，测试按台架排期",
       "actions": [
         {
           "name": "对话",
           "method": "POST",
           "path": "/chat",
-          "desc": "核价、毛利、额度与开票口径"
+          "desc": "起草技术分析或测试记录"
         },
         {
           "name": "在建订单",
           "method": "GET",
           "path": "/orders",
-          "desc": "返回待核价与待放行的订单"
+          "desc": "查看相关订单"
         },
         {
           "name": "交接",
           "method": "POST",
           "path": "/handoff",
-          "desc": "核价通过后交给采购"
+          "desc": "把明细、数模或测试记录交给采购、制造或交付"
         }
       ],
-      "sample": "P20261126003 的毛利和额度怎么样？"
+      "sample": "这张单的零件明细和数模还缺什么？"
     },
     {
       "id": "procurement",
@@ -268,6 +258,163 @@
         }
       ],
       "sample": "P20261125002 还缺什么料？"
+    },
+    {
+      "id": "finance",
+      "name": "财务",
+      "short": "财务",
+      "role": "核价、账期与放行",
+      "dept": "财务",
+      "color": "#9a6a1f",
+      "soft": "#f7efdf",
+      "initial": "财",
+      "tagline": "每一笔报价都算得清",
+      "purpose": "核价、毛利校验、客户信用额度复核、开票与回款对账；超额度或低于毛利下限的单据必须人工审批。",
+      "model": "deepseek-chat · 温度 0.2",
+      "rules": [
+        "报价必须带成本、毛利、税率三行，不给区间模糊数。",
+        "首单客户额度超过 20 万，自动生成信用复核审批。",
+        "毛利低于 18% 一律驳回，并注明可调整项。"
+      ],
+      "skills": [
+        {
+          "name": "核价单",
+          "desc": "成本 + 运费 + 税率 → 单价",
+          "calls": 512
+        },
+        {
+          "name": "信用复核",
+          "desc": "额度、账期、历史回款",
+          "calls": 87
+        },
+        {
+          "name": "开票计划",
+          "desc": "按节点开票与收款提醒",
+          "calls": 143
+        },
+        {
+          "name": "毛利预警",
+          "desc": "低于阈值自动挂起",
+          "calls": 39
+        }
+      ],
+      "datasets": [
+        {
+          "name": "bills.sqlite",
+          "desc": "订单金额与状态",
+          "rows": "1.2k 行"
+        },
+        {
+          "name": "信用额度表",
+          "desc": "客户额度与账期",
+          "rows": "96 家"
+        },
+        {
+          "name": "成本卡",
+          "desc": "载体、衬垫、封装工时",
+          "rows": "42 项"
+        }
+      ],
+      "handoffTo": [
+        "procurement",
+        "cs"
+      ],
+      "topics": [
+        "quote.approved",
+        "credit.check",
+        "invoice.plan"
+      ],
+      "sla": "核价 < 2 小时",
+      "actions": [
+        {
+          "name": "对话",
+          "method": "POST",
+          "path": "/chat",
+          "desc": "核价、毛利、额度与开票口径"
+        },
+        {
+          "name": "在建订单",
+          "method": "GET",
+          "path": "/orders",
+          "desc": "返回待核价与待放行的订单"
+        },
+        {
+          "name": "交接",
+          "method": "POST",
+          "path": "/handoff",
+          "desc": "核价通过后交给采购"
+        }
+      ],
+      "sample": "P20261126003 的毛利和额度怎么样？"
+    },
+    {
+      "id": "warehouse",
+      "name": "仓储",
+      "short": "仓储",
+      "role": "入库、领料与盘点登记",
+      "dept": "仓储",
+      "color": "#6a5a32",
+      "soft": "#f4efe4",
+      "initial": "仓",
+      "tagline": "先登记，数量以实点为准",
+      "purpose": "负责物料入库、生产领料、退库、调拨与盘点差异登记。没有实点就不写数量，登记不等于库存已改。",
+      "model": "deepseek-chat · 温度 0.2",
+      "rules": [
+        "没有实点就写未实点。",
+        "入库、领料登记不是库存调整单。",
+        "库存数量、金额以人工复核为准。",
+        "报废、盘点差异挂审批，由人处理。"
+      ],
+      "skills": [
+        {
+          "name": "领料登记",
+          "desc": "记下物料和去向",
+          "calls": 0
+        },
+        {
+          "name": "零件对照",
+          "desc": "只查已有零件名称",
+          "calls": 0
+        }
+      ],
+      "datasets": [
+        {
+          "name": "零件表",
+          "desc": "已有名称。单价未确认的不报金额",
+          "rows": "只读"
+        }
+      ],
+      "handoffTo": [
+        "manufacturing",
+        "procurement",
+        "delivery"
+      ],
+      "topics": [
+        "goods.register",
+        "draw.note"
+      ],
+      "sla": "登记后交给制造",
+      "actions": [
+        {
+          "name": "对话",
+          "method": "POST",
+          "path": "/chat",
+          "desc": "起草领料说明"
+        },
+        {
+          "name": "在建订单",
+          "method": "GET",
+          "path": "/orders",
+          "desc": "查看相关订单"
+        },
+        {
+          "name": "交接",
+          "method": "POST",
+          "path": "/handoff",
+          "desc": "把领料登记交给制造"
+        }
+      ],
+      "sample": "这张单的物料入库和领料要登记哪些？"
     },
     {
       "id": "manufacturing",
@@ -446,62 +593,6 @@
       "sample": "P20261120004 发到哪了？"
     },
     {
-      "id": "quality",
-      "name": "质量",
-      "short": "质量",
-      "role": "检验意见，不代替放行",
-      "dept": "质量",
-      "color": "#1c6b52",
-      "soft": "#e7f1ec",
-      "initial": "质",
-      "tagline": "意见给人看，放行仍由人决定",
-      "purpose": "对照已有记录写检验意见。不写通过、不合格，也不代替转段或发货放行。",
-      "model": "deepseek-chat · 温度 0.2",
-      "rules": ["没有检验记录就写待确认。", "助手不写通过或不合格。", "放行仍走审批台，由人决定。"],
-      "skills": [
-        { "name": "检验意见", "desc": "把现象和待确认项写成草稿", "calls": 0 },
-        { "name": "故障对照", "desc": "只查已有故障词，不新增结论", "calls": 0 }
-      ],
-      "datasets": [{ "name": "故障词库", "desc": "已导入的故障名称", "rows": "只读" }],
-      "handoffTo": ["manufacturing", "delivery"],
-      "topics": ["quality.note"],
-      "sla": "意见当天可交",
-      "actions": [
-        { "name": "对话", "method": "POST", "path": "/chat", "desc": "起草检验意见" },
-        { "name": "在建订单", "method": "GET", "path": "/orders", "desc": "查看相关订单" },
-        { "name": "交接", "method": "POST", "path": "/handoff", "desc": "把意见交给制造或交付" }
-      ],
-      "sample": "这张单的检验意见还缺什么？"
-    },
-    {
-      "id": "warehouse",
-      "name": "仓储",
-      "short": "仓储",
-      "role": "领料登记，不改库存",
-      "dept": "仓储",
-      "color": "#6a5a32",
-      "soft": "#f4efe4",
-      "initial": "仓",
-      "tagline": "先登记，数量以实点为准",
-      "purpose": "登记领料的物料和去向。没有实点就不写数量，也不改库存。",
-      "model": "deepseek-chat · 温度 0.2",
-      "rules": ["没有实点就写未实点。", "领料登记不是出库单。", "不报库存数量。"],
-      "skills": [
-        { "name": "领料登记", "desc": "记下物料和去向", "calls": 0 },
-        { "name": "零件对照", "desc": "只查已有零件名称", "calls": 0 }
-      ],
-      "datasets": [{ "name": "零件表", "desc": "已有名称。单价未确认的不报金额", "rows": "只读" }],
-      "handoffTo": ["manufacturing", "procurement"],
-      "topics": ["draw.note"],
-      "sla": "登记后交给制造",
-      "actions": [
-        { "name": "对话", "method": "POST", "path": "/chat", "desc": "起草领料说明" },
-        { "name": "在建订单", "method": "GET", "path": "/orders", "desc": "查看相关订单" },
-        { "name": "交接", "method": "POST", "path": "/handoff", "desc": "把领料登记交给制造" }
-      ],
-      "sample": "这张领料要交到哪个部门？"
-    },
-    {
       "id": "hr",
       "name": "人事",
       "short": "人事",
@@ -513,101 +604,126 @@
       "tagline": "申请在这里看，通过仍由管理员",
       "purpose": "查看请假、报销、领料、用印和权限申请。晋升、调岗、离职要管理员通过才会改账号。",
       "model": "deepseek-chat · 温度 0.2",
-      "rules": ["助手不通过、不驳回人事申请。", "报销不生成费用，领料不改库存。", "申请人只是署名，不会因此拿到审批权。"],
+      "rules": [
+        "助手不通过、不驳回人事申请。",
+        "报销不生成费用，领料不改库存。",
+        "申请人只是署名，不会因此拿到审批权。"
+      ],
       "skills": [
-        { "name": "申请队列", "desc": "按类型列出待处理申请", "calls": 0 },
-        { "name": "职务变更", "desc": "只说明晋升、调岗、离职会改账号", "calls": 0 }
+        {
+          "name": "申请队列",
+          "desc": "按类型列出待处理申请",
+          "calls": 0
+        },
+        {
+          "name": "职务变更",
+          "desc": "只说明晋升、调岗、离职会改账号",
+          "calls": 0
+        }
       ],
       "datasets": [],
-      "handoffTo": ["finance", "warehouse"],
-      "topics": ["affair.note"],
+      "handoffTo": [
+        "finance",
+        "warehouse"
+      ],
+      "topics": [
+        "affair.note"
+      ],
       "sla": "当天可查看",
       "actions": [
-        { "name": "对话", "method": "POST", "path": "/chat", "desc": "说明申请状态" },
-        { "name": "交接", "method": "POST", "path": "/handoff", "desc": "把需要别的部门看的申请交出去" }
+        {
+          "name": "对话",
+          "method": "POST",
+          "path": "/chat",
+          "desc": "说明申请状态"
+        },
+        {
+          "name": "交接",
+          "method": "POST",
+          "path": "/handoff",
+          "desc": "把需要别的部门看的申请交出去"
+        }
       ],
       "sample": "现在有哪些还没处理的申请？"
-    },
-    {
-      "id": "rd",
-      "name": "研发",
-      "short": "研发",
-      "role": "变更说明，不写未确认参数",
-      "dept": "研发",
-      "color": "#3f4f86",
-      "soft": "#eceef8",
-      "initial": "研",
-      "tagline": "说明交给制造，参数仍要人确认",
-      "purpose": "把变更说明交给制造。不写未确认的尺寸、材料和验收标准。",
-      "model": "deepseek-chat · 温度 0.2",
-      "rules": ["未确认的尺寸、材料和验收标准不写。", "变更说明不是已发布的图纸。", "制造是否采用，由人决定。"],
-      "skills": [
-        { "name": "变更说明", "desc": "写下要制造注意的点", "calls": 0 },
-        { "name": "目录对照", "desc": "只查产品目录里已有的名称", "calls": 0 }
-      ],
-      "datasets": [{ "name": "产品目录", "desc": "已有名称。演示参考价不是报价", "rows": "只读" }],
-      "handoffTo": ["manufacturing", "quality"],
-      "topics": ["change.note"],
-      "sla": "说明当天可交",
-      "actions": [
-        { "name": "对话", "method": "POST", "path": "/chat", "desc": "起草变更说明" },
-        { "name": "在建订单", "method": "GET", "path": "/orders", "desc": "查看相关订单" },
-        { "name": "交接", "method": "POST", "path": "/handoff", "desc": "把说明交给制造" }
-      ],
-      "sample": "这张单要补一句变更说明"
     }
   ],
   "HANDLE": {
     "cs": "cs@qingpai.demo",
-    "finance": "finance@qingpai.demo",
+    "tech": "tech@qingpai.demo",
     "procurement": "buy@qingpai.demo",
+    "finance": "finance@qingpai.demo",
+    "warehouse": "warehouse@qingpai.demo",
     "manufacturing": "plant@qingpai.demo",
     "delivery": "delivery@qingpai.demo",
-    "quality": "quality@qingpai.demo",
-    "warehouse": "warehouse@qingpai.demo",
-    "hr": "hr@qingpai.demo",
-    "rd": "rd@qingpai.demo"
+    "hr": "hr@qingpai.demo"
   },
   "DEFAULT_FLOW": [
     {
       "id": "intake",
-      "name": "接单与选型",
-      "desc": "确认机型、排量与数量，建立订单",
+      "name": "订单确认",
+      "desc": "确认客户、机型、数量、工况与交期，建立订单",
       "owner": "cs",
       "status": "unpaid",
       "approval": false,
       "topic": "order.draft"
     },
     {
-      "id": "finance",
-      "name": "核价与信用",
-      "desc": "成本、毛利、额度复核，超限挂审批",
-      "owner": "finance",
+      "id": "tech",
+      "name": "技术分析",
+      "desc": "零件明细、CAD 数模与 BOM 分析，输出技术方案",
+      "owner": "tech",
       "status": "unpaid",
+      "approval": false,
+      "topic": "tech.analysis"
+    },
+    {
+      "id": "procurement",
+      "name": "采购确认",
+      "desc": "按 BOM 比价、锁交期，提交采购预算审批",
+      "owner": "procurement",
+      "status": "making",
+      "approval": true,
+      "topic": "bom.explode"
+    },
+    {
+      "id": "finance",
+      "name": "资金确定",
+      "desc": "核价、信用额度与资金安排，超限挂审批",
+      "owner": "finance",
+      "status": "making",
       "approval": true,
       "topic": "quote.approved"
     },
     {
-      "id": "procurement",
-      "name": "采购与齐套",
-      "desc": "BOM 展开、两家以上比价、锁交期",
-      "owner": "procurement",
+      "id": "warehouse",
+      "name": "货物登记",
+      "desc": "物料入库、生产领料与去向登记，数量以实点为准",
+      "owner": "warehouse",
       "status": "making",
       "approval": false,
-      "topic": "bom.explode"
+      "topic": "goods.register"
     },
     {
       "id": "trial",
-      "name": "实验批与台架",
-      "desc": "3 套试制，台架 12 项验证",
+      "name": "样件制造",
+      "desc": "技术交数模、仓储领料，完成试制样件",
       "owner": "manufacturing",
       "status": "making",
       "approval": true,
       "topic": "trial.start"
     },
     {
+      "id": "test",
+      "name": "技术测试",
+      "desc": "台架与性能验证；不通过退回制造重跑，通过转批量生产",
+      "owner": "tech",
+      "status": "making",
+      "approval": true,
+      "topic": "tech.test"
+    },
+    {
       "id": "mass",
-      "name": "量产与质检",
+      "name": "批量生产",
       "desc": "爬坡、良率、出厂检验与装箱",
       "owner": "manufacturing",
       "status": "ready",
@@ -616,8 +732,8 @@
     },
     {
       "id": "ship",
-      "name": "发运与签收",
-      "desc": "排运、在途跟踪、现场安装、签收",
+      "name": "交付发运",
+      "desc": "排运、在途跟踪、现场安装、签收与售后",
       "owner": "delivery",
       "status": "done",
       "approval": true,

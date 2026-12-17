@@ -33,8 +33,10 @@ impl Store {
         let state = if path.exists() {
             let raw = std::fs::read_to_string(&path)
                 .map_err(|e| format!("读取状态文件 {} 失败：{e}", path.display()))?;
-            serde_json::from_str::<AppState>(&raw)
-                .map_err(|e| format!("状态文件 {} 不是合法的 AppState：{e}", path.display()))?
+            let mut state = serde_json::from_str::<AppState>(&raw)
+                .map_err(|e| format!("状态文件 {} 不是合法的 AppState：{e}", path.display()))?;
+            upgrade_flow(&mut state);
+            state
         } else {
             seed::fresh()
         };
@@ -46,7 +48,8 @@ impl Store {
         Ok(store)
     }
 
-    pub fn with_state(state: AppState) -> Store {
+    pub fn with_state(mut state: AppState) -> Store {
+        upgrade_flow(&mut state);
         Store { state, path: None }
     }
 
@@ -84,6 +87,23 @@ impl Store {
 
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+}
+
+/// 旧版六环默认流程升级为新的九环流程。
+/// 只替换仍是旧默认 id 序列的流程；订单环节 id 不变，只重算进度。
+fn upgrade_flow(state: &mut AppState) {
+    const LEGACY: [&str; 6] = ["intake", "finance", "procurement", "trial", "mass", "ship"];
+    let is_legacy = state.flow.len() == LEGACY.len()
+        && state.flow.iter().zip(LEGACY).all(|(s, id)| s.id == id);
+    if !is_legacy {
+        return;
+    }
+    state.flow = ma_model::default_flow().to_vec();
+    for order in state.orders.iter_mut() {
+        if ma_flow::index(&state.flow, &order.stage_id).is_some() {
+            order.progress = ma_flow::progress(&state.flow, &order.stage_id);
+        }
     }
 }
 
@@ -138,7 +158,8 @@ mod tests {
         assert_eq!(s.orders.len(), 8);
         assert_eq!(s.approvals.len(), 5);
         assert_eq!(s.events.len(), 10);
-        assert_eq!(s.flow.len(), 6);
+        assert_eq!(s.flow.len(), 9);
+        assert!(s.flow.iter().any(|f| f.id == "tech" && f.owner == "tech"));
         assert_eq!(s.messages.len(), 5);
         assert_eq!(s.orders[0].id, "P20261126102000");
         assert_eq!(s.policy.credit, ma_model::PermissionMode::Ask);
@@ -153,6 +174,29 @@ mod tests {
         assert_eq!(cust.company.as_deref(), Some("鲁南农机合作社"));
         assert!(login(SessionRole::Customer, "cust03", "wrong").is_none());
         assert!(login(SessionRole::Customer, "emp01", "123456").is_none());
+    }
+
+    #[test]
+    fn legacy_flow_upgrades_in_place() {
+        let mut s = seed::fresh();
+        s.flow = ["intake", "finance", "procurement", "trial", "mass", "ship"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| ma_model::FlowStage {
+                id: id.to_string(),
+                name: id.to_string(),
+                desc: String::new(),
+                owner: vec!["cs", "finance", "procurement", "manufacturing", "manufacturing", "delivery"][i].to_string(),
+                status: ma_model::OrderStatus::Unpaid,
+                approval: false,
+                topic: String::new(),
+            })
+            .collect();
+        let store = Store::with_state(s);
+        assert_eq!(store.state().flow.len(), 9);
+        assert_eq!(store.state().flow[1].id, "tech");
+        let first = &store.state().orders[0];
+        assert_eq!(first.progress, ma_flow::progress(&store.state().flow, &first.stage_id));
     }
 
     #[test]

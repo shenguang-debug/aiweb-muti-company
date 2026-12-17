@@ -196,8 +196,14 @@ fn cn_num(ch: char) -> Option<i64> {
 const QTY_UNITS: [char; 7] = ['套', '台', '件', '个', '只', '组', '支'];
 
 /// “10 套”“二十台”“订 5 套”：数字（或简单汉字数词）+ 量词。
+/// 句子里同时出现「台」（车队/设备数，如“12 台矿卡，其中 6 台…”）与「套」（本次订货数）时，以「套」为准。
 pub fn extract_qty(text: &str) -> Option<i64> {
     let chars: Vec<char> = text.chars().collect();
+    scan_qty(&chars, true).or_else(|| scan_qty(&chars, false))
+}
+
+fn scan_qty(chars: &[char], sets_only: bool) -> Option<i64> {
+    let unit_ok = |unit: char| QTY_UNITS.contains(&unit) && (!sets_only || unit == '套');
     let mut i = 0;
     while i < chars.len() {
         if chars[i].is_ascii_digit() {
@@ -210,7 +216,7 @@ pub fn extract_qty(text: &str) -> Option<i64> {
             while j < chars.len() && (chars[j] == ' ' || chars[j] == '多') {
                 j += 1;
             }
-            if n > 0 && j < chars.len() && QTY_UNITS.contains(&chars[j]) {
+            if n > 0 && j < chars.len() && unit_ok(chars[j]) {
                 return Some(n.clamp(1, 999));
             }
             continue;
@@ -220,7 +226,7 @@ pub fn extract_qty(text: &str) -> Option<i64> {
             while j < chars.len() && chars[j] == ' ' {
                 j += 1;
             }
-            if j < chars.len() && QTY_UNITS.contains(&chars[j]) {
+            if j < chars.len() && unit_ok(chars[j]) {
                 return Some(v.clamp(1, 999));
             }
         }
@@ -922,6 +928,12 @@ mod tests {
         assert_eq!(qty, 20);
         assert_eq!(extract_qty("订五台"), Some(5));
         assert_eq!(extract_qty("10L 的箱式"), None);
+        // 车队台数不是订货数：有「套」时以「套」为准
+        assert_eq!(
+            extract_qty("我们车队 12 台矿卡，其中 6 台是 10L 的车，想给这 6 台加装箱式侧抽后处理，6 套，尽快交货"),
+            Some(6)
+        );
+        assert_eq!(extract_qty("车队 8 台车，先订 2 套试试"), Some(2));
         let fields = rules_fields("order", "我要订 20 套 10L 箱式侧抽，送到河北石家庄，联系电话 13800138000");
         assert_eq!(fields["sku"], "EGP-BOX");
         assert_eq!(fields["qty"], 20);

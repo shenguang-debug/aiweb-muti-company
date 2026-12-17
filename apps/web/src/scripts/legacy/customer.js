@@ -602,7 +602,7 @@ import { renderMarkdown } from "../../lib/markdown";
   });
 
   /* ------------------------------------------------ 图片预览 */
-  $("chat-log").addEventListener("click", (event) => {
+  $("chat-log").addEventListener("dblclick", (event) => {
     const img = event.target.closest("img.attach-pic");
     if (!img) return;
     const box = $("lightbox");

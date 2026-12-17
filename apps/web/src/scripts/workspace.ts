@@ -1,8 +1,11 @@
 import { loadPrefs, savePrefs, type DeskHome, type DeskLayout } from '../lib/prefs';
 import { state, auth } from '../lib/store';
 import { qs, qsa, esc } from '../lib/ui';
+import { initImagePreview } from '../lib/image-preview';
 
 type ApiAgent = { id: string; name: string; short: string; role: string };
+
+initImagePreview();
 
 const session = auth.get();
 if (session && session.role === 'employee') {
@@ -18,10 +21,9 @@ const palette: Record<string, { soft: string; color: string }> = {
   procurement: { soft: '#eceaf5', color: '#5b4b9a' },
   manufacturing: { soft: '#e7eef8', color: '#335e91' },
   delivery: { soft: '#f8e9e6', color: '#9a4438' },
-  quality: { soft: '#e7f1ec', color: '#1c6b52' },
   warehouse: { soft: '#f4efe4', color: '#6a5a32' },
   hr: { soft: '#e7eef2', color: '#3d5c6e' },
-  rd: { soft: '#eceef8', color: '#3f4f86' },
+  tech: { soft: '#eceef8', color: '#3f4f86' },
 };
 
 const sideWrap = qs<HTMLElement>('[data-side-agents]');

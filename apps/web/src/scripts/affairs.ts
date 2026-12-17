@@ -1,4 +1,5 @@
 import { kernelApi } from '../lib/api';
+import { auth } from '../lib/store';
 import { qs, qsa, esc } from '../lib/ui';
 import { AFFAIR_KINDS, AFFAIR_NOTE, affairKind, affairLine, affairStatus } from './affairs-kinds.js';
 
@@ -22,6 +23,17 @@ type Affair = {
 };
 
 type Agent = { id: string; name: string };
+
+const session = auth.get();
+const isAdmin = Boolean(session && session.role === 'employee' && !session.deptId);
+if (isAdmin) {
+  const form = qs<HTMLFormElement>('[data-affair-form]');
+  if (form) form.hidden = true;
+  const hint = qs<HTMLElement>('[data-affair-admin-note]');
+  if (hint) hint.hidden = false;
+  const heading = qs<HTMLElement>('[data-affair-heading]');
+  if (heading) heading.textContent = '人事事务（管理员可直接处理）';
+}
 
 const note = qs<HTMLElement>('[data-affair-note]');
 if (note) note.textContent = AFFAIR_NOTE;
@@ -87,13 +99,21 @@ function paint(items: Affair[]) {
   if (!list) return;
   list.innerHTML = items.length
     ? items
-        .map(
-          (row) => `<article class="affair-row">
-            <header><b>${esc(affairKind(row.kind).label)}</b><span class="tag">${esc(affairStatus(row.status))}</span></header>
+        .map((row) => {
+          const actions =
+            isAdmin && row.status === 'pending'
+              ? `<div class="affair-actions">
+                  <button class="btn sm primary" type="button" data-affair-decide="${esc(row.id)}" data-decision="approved">通过</button>
+                  <button class="btn sm danger" type="button" data-affair-decide="${esc(row.id)}" data-decision="rejected">驳回</button>
+                </div>`
+              : '';
+          return `<article class="affair-row">
+            <header><b>${isAdmin && row.staffName ? esc(row.staffName) + ' · ' : ''}${esc(affairKind(row.kind).label)}</b><span class="tag">${esc(affairStatus(row.status))}</span></header>
             <p>${esc(affairLine(row))}</p>
             <span class="small faint">${esc(row.agentName || '')}${row.title ? ' · ' + esc(row.title) : ''}</span>
-          </article>`
-        )
+            ${actions}
+          </article>`;
+        })
         .join('')
     : '<div class="empty">还没有提交。</div>';
 }
@@ -123,6 +143,23 @@ qs<HTMLFormElement>('[data-affair-form]')?.addEventListener('submit', async (eve
     await refresh();
   } catch (error) {
     if (msg) msg.textContent = error instanceof Error ? error.message : '提交失败';
+  }
+});
+
+qs('[data-affair-list]')?.addEventListener('click', async (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-affair-decide]');
+  if (!button || !isAdmin) return;
+  const decision = button.dataset.decision;
+  if (decision !== 'approved' && decision !== 'rejected') return;
+  if (!window.confirm(decision === 'approved' ? '确认通过这条人事申请？' : '确认驳回这条人事申请？')) return;
+  try {
+    await kernelApi(`/affairs/${encodeURIComponent(button.dataset.affairDecide || '')}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
+    const msg = qs('[data-affair-msg]');
+    if (msg) msg.textContent = '';
+    await refresh();
+  } catch (error) {
+    const msg = qs('[data-affair-msg]');
+    if (msg) msg.textContent = error instanceof Error ? error.message : '处理失败';
   }
 });
 
