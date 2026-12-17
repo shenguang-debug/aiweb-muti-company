@@ -59,7 +59,7 @@ import { deskDirectory, deskWho, listDeskMessages, postDeskMessage, readDeskImag
 import { hashPassword, verifyPassword } from "./crypto.ts";
 import { all, get, run, withTransaction } from "./db.ts";
 import { AppError, isAppError } from "./errors.ts";
-import { listSandbox, officeFile, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.ts";
+import { listSandbox, officeFile, readSourceExample, rollbackSandbox, saveSandbox, setSandboxClassification } from "./file-mirror.ts";
 import { extractUpload, MAX_UPLOAD_BYTES } from "./upload-extract.ts";
 import { createMirror, currentPointer, decideFileChangeReview, diffLines, readAuthorizedFile, requestFileChangeReview, restoreVersion, saveProposal, writeback } from "./files.ts";
 import { assertBindHost, isPrivateIpv4, lanIpv4 } from "./host.ts";
@@ -87,7 +87,7 @@ import { listAdminInvocations, listGateway, listGatewayForDepartment, routeCall 
 import { searchKnowledge } from "./knowledge.ts";
 import { createMemory, createMemoryForKernel, searchMemory, searchMemoryForDepartment, withdrawMemory, withdrawMemoryForKernel } from "./memory.ts";
 import { runPresetQuery } from "./preset-sql.ts";
-import type { DevEntry } from "./root.ts";
+import { findRepoRoot, type DevEntry } from "./root.ts";
 import { issueSession, readSession } from "./session.ts";
 import { ownerHome, tryServeStatic } from "./static-site.ts";
 import { requiredText, requireUuid } from "./validate.ts";
@@ -361,6 +361,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
     });
     files.sort((a, b) => (b.versions[b.head]?.at ?? 0) - (a.versions[a.head]?.at ?? 0));
     send(res, 200, { files }, req, options);
+    return;
+  }
+  if (url.pathname === "/api/sandbox/source" && req.method === "GET") {
+    if (!localPeer(req)) throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
+    requireSandboxStaff(await sandboxActor(req, options));
+    const name = String(url.searchParams.get("name") ?? "");
+    send(res, 200, readSourceExample(path.join(findRepoRoot(), "examples"), name), req, options);
     return;
   }
   if (url.pathname === "/api/sandbox/mirror") {

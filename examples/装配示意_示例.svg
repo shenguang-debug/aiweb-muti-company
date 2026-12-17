@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-label="示例装配示意：箱式后处理封装总成">
+  <rect width="640" height="360" fill="#f4f6f8"/>
+  <text x="32" y="48" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="22" fill="#1f2933">示例装配示意 · 箱式后处理封装总成</text>
+  <text x="32" y="74" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#6b7785">合成示例，仅用于图片预览与沙箱演示，不代表真实产品尺寸</text>
+  <rect x="90" y="120" width="460" height="170" rx="12" fill="#ffffff" stroke="#2f3b47" stroke-width="2"/>
+  <rect x="120" y="148" width="180" height="114" rx="8" fill="#e7edf2" stroke="#6b7785" stroke-width="1.5"/>
+  <rect x="330" y="148" width="190" height="114" rx="8" fill="#f1ece0" stroke="#9a7b3f" stroke-width="1.5"/>
+  <line x1="90" y1="232" x2="40" y2="232" stroke="#2f3b47" stroke-width="4"/>
+  <line x1="550" y1="232" x2="600" y2="232" stroke="#2f3b47" stroke-width="4"/>
+  <text x="150" y="212" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" fill="#2f3b47">反应 / 封装单元</text>
+  <text x="372" y="212" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" fill="#2f3b47">隔热与安装座</text>
+  <text x="40" y="322" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#6b7785">示例图元：外框、单元分区、左右安装接口（占位）</text>
+</svg>

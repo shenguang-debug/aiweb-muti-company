@@ -174,6 +174,40 @@ test("sandbox save and rollback stay on the copy", async () => {
   }
 });
 
+test("source examples return real format content for mirroring", async () => {
+  const harness = await startHarness();
+  try {
+    const tech = await login(harness.base, "demo-tech");
+    const anonymous = await request(harness.base, null, "GET", `/api/sandbox/source?name=${encodeURIComponent("客户需求.md")}`);
+    assert.equal(anonymous.status, 401);
+    const md = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("客户需求.md")}`);
+    assert.equal(md.status, 200, md.text);
+    assert.match((md.json as { text: string }).text, /^# 客户需求/);
+    const csv = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("供应商比价_示例.csv")}`);
+    assert.match((csv.json as { text: string }).text, /^物料编码,物料名称/);
+    const dxf = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("零件草图_示例.dxf")}`);
+    assert.equal(dxf.status, 200, dxf.text);
+    assert.match((dxf.json as { text: string }).text, /AC1009/);
+    assert.match((dxf.json as { text: string }).text, /\nCIRCLE\n/);
+    const step = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("支架_示例.step")}`);
+    assert.equal(step.status, 200, step.text);
+    assert.match((step.json as { text: string }).text, /ISO-10303-21/);
+    assert.match((step.json as { text: string }).text, /CARTESIAN_POINT/);
+    const docx = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("项目报告_示例.docx")}`);
+    assert.equal(docx.status, 200, docx.text);
+    assert.match((docx.json as { text: string }).text, /清排智造 项目报告/);
+    const pdf = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("产品说明书_示例.pdf")}`);
+    assert.equal(pdf.status, 200, pdf.text);
+    assert.match((pdf.json as { text: string }).text, /Qingpai Zhizao/);
+    const missing = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("不存在_示例.md")}`);
+    assert.equal(missing.status, 404);
+    const outside = await request(harness.base, tech, "GET", `/api/sandbox/source?name=${encodeURIComponent("../README.md")}`);
+    assert.equal(outside.status, 400);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("office files pack as zip and pdf copies stay read only", async () => {
   for (const ext of ["docx", "xlsx", "pptx"]) {
     const bytes = packOffice(ext, "第一行\t第二列\n下一行");

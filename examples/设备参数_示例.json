@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "note": "合成示例，仅用于演示文件读取与沙箱副本，不代表真实产品参数",
+  "equipment": {
+    "name": "示例后处理封装总成",
+    "model": "EGP-BOX-DEMO",
+    "type": "箱式 / 侧抽",
+    "quantity": 8
+  },
+  "operating": {
+    "application": "非道路机械（示例）",
+    "ambientTemperatureC": [-20, 45],
+    "dustLevel": "高粉尘（示例）",
+    "ratedFlow": "待技术确认",
+    "pressureDropLimit": "待技术确认"
+  },
+  "documents": {
+    "customerRequirement": "客户需求_示例.md",
+    "quoteReview": "报价评审_示例.md",
+    "supplierComparison": "供应商比价_示例.csv"
+  },
+  "confirmations": {
+    "price": "待财务确认",
+    "leadTime": "待采购确认",
+    "testPlan": "待质量确认"
+  }
+}

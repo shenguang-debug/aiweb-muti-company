@@ -41,6 +41,7 @@ const state = {
   dataLoaded: false,
   fileNodes: null,
   fileNodeSel: "",
+  fileNodeModal: null,
   staffEdit: null,
   hire: null,
   mail: { directory: null, room: "group:company", notes: [], title: "", error: "", loading: false },
@@ -2463,54 +2464,155 @@ function fnPreview(text) {
   return flat.length > 160 ? flat.slice(0, 160) + "…" : flat;
 }
 
-function fnTimeline(file) {
+function fnLanes(file) {
+  const versions = file.versions || [];
+  const lanes = [];
+  const firstChild = new Map();
+  let next = 0;
+  for (let index = 0; index < versions.length; index++) {
+    const parent = fnParent(file, index);
+    if (parent !== null && parent >= 0 && parent < index) {
+      if (!firstChild.has(parent)) {
+        firstChild.set(parent, index);
+        lanes[index] = lanes[parent];
+        continue;
+      }
+      lanes[index] = next++;
+      continue;
+    }
+    lanes[index] = next++;
+  }
+  return lanes;
+}
+
+function fnActive(file) {
   const versions = file.versions || [];
   const total = versions.length;
-  const head = fnHead(file);
   const active = new Set();
-  let cursor = head;
+  let cursor = fnHead(file);
   while (cursor !== null && cursor >= 0 && cursor < total && !active.has(cursor)) {
     active.add(cursor);
     cursor = fnParent(file, cursor);
   }
+  return active;
+}
+
+function fnTip(file, index) {
+  const versions = file.versions || [];
+  const version = versions[index] || {};
+  const parent = fnParent(file, index);
+  const prevText = parent !== null ? versions[parent]?.text || "" : "";
+  const diff = fnLineDiff(prevText, version.text);
+  return `${fnFullTime(version.at)} +${diff.added} -${diff.removed} · 更改人：${version.author || "未记录"}`;
+}
+
+function fnTimeline(file) {
+  const versions = file.versions || [];
+  const total = versions.length;
+  const head = fnHead(file);
+  const active = fnActive(file);
+  const lanes = fnLanes(file);
   if (!total) return `<div class="empty">这份副本还没有节点。</div>`;
-  return `<ol class="fn-timeline">${versions
+  const laneCount = Math.max(...lanes) + 1;
+  const H = 24;
+  const W = 20;
+  const HIT = 18;
+  const cx = (lane) => lane * W + W / 2;
+  const cy = (index) => index * H + H / 2;
+  const paths = [];
+  const spans = new Map();
+  lanes.forEach((lane, index) => {
+    const span = spans.get(lane);
+    if (!span) spans.set(lane, { first: index, last: index });
+    else span.last = index;
+  });
+  for (const [lane, span] of spans) {
+    if (span.last > span.first) paths.push(`M ${cx(lane)} ${cy(span.first)} L ${cx(lane)} ${cy(span.last)}`);
+  }
+  lanes.forEach((lane, index) => {
+    const parent = fnParent(file, index);
+    if (parent === null || parent < 0 || parent >= index || lanes[parent] === lane) return;
+    const px = cx(lanes[parent]);
+    const py = cy(parent);
+    const tx = cx(lane);
+    const bend = py + H;
+    const end = cy(index);
+    paths.push(`M ${px} ${py} C ${px} ${py + H * 0.5} ${tx} ${bend - H * 0.5} ${tx} ${bend}${end > bend ? ` L ${tx} ${end}` : ""}`);
+  });
+  const dots = versions
     .map((version, index) => {
       const label = version.label || `${file.name}.${String(index + 1).padStart(3, "0")}`;
       const current = index === head;
       const kept = !active.has(index);
       const parent = fnParent(file, index);
-      const fork = parent !== null && parent !== index - 1;
+      const fork = parent !== null && parent >= 0 && parent < index && lanes[parent] !== lanes[index];
+      const branch = version.branch && version.branch !== "主线" ? version.branch : "";
+      const tip = fnTip(file, index);
+      const state = [current ? "当前" : "", kept ? "保留" : "", fork && branch ? branch : ""].filter(Boolean).join(" · ");
+      const aria = `${label}${state ? " · " + state : ""} · ${tip}`;
+      return `<button class="fn-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}" type="button" data-act="file-node-node" data-index="${index}" data-lane="${lanes[index]}" style="left:${cx(lanes[index]) - HIT / 2}px;top:${cy(index) - HIT / 2}px" title="${esc(tip)}" aria-label="${esc(aria)}" aria-haspopup="dialog"><span class="fn-dot" aria-hidden="true"></span></button>`;
+    })
+    .join("");
+  const width = laneCount * W;
+  const height = total * H;
+  return `<div class="fn-graph" data-lanes="${laneCount}"><div class="fn-graph-canvas" style="width:${width}px;height:${height}px"><svg class="fn-graph-lines" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${paths.map((d) => `<path d="${d}"></path>`).join("")}</svg>${dots}</div></div>`;
+}
+
+function renderFileNodeModal(modal) {
+  const files = state.fileNodes || [];
+  const file = files.find((f) => f.id === state.fileNodeSel) || files[0];
+  if (!file) {
+    state.fileNodeModal = null;
+    modal.classList.add("hidden");
+    modal.innerHTML = "";
+    return;
+  }
+  const versions = file.versions || [];
+  const head = fnHead(file);
+  const active = fnActive(file);
+  const lanes = fnLanes(file);
+  const focus = state.fileNodeModal && Number.isInteger(state.fileNodeModal.index) ? state.fileNodeModal.index : null;
+  const cards = versions
+    .map((version, index) => {
+      const label = version.label || `${file.name}.${String(index + 1).padStart(3, "0")}`;
+      const current = index === head;
+      const kept = !active.has(index);
+      const parent = fnParent(file, index);
+      const fork = parent !== null && parent >= 0 && parent < index && lanes[parent] !== lanes[index];
       const branch = version.branch && version.branch !== "主线" ? version.branch : "";
       const author = version.author || "未记录";
       const prevText = parent !== null ? versions[parent]?.text || "" : "";
       const diff = fnLineDiff(prevText, version.text);
       const stats = `+${diff.added} -${diff.removed}`;
       const when = fnFullTime(version.at);
-      const tip = `${when} ${stats} · 更改人：${author}`;
       const parentLabel = parent !== null ? versions[parent]?.label || `${file.name}.${String(parent + 1).padStart(3, "0")}` : "";
       const tags = [
         current ? `<span class="fn-tag">当前</span>` : "",
-        fork && branch ? `<span class="fn-tag fn-tag-branch">${esc(branch)}</span>` : "",
+        branch ? `<span class="fn-tag fn-tag-branch">${esc(branch)}</span>` : "",
         kept ? `<span class="fn-tag fn-tag-kept">保留</span>` : "",
       ].join("");
-      return `<li class="fn-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}">
-        <span class="fn-dot" aria-hidden="true"></span>
-        <div class="fn-card" title="${esc(tip)}">
-          <div class="fn-head"><b class="fn-label" title="${esc(label)}">${esc(label)}</b><span class="fn-tags">${tags}</span></div>
-          <div class="fn-meta">更改人：${esc(author)} · ${esc(fnShortTime(version.at))} · ${stats}</div>
-          <div class="fn-more">
-            <div class="fn-detail"><span>修改时间</span><b>${esc(when)}</b></div>
-            <div class="fn-detail"><span>更改人</span><b>${esc(author)}</b></div>
-            <div class="fn-detail"><span>节点</span><b>${esc(parent === null ? "首个节点" : `父节点 ${parentLabel}${fork ? " · 从这一版开新分支" : ""}`)}${branch ? ` · ${esc(branch)}` : ""}</b></div>
-            <div class="fn-detail"><span>变更行数</span><b>${stats}</b></div>
-            <div class="fn-detail"><span>正文摘要</span><b>${esc(fnPreview(version.text))}</b></div>
-          </div>
-          <div class="fn-actions"><button class="small fn-expand" type="button" data-act="file-node-expand" aria-expanded="false">展开</button></div>
+      return `<article class="fn-log-item${current ? " is-current" : ""}${kept ? " is-kept" : ""}${focus === index ? " is-focus" : ""}" data-detail-node="${index}">
+        <div class="fn-log-head"><b class="fn-log-label">${esc(label)}</b><span class="fn-tags">${tags}</span></div>
+        <div class="fn-log-grid">
+          <div class="fn-log-row"><span>修改时间</span><b>${esc(when)}</b></div>
+          <div class="fn-log-row"><span>更改人</span><b>${esc(author)}</b></div>
+          <div class="fn-log-row"><span>节点来源</span><b>${esc(parent === null ? "首个节点" : `父节点 ${parentLabel}${fork ? " · 从这一版开新分支" : ""}`)}${branch ? ` · ${esc(branch)}` : ""}</b></div>
+          <div class="fn-log-row"><span>变更行数</span><b>${stats}</b></div>
+          <div class="fn-log-row"><span>正文摘要</span><b>${esc(fnPreview(version.text))}</b></div>
         </div>
-      </li>`;
+      </article>`;
     })
-    .join("")}</ol>`;
+    .join("");
+  modal.classList.remove("hidden");
+  modal.innerHTML = `<div class="modal-card fn-modal-card" role="dialog" aria-modal="true" aria-labelledby="fn-modal-title">
+    <header class="modal-head">
+      <div><h2 id="fn-modal-title">修改记录详情 · ${esc(file.name)}</h2><span class="hint">共 ${versions.length} 个节点 · 当前 ${esc(versions[head]?.label || "—")} · 箱 ${esc(String(file.box || "").slice(0, 8))} · 归属 ${esc(file.owner || "—")}</span></div>
+      <span class="grow"></span>
+      <button class="ghost" data-act="file-node-modal-close">关闭</button>
+    </header>
+    <div class="modal-body fn-modal-body">${cards || `<div class="empty">这份副本还没有节点。</div>`}</div>
+  </div>`;
+  if (focus !== null) modal.querySelector(`[data-detail-node="${focus}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
 function renderFileNodesPanel() {
@@ -2546,6 +2648,7 @@ function renderFileNodesPanel() {
     ? `<div class="card fn-detail-card">
         <div class="fn-detail-head">
           <div><h3>${esc(sel.name)}</h3><div class="sub">箱 ${esc(String(sel.box || "").slice(0, 8))} · 归属 ${esc(sel.owner || "—")} · 共 ${(sel.versions || []).length} 个节点 · 当前 ${esc((sel.versions || [])[fnHead(sel)]?.label || "—")}</div></div>
+          <button class="small fn-expand" type="button" data-act="file-node-expand" aria-haspopup="dialog">展开</button>
         </div>
         ${fnTimeline(sel)}
       </div>`
@@ -2554,7 +2657,7 @@ function renderFileNodesPanel() {
     <div class="panel-head">
       <div>
         <h1>文件节点</h1>
-        <div class="sub">所有沙箱副本的总节点视图，逐个标出更改人。回滚只移动当前节点，不删除后面的记录；下次保存会从所选节点开新分支。</div>
+        <div class="sub">所有沙箱副本的总节点视图：只显示圆圈节点，分支从分支起点分出；悬停看修改时间与增删行数，右上角展开按钮打开弹窗显示更改人、来源与正文摘要。回滚只移动当前节点，不删除后面的记录；下次保存会从所选节点开新分支。</div>
       </div>
       <div class="actions"><button class="primary" data-act="file-nodes-refresh">刷新</button></div>
     </div>
@@ -3041,6 +3144,7 @@ $("#tabs").addEventListener("click", (e) => {
   if (!btn) return;
   if (!guardDirty()) return;
   state.tab = btn.dataset.tab;
+  state.fileNodeModal = null;
   if (state.tab === "staff") state.desk = null;
   if (state.tab === "affairs" && !state.affairs.length) {
     loadAffairs().then(render).catch(fail);
@@ -3139,12 +3243,16 @@ document.addEventListener("click", async (e) => {
     return render();
   }
   if (act === "file-node-expand") {
-    const node = btn.closest(".fn-node");
-    if (!node) return;
-    const open = node.classList.toggle("is-open");
-    btn.textContent = open ? "收起" : "展开";
-    btn.setAttribute("aria-expanded", open ? "true" : "false");
-    return;
+    state.fileNodeModal = { index: null };
+    return render();
+  }
+  if (act === "file-node-node") {
+    state.fileNodeModal = { index: Number(btn.dataset.index) };
+    return render();
+  }
+  if (act === "file-node-modal-close") {
+    state.fileNodeModal = null;
+    return render();
   }
   if (act === "affair-save") return saveAffair();
   if (act === "affair-decide") return decideAffair(btn);
@@ -4451,6 +4559,7 @@ function renderHireModal(modal) {
 function renderModal() {
   const modal = $("#modal");
   if (!modal) return;
+  if (state.fileNodeModal) return renderFileNodeModal(modal);
   if (state.hire) return renderHireModal(modal);
   if (state.newAgent) {
     if (state.newAgent.mode === "wizard") return renderWorkbenchWizard(modal);

@@ -72,6 +72,43 @@ export function pluginSample(ext: string): { html: string; note: string } {
   return { html: `<p>「${esc(kind || "未知")}」还没有对应的阅读器。</p>`, note: "没有阅读器" };
 }
 
+function paragraphs(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `<p>${esc(line)}</p>`)
+    .join("");
+}
+
+function sheetTables(text: string): string {
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) =>
+      block
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+        .map((line) => line.split("\t")),
+    )
+    .filter((rows) => rows.length)
+    .map((rows) => table(rows[0], rows.slice(1)))
+    .join("");
+}
+
+function slides(text: string): string {
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) =>
+      block
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    )
+    .filter((lines) => lines.length)
+    .map((lines) => `<article class="wb-slide"><b>${esc(lines[0])}</b>${lines.slice(1).map((line) => `<p>${esc(line)}</p>`).join("")}</article>`)
+    .join("");
+}
+
 /** 打开沙箱副本时，能排版的格式给出阅读视图。改动仍在下面的编辑框里。 */
 export function renderFileView(name: string, text: string): string {
   const ext = extOf(name);
@@ -91,9 +128,28 @@ export function renderFileView(name: string, text: string): string {
     if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(src)) {
       return `<img alt="${esc(name)}" src="${esc(src)}" />`;
     }
+    if (ext === "svg" && /^<svg[\s>]/i.test(src)) {
+      return `<img alt="${esc(name)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(src)}" />`;
+    }
     return `<p>图片副本没有位图，只登记了说明。源文件不打开。</p>`;
   }
-  if (ext === "pdf") return `<p>PDF 只提供阅读和复制。</p>`;
-  if (ext === "docx" || ext === "xlsx" || ext === "pptx") return `<p>在下面的正文里改，再下载成原来的 Office 文件。</p>`;
+  if (ext === "pdf") {
+    if (!text.trim()) return `<p>PDF 只提供阅读和复制。</p>`;
+    return `<article class="wb-sheet wb-pdf"><b>PDF 文本（只读）</b><p class="small faint">只提供阅读和复制，不能改回源文件。</p>${paragraphs(text)}</article>`;
+  }
+  if (ext === "docx") {
+    if (!text.trim()) return `<p>在下面的正文里改，再下载成原来的 Office 文件。</p>`;
+    return `<article class="wb-sheet wb-docx"><b>Word 正文</b>${paragraphs(text)}<p class="small faint">在下面的正文里改，再下载成原来的 Office 文件。</p></article>`;
+  }
+  if (ext === "xlsx") {
+    const html = sheetTables(text);
+    if (!html) return `<p>在下面的正文里改，再下载成原来的 Office 文件。</p>`;
+    return `<article class="wb-sheet wb-xlsx"><b>Excel 表格</b>${html}<p class="small faint">在下面的正文里改，再下载成原来的 Office 文件。</p></article>`;
+  }
+  if (ext === "pptx") {
+    const html = slides(text);
+    if (!html) return `<p>在下面的正文里改，再下载成原来的 Office 文件。</p>`;
+    return `<div class="wb-sheets"><b>PowerPoint 幻灯片</b>${html}<p class="small faint">在下面的正文里改，再下载成原来的 Office 文件。</p></div>`;
+  }
   return "";
 }

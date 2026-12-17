@@ -153,6 +153,17 @@ function openKey(key: string) {
     save.disabled = true;
     meta.textContent = `${name} · 已打开 · 源文件只读`;
     showCad("", "");
+    void fetchSourceText(name).then((real) => {
+      if (!real || selectedKey !== key) return;
+      editor.value = real;
+      const html = renderFileView(name, real);
+      if (view) {
+        view.hidden = !html;
+        if (html) view.innerHTML = html;
+      }
+      const cad = isSpecialFile(name);
+      showCad(cad ? name : "", cad ? real : "");
+    });
   } else {
     const row = proposals.find((p) => `proposal:${p.id}` === key);
     const pdf = Boolean(row && isPdfFile(row.name));
@@ -179,11 +190,6 @@ function fullTime(ms: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-function shortTime(ms: number): string {
-  const d = new Date(ms);
-  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 function lineDiff(prev: string, next: string): { added: number; removed: number } {
   const before = prev ? prev.split(/\r?\n/) : [];
   const after = next ? next.split(/\r?\n/) : [];
@@ -206,46 +212,181 @@ function previewText(text: string): string {
   return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat;
 }
 
-function renderHistory(row: Proposal | undefined) {
-  const host = qs<HTMLElement>("[data-file-history]");
-  if (!host) return;
-  if (!row) {
-    host.innerHTML = "";
-    return;
-  }
+const GRAPH_ROW = 24;
+const GRAPH_LANE = 20;
+const GRAPH_HIT = 18;
+
+function historyLanes(row: Proposal): number[] {
   const total = row.versions.length;
-  const head = headIndex(row);
+  const lanes: number[] = [];
+  const firstChild = new Map<number, number>();
+  let next = 0;
+  for (let index = 0; index < total; index++) {
+    const parent = parentIndex(row, index);
+    if (parent !== null && parent >= 0 && parent < index) {
+      if (!firstChild.has(parent)) {
+        firstChild.set(parent, index);
+        lanes[index] = lanes[parent];
+        continue;
+      }
+      lanes[index] = next++;
+      continue;
+    }
+    lanes[index] = next++;
+  }
+  return lanes;
+}
+
+function historyActive(row: Proposal, head: number): Set<number> {
+  const total = row.versions.length;
   const active = new Set<number>();
   let cursor: number | null = head;
   while (cursor !== null && cursor >= 0 && cursor < total && !active.has(cursor)) {
     active.add(cursor);
     cursor = parentIndex(row, cursor);
   }
-  host.innerHTML = `<h4>修改记录 <span>共 ${total} 版${head >= 0 ? ` · 当前 ${esc(versionLabel(row, head))}` : ""}</span></h4><ol class="file-timeline">${row.versions
+  return active;
+}
+
+function historyTip(row: Proposal, index: number): string {
+  const version = row.versions[index];
+  const parent = parentIndex(row, index);
+  const prevText = parent !== null && row.versions[parent] ? row.versions[parent].text : "";
+  const diff = lineDiff(prevText, version.text);
+  return `${fullTime(version.at)} +${diff.added} -${diff.removed} · 更改人：${version.author || "未记录"}`;
+}
+
+function historyGraph(row: Proposal, active: Set<number>, lanes: number[]): string {
+  const total = row.versions.length;
+  const head = headIndex(row);
+  const laneCount = lanes.length ? Math.max(...lanes) + 1 : 1;
+  const cx = (lane: number) => lane * GRAPH_LANE + GRAPH_LANE / 2;
+  const cy = (index: number) => index * GRAPH_ROW + GRAPH_ROW / 2;
+  const paths: string[] = [];
+  const spans = new Map<number, { first: number; last: number }>();
+  lanes.forEach((lane, index) => {
+    const span = spans.get(lane);
+    if (!span) spans.set(lane, { first: index, last: index });
+    else span.last = index;
+  });
+  for (const [lane, span] of spans) {
+    if (span.last > span.first) paths.push(`M ${cx(lane)} ${cy(span.first)} L ${cx(lane)} ${cy(span.last)}`);
+  }
+  lanes.forEach((lane, index) => {
+    const parent = parentIndex(row, index);
+    if (parent === null || parent < 0 || parent >= index || lanes[parent] === lane) return;
+    const px = cx(lanes[parent]);
+    const py = cy(parent);
+    const tx = cx(lane);
+    const bend = py + GRAPH_ROW;
+    const end = cy(index);
+    paths.push(`M ${px} ${py} C ${px} ${py + GRAPH_ROW * 0.5} ${tx} ${bend - GRAPH_ROW * 0.5} ${tx} ${bend}${end > bend ? ` L ${tx} ${end}` : ""}`);
+  });
+  const width = laneCount * GRAPH_LANE;
+  const height = total * GRAPH_ROW;
+  const dots = row.versions
     .map((version, index) => {
       const label = versionLabel(row, index);
       const current = index === head;
       const kept = !active.has(index);
       const parent = parentIndex(row, index);
-      const fork = parent !== null && parent !== index - 1;
+      const fork = parent !== null && parent >= 0 && parent < index && lanes[parent] !== lanes[index];
+      const branch = version.branch && version.branch !== "主线" ? version.branch : "";
+      const tip = historyTip(row, index);
+      const state = [current ? "当前" : "", kept ? "保留" : "", fork && branch ? branch : ""].filter(Boolean).join(" · ");
+      const aria = `${label}${state ? ` · ${state}` : ""} · ${tip}`;
+      return `<button class="file-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}" type="button" data-file-node="${index}" data-lane="${lanes[index]}" style="left:${cx(lanes[index]) - GRAPH_HIT / 2}px;top:${cy(index) - GRAPH_HIT / 2}px" title="${esc(tip)}" aria-label="${esc(aria)}" aria-haspopup="dialog"><span class="file-node-dot" aria-hidden="true"></span></button>`;
+    })
+    .join("");
+  return `<div class="file-graph" data-lanes="${laneCount}"><div class="file-graph-canvas" style="width:${width}px;height:${height}px"><svg class="file-graph-lines" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${paths.map((d) => `<path d="${d}"></path>`).join("")}</svg>${dots}</div></div>`;
+}
+
+const historyModal = qs<HTMLElement>("[data-history-modal]");
+let historyFocus: number | null = null;
+
+function closeHistoryModal() {
+  if (!historyModal || historyModal.hidden) return;
+  historyModal.hidden = true;
+  historyModal.classList.remove("is-on");
+  historyModal.querySelector(".modal-card")?.classList.remove("is-on");
+  historyModal.setAttribute("aria-hidden", "true");
+  historyFocus = null;
+  qs<HTMLButtonElement>("[data-file-history-open]")?.setAttribute("aria-expanded", "false");
+}
+
+function renderHistoryModal(focus: number | null = null) {
+  if (!historyModal) return;
+  const body = qs<HTMLElement>("[data-history-body]");
+  const title = qs<HTMLElement>("[data-history-title]");
+  const sub = qs<HTMLElement>("[data-history-sub]");
+  const row = proposals.find((p) => `proposal:${p.id}` === selectedKey);
+  if (!row || !body) {
+    closeHistoryModal();
+    return;
+  }
+  const total = row.versions.length;
+  const head = headIndex(row);
+  const active = historyActive(row, head);
+  const lanes = historyLanes(row);
+  if (title) title.textContent = `修改记录详情 · ${row.name}`;
+  if (sub) {
+    sub.textContent = `共 ${total} 版${head >= 0 ? ` · 当前 ${versionLabel(row, head)}` : ""} · 圆圈悬停可看修改时间与增删行数，点圆圈可定位到对应节点`;
+  }
+  body.innerHTML = `<div class="file-detail-list">${row.versions
+    .map((version, index) => {
+      const label = versionLabel(row, index);
+      const current = index === head;
+      const kept = !active.has(index);
+      const parent = parentIndex(row, index);
+      const fork = parent !== null && parent >= 0 && parent < index && lanes[parent] !== lanes[index];
       const branch = version.branch && version.branch !== "主线" ? version.branch : "";
       const author = version.author || "未记录";
-      const prevText = parent !== null ? row.versions[parent]?.text ?? "" : "";
+      const prevText = parent !== null && row.versions[parent] ? row.versions[parent].text : "";
       const diff = lineDiff(prevText, version.text);
       const stats = `+${diff.added} -${diff.removed}`;
       const when = fullTime(version.at);
-      const tip = `${when} ${stats} · 更改人：${author}`;
       const tags = [
         current ? `<span class="file-node-tag">当前</span>` : "",
-        fork && branch ? `<span class="file-node-tag file-node-tag-branch">${esc(branch)}</span>` : "",
+        branch ? `<span class="file-node-tag file-node-tag-branch">${esc(branch)}</span>` : "",
         kept ? `<span class="file-node-tag file-node-tag-kept">保留</span>` : "",
       ].join("");
-      const origin = parent === null ? "首个节点" : `父节点 ${versionLabel(row, parent)}${fork ? ` · 从这一版开新分支` : ""}`;
-      return `<li class="file-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}" data-node="${index}"><span class="file-node-dot" aria-hidden="true"></span><div class="file-node-card" title="${esc(tip)}"><div class="file-node-head"><b class="file-node-label" title="${esc(label)}">${esc(label)}</b><span class="file-node-tags">${tags}</span></div><div class="file-node-meta">更改人：${esc(author)} · ${esc(shortTime(version.at))} · ${esc(engineLabel(version.engine))} · ${stats}</div><div class="file-node-more"><div class="file-node-detail"><span>修改时间</span><b>${esc(when)}</b></div><div class="file-node-detail"><span>更改人</span><b>${esc(author)}</b></div><div class="file-node-detail"><span>节点</span><b>${esc(origin)}${branch ? ` · ${esc(branch)}` : ""}</b></div><div class="file-node-detail"><span>变更行数</span><b>${stats}</b></div><div class="file-node-detail file-node-preview"><span>正文摘要</span><b>${esc(previewText(version.text))}</b></div></div><div class="file-node-actions"><button class="btn sm file-node-expand" type="button" data-file-expand aria-expanded="false">展开</button>${
-        current ? "" : `<button class="btn sm file-node-rollback" type="button" data-file-rollback="${index}">回滚到这一版</button>`
-      }</div></div></li>`;
+      const origin = parent === null ? "首个节点" : `父节点 ${versionLabel(row, parent)}${fork ? " · 从这一版开新分支" : ""}`;
+      return `<article class="file-detail${current ? " is-current" : ""}${kept ? " is-kept" : ""}${focus === index ? " is-focus" : ""}" data-detail-node="${index}"><header class="file-detail-head"><b class="file-detail-label">${esc(label)}</b><span class="file-node-tags">${tags}</span>${
+        current ? `<span class="small faint">当前版本</span>` : `<button class="btn sm" type="button" data-file-rollback="${index}">回滚到这一版</button>`
+      }</header><div class="file-detail-grid"><div class="file-node-detail"><span>修改时间</span><b>${esc(when)}</b></div><div class="file-node-detail"><span>更改人</span><b>${esc(author)}</b></div><div class="file-node-detail"><span>节点来源</span><b>${esc(origin)}${branch ? ` · ${esc(branch)}` : ""}</b></div><div class="file-node-detail"><span>引擎</span><b>${esc(engineLabel(version.engine))}</b></div><div class="file-node-detail"><span>变更行数</span><b>${esc(stats)}</b></div><div class="file-node-detail file-node-preview"><span>正文摘要</span><b>${esc(previewText(version.text))}</b></div></div></article>`;
     })
-    .join("")}</ol>`;
+    .join("")}</div>`;
+  if (focus !== null) body.querySelector<HTMLElement>(`[data-detail-node="${focus}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function openHistoryModal(focus: number | null = null) {
+  if (!historyModal) return;
+  const row = proposals.find((p) => `proposal:${p.id}` === selectedKey);
+  if (!row) return;
+  historyFocus = focus;
+  historyModal.hidden = false;
+  historyModal.classList.add("is-on");
+  historyModal.querySelector(".modal-card")?.classList.add("is-on");
+  historyModal.setAttribute("aria-hidden", "false");
+  qs<HTMLButtonElement>("[data-file-history-open]")?.setAttribute("aria-expanded", "true");
+  renderHistoryModal(focus);
+  historyModal.querySelector<HTMLElement>(".modal-card")?.focus();
+}
+
+function renderHistory(row: Proposal | undefined) {
+  const host = qs<HTMLElement>("[data-file-history]");
+  if (!host) return;
+  if (!row) {
+    host.innerHTML = "";
+    closeHistoryModal();
+    return;
+  }
+  const total = row.versions.length;
+  const head = headIndex(row);
+  const active = historyActive(row, head);
+  const lanes = historyLanes(row);
+  host.innerHTML = `<div class="file-history-head"><h4>修改记录 <span>共 ${total} 版${head >= 0 ? ` · 当前 ${esc(versionLabel(row, head))}` : ""}</span></h4><button class="btn sm file-history-open" type="button" data-file-history-open aria-haspopup="dialog" aria-expanded="false">展开</button></div>${historyGraph(row, active, lanes)}`;
+  if (historyModal && !historyModal.hidden) renderHistoryModal(historyFocus);
 }
 
 function showCad(name: string, text: string) {
@@ -348,6 +489,17 @@ async function refreshMirrors() {
   }
 }
 
+async function fetchSourceText(name: string): Promise<string | null> {
+  try {
+    const response = await fetch(`/api/sandbox/source?name=${encodeURIComponent(name)}`, { credentials: "same-origin" });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { text?: string };
+    return typeof json.text === "string" && json.text.trim() ? json.text : null;
+  } catch {
+    return null;
+  }
+}
+
 async function copySource() {
   if (writing) return;
   if (!selectedKey.startsWith("source:")) {
@@ -367,6 +519,7 @@ async function copySource() {
   }
   writing = true;
   try {
+    const sourceText = (await fetchSourceText(name)) ?? sourceSheet(name).text;
     const saved = await mirrorCall({
       op: "save",
       id: randomId(),
@@ -374,7 +527,7 @@ async function copySource() {
       name: name.replace(/(\.[^.]+)?$/, ".sandbox$1"),
       orderId: selectedOrder,
       sourceName: name,
-      text: sourceSheet(name).text,
+      text: sourceText,
     });
     await classifyMirror(saved.file);
     writing = false;
@@ -481,6 +634,7 @@ async function rollbackTo(index: number) {
     writing = false;
     remember(saved.file);
     openKey(selectedKey);
+    closeHistoryModal();
     const keptLabel = versionLabel(saved.file, Math.max(headIndex(saved.file), 0));
     const remaining = Math.max(saved.file.versions.length - 1 - index, 0);
     toast(`已回滚到 ${keptLabel}，后面的 ${remaining} 个版本仍保留；下次保存会从这一版开新分支。源文件没有改。`);
@@ -523,18 +677,24 @@ document.addEventListener("desk:mirrors-refresh", () => {
 });
 qs("[data-file-history]")?.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
-  const toggle = target.closest<HTMLButtonElement>("[data-file-expand]");
-  if (toggle) {
-    const node = toggle.closest<HTMLElement>(".file-node");
-    if (!node) return;
-    const open = node.classList.toggle("is-open");
-    toggle.textContent = open ? "收起" : "展开";
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (target.closest("[data-file-history-open]")) {
+    openHistoryModal(null);
+    return;
+  }
+  const node = target.closest<HTMLButtonElement>("[data-file-node]");
+  if (node?.dataset.fileNode) openHistoryModal(Number(node.dataset.fileNode));
+});
+historyModal?.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("[data-history-close]")) {
+    closeHistoryModal();
     return;
   }
   const button = target.closest<HTMLButtonElement>("[data-file-rollback]");
-  if (!button?.dataset.fileRollback) return;
-  void rollbackTo(Number(button.dataset.fileRollback));
+  if (button?.dataset.fileRollback) void rollbackTo(Number(button.dataset.fileRollback));
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && historyModal && !historyModal.hidden) closeHistoryModal();
 });
 
 qs<HTMLDetailsElement>("[data-plugin-details]")?.addEventListener("toggle", (event) => {

@@ -1418,6 +1418,8 @@ fn list_orders(req: &Request, ctx: &Ctx) -> Response {
     }
     let owner = req.query_param("owner");
     let status = req.query_param("status");
+    // 订单看板的「全部」按 scope=all 读取全公司订单（只读视图）；推进与改状态仍按当前环节校验。
+    let all = req.query_param("scope").as_deref() == Some("all");
     let store = ctx.store.lock().unwrap_or_else(|e| e.into_inner());
     let state = store.state();
     let mut seen_ids = Vec::new();
@@ -1431,7 +1433,7 @@ fn list_orders(req: &Request, ctx: &Ctx) -> Response {
             seen_ids.push(o.id.clone());
             true
         })
-        .filter(|o| order_visible_to(&info, state, o))
+        .filter(|o| all || order_visible_to(&info, state, o))
         .filter(|o| owner.as_deref().map(|w| o.owner == w).unwrap_or(true))
         .filter(|o| {
             status

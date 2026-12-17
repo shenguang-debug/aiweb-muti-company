@@ -815,32 +815,34 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 .fn-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .fn-detail-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .fn-detail-head .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.fn-timeline { position: relative; list-style: none; margin: 0; padding: 0; }
-.fn-timeline::before { content: ""; position: absolute; left: 8px; top: 10px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--line); }
-.fn-node { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; padding-bottom: 14px; }
-.fn-node:last-child { padding-bottom: 0; }
-.fn-dot { position: relative; z-index: 1; display: block; flex: none; box-sizing: border-box; width: 12px; height: 12px; margin: 7px 0 0 3px; border: 2px solid var(--line); border-radius: 50%; background: var(--card); box-shadow: 0 0 0 3px var(--card); }
-.fn-node.is-kept .fn-dot { border-color: var(--line); background: var(--card); }
+.fn-graph { padding: 4px 0 2px; }
+.fn-graph-canvas { position: relative; margin-left: 2px; }
+.fn-graph-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fn-graph-lines path { fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
+.fn-node { position: absolute; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.fn-node:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+.fn-dot { display: block; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid #8fa59a; border-radius: 50%; background: var(--card); transition: transform .15s ease, border-color .15s ease, background .15s ease, opacity .15s ease; }
+.fn-node:hover .fn-dot, .fn-node:focus-visible .fn-dot { transform: scale(1.25); }
+.fn-node.is-kept .fn-dot { border-color: #b9c6bf; background: var(--card); opacity: .7; }
 .fn-node.is-fork .fn-dot { border-color: var(--blue); }
-.fn-node.is-current .fn-dot { border-color: var(--green); background: var(--green); }
-.fn-node.is-current.is-fork .fn-dot { border-color: var(--green); background: var(--green); }
-.fn-card { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.fn-node.is-kept .fn-card { border-style: dashed; opacity: .82; }
-.fn-node.is-current .fn-card { border-color: var(--green); background: var(--green-soft); }
-.fn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fn-node.is-current .fn-dot { border-color: var(--green); background: var(--green); opacity: 1; box-shadow: 0 0 0 3px rgba(28, 107, 82, .18); }
 .fn-tags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.fn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
 .fn-tag { flex: none; padding: 1px 7px; border-radius: 99px; background: var(--green); color: #fff; font-size: 11px; line-height: 18px; white-space: nowrap; }
 .fn-tag-branch { background: var(--blue-soft); color: var(--blue); }
 .fn-tag-kept { border: 1px solid var(--line); background: var(--card); color: var(--muted); line-height: 16px; }
-.fn-meta { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-.fn-more { display: none; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.fn-node.is-open .fn-more { display: grid; gap: 4px; }
-.fn-detail { display: flex; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.5; }
-.fn-detail > span { flex: none; width: 56px; color: var(--muted); }
-.fn-detail > b { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-.fn-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.fn-expand { border: 1px solid var(--line); background: transparent; color: var(--muted); }
+.fn-expand { flex: none; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.fn-modal-card { width: min(720px, 96vw); }
+.fn-modal-body { display: grid; gap: 8px; }
+.fn-log-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.fn-log-item.is-kept { border-style: dashed; }
+.fn-log-item.is-current { border-color: var(--green); background: var(--green-soft); }
+.fn-log-item.is-focus { box-shadow: 0 0 0 2px rgba(28, 107, 82, .28); }
+.fn-log-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.fn-log-label { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
+.fn-log-grid { display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.fn-log-row { display: flex; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 1.5; }
+.fn-log-row > span { flex: none; width: 60px; color: var(--muted); }
+.fn-log-row > b { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 @media (max-width: 900px) {
   .fn-layout { grid-template-columns: 1fr; }
 }

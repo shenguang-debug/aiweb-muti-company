@@ -5,6 +5,7 @@ import path from "node:path";
 import { AppError } from "./errors.js";
 import { packOffice } from "./office-pack.js";
 import { findRepoRoot } from "./root.js";
+import { extractUpload } from "./upload-extract.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TEXT = new Set(["md", "txt", "json", "csv", "svg", "dxf", "step", "stp", "docx", "xlsx", "pptx", "pdf"]);
 const OFFICE = new Set(["docx", "xlsx", "pptx"]);
@@ -35,6 +36,22 @@ export function officeFile(root, box, id) {
     const file = withTextRetry(root, box, id);
     const text = file.versions[file.head]?.text ?? file.versions.at(-1)?.text ?? "";
     return { name: row.name, type: officeType(ext), bytes: packOffice(ext, text) };
+}
+export function readSourceExample(dir, nameValue) {
+    const name = requireName(nameValue);
+    const ext = path.extname(name);
+    const stem = name.slice(0, -ext.length);
+    const candidates = stem.includes("_示例") ? [name] : [name, `${stem}_示例${ext}`];
+    const base = path.resolve(dir);
+    for (const candidate of candidates) {
+        const file = path.resolve(base, candidate);
+        if (file !== path.join(base, candidate))
+            continue;
+        if (!fs.existsSync(file) || !fs.statSync(file).isFile())
+            continue;
+        return { name: candidate, text: extractUpload(candidate, fs.readFileSync(file)) };
+    }
+    throw new AppError(404, "source_missing", "这份源文件没有可镜像的示例正文");
 }
 function officeType(ext) {
     if (ext === "xlsx")

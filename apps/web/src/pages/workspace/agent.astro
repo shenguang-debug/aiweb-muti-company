@@ -101,7 +101,7 @@ import Workspace from '../../layouts/Workspace.astro';
           <h3>文件</h3>
           <span class="small faint">源文件只读 · 副本在沙箱里改</span>
         </div>
-        <p class="sandbox-note">镜像默认开启：点一下项目文件夹里的源文件，就直接在用户文件夹里生成沙箱副本并打开。md、txt、json、csv、svg、dxf、step 和 Office 副本都能改。每改一次，文件名在格式后面加一号，例如 笔记.md.001、笔记.md.002。AI 分类只给建议，未知或不确定内容按更严格级别处理。修改记录按圆圈节点时间线向下排列，鼠标悬停可看完整修改时间与增删行数，节点可展开看更改人。回滚只把当前节点移回选中那一版，不删除后面的记录，也不新增记录；下次保存会从这一版开新分支。Office（Word、Excel、PowerPoint）由默认启用的插件读写。PDF 只能阅读和复制。DXF 在副本里按图元阅读，STEP 按点画出三维，拖动画布可以转。二进制 DWG 只识别文件头。源文件不进容器；任何源文件写回或恢复都必须由另一名员工审核，不能关闭。</p>
+        <p class="sandbox-note">镜像默认开启：点一下项目文件夹里的源文件，就直接在用户文件夹里生成沙箱副本并打开。md、txt、json、csv、svg、dxf、step 和 Office 副本都能改。每改一次，文件名在格式后面加一号，例如 笔记.md.001、笔记.md.002。AI 分类只给建议，未知或不确定内容按更严格级别处理。修改记录只显示圆圈节点，鼠标悬停可看完整修改时间与增删行数，分支从分支起点节点分出；右上角「展开」会打开弹窗显示每个节点的更改人、来源、变更行数与正文摘要。回滚只把当前节点移回选中那一版，不删除后面的记录，也不新增记录；下次保存会从这一版开新分支。Office（Word、Excel、PowerPoint）由默认启用的插件读写。PDF 只能阅读和复制。DXF 在副本里按图元阅读，STEP 按点画出三维，拖动画布可以转。二进制 DWG 只识别文件头。源文件不进容器；任何源文件写回或恢复都必须由另一名员工审核，不能关闭。</p>
         <div class="file-tools">
           <label class="field">
             <span>当前订单</span>
@@ -265,6 +265,20 @@ import Workspace from '../../layouts/Workspace.astro';
         <button class="btn" type="button" data-upload-close>取消</button>
         <button class="btn primary" type="button" data-upload-submit disabled>上传到用户文件夹</button>
       </div>
+    </div>
+  </div>
+
+  <div class="modal" data-history-modal hidden aria-hidden="true">
+    <button class="modal-backdrop" type="button" data-history-close aria-label="关闭修改记录详情"></button>
+    <div class="modal-card history-card" role="dialog" aria-modal="true" aria-labelledby="history-title" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <h3 id="history-title" data-history-title>修改记录详情</h3>
+          <span class="history-sub" data-history-sub></span>
+        </div>
+        <button class="btn sm ghost" type="button" data-history-close>关闭</button>
+      </div>
+      <div class="modal-body" data-history-body></div>
     </div>
   </div>
 </Workspace>

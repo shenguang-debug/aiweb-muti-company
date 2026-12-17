@@ -144,6 +144,16 @@ function detailHtml(o: Order) {
     )
     .join('');
 
+  const stage = flow.stage(s, o.stageId);
+  const canOperate = !session?.deptId || (stage?.owner ?? o.owner) === session.deptId;
+  const actions = canOperate
+    ? `<button class="btn primary" type="button" data-advance ${o.status === 'done' ? 'disabled' : ''}>推进到下一环节</button>
+    <select class="select" data-status-select aria-label="更新订单状态">
+      ${STATUSES.map((x) => `<option value="${x.id}" ${x.id === o.status ? 'selected' : ''}>${x.name}</option>`).join('')}
+    </select>
+    <button class="btn" type="button" data-status-apply>更新状态</button>`
+    : `<span class="small faint">当前环节由${esc(people.agent(s, stage?.owner ?? o.owner).short)}处理，仅可查看</span>`;
+
   return `<div class="drawer-head">
     <div class="d-head">
       <div>
@@ -209,18 +219,12 @@ function detailHtml(o: Order) {
       <div class="doc-list">${docs}</div>
     </div>
   </div>
-  <div class="drawer-actions">
-    <button class="btn primary" type="button" data-advance ${o.status === 'done' ? 'disabled' : ''}>推进到下一环节</button>
-    <select class="select" data-status-select aria-label="更新订单状态">
-      ${STATUSES.map((x) => `<option value="${x.id}" ${x.id === o.status ? 'selected' : ''}>${x.name}</option>`).join('')}
-    </select>
-    <button class="btn" type="button" data-status-apply>更新状态</button>
-  </div>`;
+  <div class="drawer-actions">${actions}</div>`;
 }
 
 async function refresh() {
   const [orderList, approvalList, stateBody] = await Promise.all([
-    api<{ data: Order[] }>('/orders'),
+    api<{ data: Order[] }>('/orders?scope=all'),
     api<{ data: Approval[]; recent?: Approval[] }>('/approvals').catch(() => ({ data: [] })),
     api<{ events?: KernelEvent[] }>('/state').catch(() => ({ events: [] })),
   ]);
