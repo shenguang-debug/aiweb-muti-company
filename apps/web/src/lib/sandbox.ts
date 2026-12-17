@@ -1,4 +1,4 @@
-/** 用户文件夹里的沙箱副本。源文件不写在这里。保存只追加副本版本，回滚回到选中那一版。 */
+/** 用户文件夹里的沙箱副本。源文件不写在这里。保存只追加副本版本；回滚把当前节点移回选中那一版，不删除后面的记录，下次保存从那里开新分支。 */
 
 export const FOLDERS = [
   { id: "user", name: "用户文件夹" },
@@ -23,7 +23,8 @@ export type Proposal = {
   sourceName: string;
   classification?: "public" | "internal" | "sensitive" | "secret";
   classificationSuggestion?: "public" | "internal" | "sensitive" | "secret";
-  versions: { at: number; text: string; engine?: MirrorEngine; label?: string }[];
+  head?: number;
+  versions: { at: number; text: string; engine?: MirrorEngine; label?: string; parent?: number | null; author?: string; branch?: string }[];
 };
 
 const KEY = "qp.sandbox.v1";
@@ -94,5 +95,6 @@ export function saveProposals(rows: Proposal[]): void {
 }
 
 export function currentText(row: Proposal): string {
-  return row.versions.at(-1)?.text ?? "";
+  const head = typeof row.head === "number" ? row.head : row.versions.length - 1;
+  return row.versions[head]?.text ?? "";
 }

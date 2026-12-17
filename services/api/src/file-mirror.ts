@@ -15,7 +15,7 @@ const MAX_INDEX_BYTES = 10_000_000;
 
 export type MirrorEngine = "docker" | "node";
 
-export type MirrorVersion = { at: number; engine: MirrorEngine; text: string; label: string };
+export type MirrorVersion = { at: number; engine: MirrorEngine; text: string; label: string; parent: number | null; author: string; branch: string };
 
 export type MirrorFile = {
   id: string;
@@ -26,11 +26,12 @@ export type MirrorFile = {
   classification?: "public" | "internal" | "sensitive" | "secret";
   classificationSuggestion?: "public" | "internal" | "sensitive" | "secret";
   classificationEngine?: string;
+  head: number;
   versions: MirrorVersion[];
 };
 
-type StoredVersion = { at: number; engine: MirrorEngine; file: string };
-type StoredFile = { id: string; folder: "user" | "project"; name: string; orderId: string; sourceName: string; classification?: MirrorFile["classification"]; classificationSuggestion?: MirrorFile["classificationSuggestion"]; classificationEngine?: string; versions: StoredVersion[] };
+type StoredVersion = { at: number; engine: MirrorEngine; file: string; parent?: number | null; author?: string; branch?: string };
+type StoredFile = { id: string; folder: "user" | "project"; name: string; orderId: string; sourceName: string; head?: number; classification?: MirrorFile["classification"]; classificationSuggestion?: MirrorFile["classificationSuggestion"]; classificationEngine?: string; versions: StoredVersion[] };
 
 let dockerProbe: { at: number; ok: boolean } | null = null;
 const boxLocks = new Map<string, Promise<void>>();
@@ -52,7 +53,8 @@ export function officeFile(root: string, box: string, id: string): { name: strin
   if (!row) throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
   const ext = path.extname(row.name).slice(1).toLowerCase();
   if (!OFFICE.has(ext)) throw new AppError(409, "office_only", "只有沙箱里的 Word、Excel、PowerPoint 副本可以下载");
-  const text = withTextRetry(root, box, id).versions.at(-1)?.text ?? "";
+  const file = withTextRetry(root, box, id);
+  const text = file.versions[file.head]?.text ?? file.versions.at(-1)?.text ?? "";
   return { name: row.name, type: officeType(ext), bytes: packOffice(ext, text) };
 }
 
@@ -85,7 +87,7 @@ export async function setSandboxClassification(root: string, box: string, id: st
   });
 }
 
-export async function saveSandbox(root: string, input: { box: string; id?: string; folder: string; name: string; orderId?: string; sourceName?: string; text: string }): Promise<{ engine: MirrorEngine; file: MirrorFile }> {
+export async function saveSandbox(root: string, input: { box: string; id?: string; folder: string; name: string; orderId?: string; sourceName?: string; text: string; author?: string }): Promise<{ engine: MirrorEngine; file: MirrorFile }> {
   if (Buffer.byteLength(input.text, "utf8") > MAX_VERSION_BYTES) throw new AppError(413, "mirror_text_too_large", "单个镜像版本不能超过 1 MB");
   const box = requireBox(input.box);
   return withBoxLock(root, box, async () => {
@@ -104,7 +106,7 @@ export async function saveSandbox(root: string, input: { box: string; id?: strin
     }
     const row: StoredFile = existing ?? { id, folder, name, orderId, sourceName, versions: [] };
     if (!existing) index.push(row);
-    const engine = await appendVersion(tree, row, text);
+    const engine = await appendVersion(tree, row, text, input.author);
     writeIndex(root, box, index);
     return { engine, file: withText(tree, row) };
   });
@@ -120,27 +122,34 @@ export async function rollbackSandbox(root: string, input: { box: string; id: st
     if (path.extname(row.name).slice(1).toLowerCase() === "pdf") throw new AppError(409, "pdf_read_only", "PDF 只提供阅读和复制");
     const picked = Number.isInteger(input.version) ? row.versions[input.version] : undefined;
     if (!picked) throw new AppError(400, "mirror_version", "没有这一版");
-    const tree = treeOf(root, box);
-    const dropped = row.versions.slice(input.version + 1);
-    row.versions = row.versions.slice(0, input.version + 1);
-    writeIndex(root, box, index);
-    for (const version of dropped) {
-      try {
-        fs.unlinkSync(versionPath(tree, row, version.file));
-      } catch {
-        /* 清理失败的旧版本文件不影响当前版本 */
-      }
+    if (headOf(row) !== input.version) {
+      row.head = input.version;
+      writeIndex(root, box, index);
     }
-    return { engine: picked.engine, file: withText(tree, row) };
+    return { engine: picked.engine, file: withText(treeOf(root, box), row) };
   });
 }
 
-async function appendVersion(tree: string, row: StoredFile, text: string): Promise<MirrorEngine> {
+async function appendVersion(tree: string, row: StoredFile, text: string, author?: string): Promise<MirrorEngine> {
   if (row.versions.length >= MAX_VERSIONS) throw new AppError(409, "mirror_full", "修改记录已经有 100 版");
-  const file = `${row.name}.${String(row.versions.length + 1).padStart(3, "0")}`;
+  const index = row.versions.length;
+  const parent = index === 0 ? null : headOf(row);
+  let branch = "主线";
+  if (parent !== null) {
+    if (parent === index - 1) {
+      branch = row.versions[parent]?.branch || "主线";
+    } else {
+      const used = new Set(row.versions.map((version) => version.branch).filter(Boolean));
+      let n = 1;
+      while (used.has(`分支${n}`)) n += 1;
+      branch = `分支${n}`;
+    }
+  }
+  const file = `${row.name}.${String(index + 1).padStart(3, "0")}`;
   const rel = `${row.folder}/${row.id}/${file}`;
   const engine = await writeInSandbox(tree, rel, text);
-  row.versions.push({ at: Date.now(), engine, file });
+  row.versions.push({ at: Date.now(), engine, file, parent, author: author?.trim().slice(0, 40) || "系统", branch });
+  row.head = index;
   return engine;
 }
 
@@ -280,13 +289,32 @@ function withText(tree: string, row: StoredFile): MirrorFile {
     classification: row.classification ?? "internal",
     classificationSuggestion: row.classificationSuggestion,
     classificationEngine: row.classificationEngine,
+    head: headOf(row),
     versions: row.versions.map((version, index) => ({
       at: version.at,
       engine: version.engine,
       label: versionLabel(row.name, version.file, index),
       text: fs.readFileSync(versionPath(tree, row, version.file), "utf8"),
+      parent: parentAt(row, index),
+      author: version.author || "未记录",
+      branch: version.branch || "主线",
     })),
   };
+}
+
+function headOf(row: StoredFile): number {
+  const count = row.versions.length;
+  if (!count) return -1;
+  const raw = typeof row.head === "number" && Number.isInteger(row.head) ? row.head : count - 1;
+  return Math.min(Math.max(raw, 0), count - 1);
+}
+
+function parentAt(row: StoredFile, index: number): number | null {
+  const version = row.versions[index];
+  if (!version) return null;
+  if (version.parent === null) return null;
+  if (typeof version.parent === "number" && Number.isInteger(version.parent)) return version.parent;
+  return index > 0 ? index - 1 : null;
 }
 
 function treeOf(root: string, box: string): string {

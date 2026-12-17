@@ -323,6 +323,26 @@ async function handle(req, res, options, sessionLoginLimiter) {
         res.end(packed.bytes);
         return;
     }
+    if (url.pathname === "/api/sandbox/nodes" && req.method === "GET") {
+        if (!localPeer(req))
+            throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
+        const actor = requireSandboxStaff(await sandboxActor(req, options));
+        if (actor.principalClass !== "super_admin")
+            throw new AppError(403, "admin_required", "只有管理员可以查看全部文件节点");
+        const mirrorRoot = path.join(options.dataRoot, "sandbox-mirrors");
+        const boxes = all(options.db, "SELECT box_id, owner_user_id FROM sandbox_boxes");
+        const files = boxes.flatMap((box) => {
+            try {
+                return listSandbox(mirrorRoot, box.box_id).map((file) => ({ ...file, box: box.box_id, owner: box.owner_user_id }));
+            }
+            catch {
+                return [];
+            }
+        });
+        files.sort((a, b) => (b.versions[b.head]?.at ?? 0) - (a.versions[a.head]?.at ?? 0));
+        send(res, 200, { files }, req, options);
+        return;
+    }
     if (url.pathname === "/api/sandbox/mirror") {
         if (!localPeer(req))
             throw new AppError(403, "mirror_forbidden", "沙箱只接受本机或同一局域网");
@@ -346,6 +366,7 @@ async function handle(req, res, options, sessionLoginLimiter) {
                     orderId: typeof body.orderId === "string" ? body.orderId : "",
                     sourceName: typeof body.sourceName === "string" ? body.sourceName : "",
                     text: typeof body.text === "string" ? body.text : "",
+                    author: actor.username,
                 }), req, options);
                 return;
             }
@@ -365,7 +386,7 @@ async function handle(req, res, options, sessionLoginLimiter) {
                 const currentFile = listSandbox(mirrorRoot, box).find((item) => item.id === id);
                 if (!currentFile)
                     throw new AppError(404, "mirror_missing", "没有这份沙箱副本");
-                const text = currentFile.versions.at(-1)?.text ?? "";
+                const text = currentFile.versions[currentFile.head]?.text ?? currentFile.versions.at(-1)?.text ?? "";
                 const result = await classifyFile(currentFile.name, "text/plain", Buffer.from(text, "utf8"), currentFile.classification ?? "internal");
                 await setSandboxClassification(mirrorRoot, box, id, result);
                 send(res, 200, result, req, options);
@@ -400,6 +421,7 @@ async function handle(req, res, options, sessionLoginLimiter) {
                             orderId,
                             sourceName: "",
                             text,
+                            author: actor.username,
                         });
                         try {
                             const classified = await classifyFile(saved.file.name, "text/plain", Buffer.from(text, "utf8"), saved.file.classification ?? "internal");

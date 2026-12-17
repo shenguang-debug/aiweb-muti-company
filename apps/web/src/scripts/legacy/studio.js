@@ -39,6 +39,8 @@ const state = {
   parts: [],
   faults: [],
   dataLoaded: false,
+  fileNodes: null,
+  fileNodeSel: "",
   staffEdit: null,
   hire: null,
   mail: { directory: null, room: "group:company", notes: [], title: "", error: "", loading: false },
@@ -220,7 +222,7 @@ function render() {
   const layout = $(".layout");
   layout.classList.toggle(
     "solo",
-    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff" || state.tab === "mail" || state.tab === "affairs"
+    state.tab === "overview" || state.tab === "runs" || state.tab === "monitor" || state.tab === "data" || state.tab === "files" || state.tab === "matrix" || state.tab === "accounts" || state.tab === "staff" || state.tab === "mail" || state.tab === "affairs"
   );
   renderSidebar();
   switch (state.tab) {
@@ -235,6 +237,9 @@ function render() {
       break;
     case "data":
       renderDataPanel();
+      break;
+    case "files":
+      renderFileNodesPanel();
       break;
     case "matrix":
       renderMatrixPanel();
@@ -2397,6 +2402,173 @@ function renderDataPanel() {
   `;
 }
 
+/* ---------------------------------------------------------------- 文件节点 */
+
+async function loadFileNodes() {
+  const res = await fetch("/api/sandbox/nodes", { credentials: "same-origin" });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  if (!res.ok) throw new Error(data?.message || data?.error || "读取文件节点失败 " + res.status);
+  state.fileNodes = Array.isArray(data.files) ? data.files : [];
+}
+
+const fnPad2 = (n) => String(n).padStart(2, "0");
+const fnFullTime = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${fnPad2(d.getMonth() + 1)}-${fnPad2(d.getDate())} ${fnPad2(d.getHours())}:${fnPad2(d.getMinutes())}:${fnPad2(d.getSeconds())}`;
+};
+const fnShortTime = (ms) => {
+  const d = new Date(ms);
+  return `${fnPad2(d.getMonth() + 1)}-${fnPad2(d.getDate())} ${fnPad2(d.getHours())}:${fnPad2(d.getMinutes())}`;
+};
+
+function fnLineDiff(prev, next) {
+  const before = prev ? String(prev).split(/\r?\n/) : [];
+  const after = next ? String(next).split(/\r?\n/) : [];
+  const counts = new Map();
+  for (const line of before) counts.set(line, (counts.get(line) || 0) + 1);
+  let matched = 0;
+  for (const line of after) {
+    const left = counts.get(line) || 0;
+    if (left > 0) {
+      counts.set(line, left - 1);
+      matched += 1;
+    }
+  }
+  return { added: Math.max(after.length - matched, 0), removed: Math.max(before.length - matched, 0) };
+}
+
+function fnHead(file) {
+  const total = (file.versions || []).length;
+  if (!total) return -1;
+  const head = file.head;
+  return Number.isInteger(head) && head >= 0 && head < total ? head : total - 1;
+}
+
+function fnParent(file, index) {
+  const version = (file.versions || [])[index];
+  if (!version) return null;
+  if (version.parent === null) return null;
+  if (Number.isInteger(version.parent)) return version.parent;
+  return index > 0 ? index - 1 : null;
+}
+
+function fnPreview(text) {
+  const flat = String(text || "").replace(/\s+/g, " ").trim();
+  if (!flat) return "（空）";
+  return flat.length > 160 ? flat.slice(0, 160) + "…" : flat;
+}
+
+function fnTimeline(file) {
+  const versions = file.versions || [];
+  const total = versions.length;
+  const head = fnHead(file);
+  const active = new Set();
+  let cursor = head;
+  while (cursor !== null && cursor >= 0 && cursor < total && !active.has(cursor)) {
+    active.add(cursor);
+    cursor = fnParent(file, cursor);
+  }
+  if (!total) return `<div class="empty">这份副本还没有节点。</div>`;
+  return `<ol class="fn-timeline">${versions
+    .map((version, index) => {
+      const label = version.label || `${file.name}.${String(index + 1).padStart(3, "0")}`;
+      const current = index === head;
+      const kept = !active.has(index);
+      const parent = fnParent(file, index);
+      const fork = parent !== null && parent !== index - 1;
+      const branch = version.branch && version.branch !== "主线" ? version.branch : "";
+      const author = version.author || "未记录";
+      const prevText = parent !== null ? versions[parent]?.text || "" : "";
+      const diff = fnLineDiff(prevText, version.text);
+      const stats = `+${diff.added} -${diff.removed}`;
+      const when = fnFullTime(version.at);
+      const tip = `${when} ${stats} · 更改人：${author}`;
+      const parentLabel = parent !== null ? versions[parent]?.label || `${file.name}.${String(parent + 1).padStart(3, "0")}` : "";
+      const tags = [
+        current ? `<span class="fn-tag">当前</span>` : "",
+        fork && branch ? `<span class="fn-tag fn-tag-branch">${esc(branch)}</span>` : "",
+        kept ? `<span class="fn-tag fn-tag-kept">保留</span>` : "",
+      ].join("");
+      return `<li class="fn-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}">
+        <span class="fn-dot" aria-hidden="true"></span>
+        <div class="fn-card" title="${esc(tip)}">
+          <div class="fn-head"><b class="fn-label" title="${esc(label)}">${esc(label)}</b><span class="fn-tags">${tags}</span></div>
+          <div class="fn-meta">更改人：${esc(author)} · ${esc(fnShortTime(version.at))} · ${stats}</div>
+          <div class="fn-more">
+            <div class="fn-detail"><span>修改时间</span><b>${esc(when)}</b></div>
+            <div class="fn-detail"><span>更改人</span><b>${esc(author)}</b></div>
+            <div class="fn-detail"><span>节点</span><b>${esc(parent === null ? "首个节点" : `父节点 ${parentLabel}${fork ? " · 从这一版开新分支" : ""}`)}${branch ? ` · ${esc(branch)}` : ""}</b></div>
+            <div class="fn-detail"><span>变更行数</span><b>${stats}</b></div>
+            <div class="fn-detail"><span>正文摘要</span><b>${esc(fnPreview(version.text))}</b></div>
+          </div>
+          <div class="fn-actions"><button class="small fn-expand" type="button" data-act="file-node-expand" aria-expanded="false">展开</button></div>
+        </div>
+      </li>`;
+    })
+    .join("")}</ol>`;
+}
+
+function renderFileNodesPanel() {
+  if (!state.fileNodes) {
+    $("#panel").innerHTML = `
+      <div class="panel-head"><div><h1>文件节点</h1><div class="sub">读取中…</div></div></div>
+      <div class="empty">正在读所有沙箱副本的修改节点。</div>`;
+    loadFileNodes().then(render).catch(fail);
+    return;
+  }
+  const files = state.fileNodes;
+  const totalNodes = files.reduce((n, file) => n + (file.versions || []).length, 0);
+  const authors = new Set();
+  for (const file of files) for (const version of file.versions || []) if (version.author) authors.add(version.author);
+  const sel = files.find((file) => file.id === state.fileNodeSel) || files[0] || null;
+  if (sel) state.fileNodeSel = sel.id;
+  const list = files.length
+    ? files
+        .map((file) => {
+          const versions = file.versions || [];
+          const head = fnHead(file);
+          const latest = versions[head] || versions[versions.length - 1] || {};
+          const selected = sel && file.id === sel.id;
+          return `<button type="button" class="fn-file${selected ? " on" : ""}" data-act="file-node-open" data-id="${esc(file.id)}">
+            <b>${esc(file.name)}</b>
+            <span>${versions.length} 个节点 · 当前 ${esc(latest.label || "—")}</span>
+            <i>更改人 ${esc(latest.author || "未记录")} · ${esc(latest.at ? fnShortTime(latest.at) : "—")} · 箱 ${esc(String(file.box || "").slice(0, 8))}</i>
+          </button>`;
+        })
+        .join("")
+    : `<div class="empty">还没有沙箱副本。</div>`;
+  const detail = sel
+    ? `<div class="card fn-detail-card">
+        <div class="fn-detail-head">
+          <div><h3>${esc(sel.name)}</h3><div class="sub">箱 ${esc(String(sel.box || "").slice(0, 8))} · 归属 ${esc(sel.owner || "—")} · 共 ${(sel.versions || []).length} 个节点 · 当前 ${esc((sel.versions || [])[fnHead(sel)]?.label || "—")}</div></div>
+        </div>
+        ${fnTimeline(sel)}
+      </div>`
+    : "";
+  $("#panel").innerHTML = `
+    <div class="panel-head">
+      <div>
+        <h1>文件节点</h1>
+        <div class="sub">所有沙箱副本的总节点视图，逐个标出更改人。回滚只移动当前节点，不删除后面的记录；下次保存会从所选节点开新分支。</div>
+      </div>
+      <div class="actions"><button class="primary" data-act="file-nodes-refresh">刷新</button></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>${files.length}</b><span>文件副本</span></div>
+      <div class="stat"><b>${totalNodes}</b><span>修改节点</span></div>
+      <div class="stat"><b>${authors.size}</b><span>更改人</span></div>
+    </div>
+    <div class="fn-layout">
+      <aside class="fn-files">${list}</aside>
+      <section class="fn-detail-pane">${detail}</section>
+    </div>`;
+}
+
 /* ---------------------------------------------------------------- 监控 */
 
 async function loadMemory(agent) {
@@ -2893,6 +3065,10 @@ $("#tabs").addEventListener("click", (e) => {
     loadData().then(render).catch(fail);
     return;
   }
+  if (state.tab === "files" && !state.fileNodes) {
+    loadFileNodes().then(render).catch(fail);
+    return;
+  }
   if (state.tab === "sql" && state.sel.sql && !state.schema.length) {
     refreshSql(state.sel.sql).then(render).catch(() => render());
     return;
@@ -2953,6 +3129,22 @@ document.addEventListener("click", async (e) => {
   if (act === "wb-file") {
     state.wbFile = Number(btn.dataset.i) || 0;
     return render();
+  }
+  if (act === "file-nodes-refresh") {
+    state.fileNodes = null;
+    return loadFileNodes().then(render).catch(fail);
+  }
+  if (act === "file-node-open") {
+    state.fileNodeSel = btn.dataset.id || "";
+    return render();
+  }
+  if (act === "file-node-expand") {
+    const node = btn.closest(".fn-node");
+    if (!node) return;
+    const open = node.classList.toggle("is-open");
+    btn.textContent = open ? "收起" : "展开";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    return;
   }
   if (act === "affair-save") return saveAffair();
   if (act === "affair-decide") return decideAffair(btn);

@@ -116,10 +116,12 @@ test("大量多格式文件保存后列表、分类、导出和回滚互不影�
     await assert.rejects(() => saveSandbox(root, { box, id: pdf.id, folder: "user", name: pdf.name, sourceName: pdf.sourceName, text: "改写 PDF" }), /PDF/);
 
     const rolled = await rollbackSandbox(root, { box, id: target.id, version: 0 });
-    assert.deepEqual(rolled.file.versions.map((version) => version.text), [targetInput.text]);
+    assert.equal(rolled.file.head, 0);
+    assert.deepEqual(rolled.file.versions.map((version) => version.text), [targetInput.text, "标题\t值\n第二版\t已修改"]);
     const afterRollback = listSandbox(root, box);
     assert.equal(afterRollback.length, count);
-    assert.equal(afterRollback.find((file) => file.id === target.id)?.versions.length, 1);
+    assert.equal(afterRollback.find((file) => file.id === target.id)?.versions.length, 2);
+    assert.equal(afterRollback.find((file) => file.id === target.id)?.head, 0);
 
     await setSandboxClassification(root, box, target.id, { classification: "sensitive", suggestion: "sensitive", engine: "rules" });
     const classified = listSandbox(root, box).find((file) => file.id === target.id);
@@ -157,14 +159,15 @@ test("同一文件高并发保存版本不丢失，达到 100 版后继续保存
     assert.equal(listSandbox(root, box)[0].versions.length, 100);
 
     const rolled = await rollbackSandbox(root, { box, id, version: 49 });
-    assert.equal(rolled.file.versions.length, 50);
-    assert.equal(rolled.file.versions.at(-1)?.text, "第 50 版");
+    assert.equal(rolled.file.versions.length, 100);
+    assert.equal(rolled.file.head, 49);
+    assert.equal(rolled.file.versions[49].text, "第 50 版");
+    assert.equal(rolled.file.versions.at(-1)?.text, "第 100 版");
     const copyDir = path.join(root, box, "tree", "user", id);
-    assert.equal(fs.readdirSync(copyDir).length, 50);
-    const next = await saveSandbox(root, { box, id, folder: "user", name: "并发版本.md", text: "回滚后的新版本" });
-    assert.equal(next.file.versions.length, 51);
-    assert.equal(next.file.versions.at(-1)?.label, "并发版本.md.051");
-    assert.equal(next.file.versions.at(-1)?.text, "回滚后的新版本");
+    assert.equal(fs.readdirSync(copyDir).length, 100);
+    await assert.rejects(() => saveSandbox(root, { box, id, folder: "user", name: "并发版本.md", text: "第 101 版" }), /100 版/);
+    assert.equal(listSandbox(root, box)[0].versions.length, 100);
+    assert.equal(listSandbox(root, box)[0].head, 49);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

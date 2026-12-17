@@ -82,6 +82,21 @@ function orderDocs(): Doc[] {
   return orders.find((o) => o.id === selectedOrder)?.docs ?? [];
 }
 
+function headIndex(row: Proposal): number {
+  const total = row.versions.length;
+  if (!total) return -1;
+  const head = row.head;
+  return typeof head === "number" && Number.isInteger(head) && head >= 0 && head < total ? head : total - 1;
+}
+
+function parentIndex(row: Proposal, index: number): number | null {
+  const version = row.versions[index];
+  if (!version) return null;
+  if (version.parent === null) return null;
+  if (typeof version.parent === "number" && Number.isInteger(version.parent)) return version.parent;
+  return index > 0 ? index - 1 : null;
+}
+
 function renderFiles() {
   const tree = qs<HTMLElement>("[data-file-tree]");
   const orderPick = qs<HTMLSelectElement>("[data-file-order]");
@@ -103,7 +118,8 @@ function renderFiles() {
   const copyHtml = copies
     .map((p) => {
       const key = `proposal:${p.id}`;
-      const label = p.sourceName ? `沙箱副本 · ${versionLabel(p, p.versions.length - 1)}` : `用户文件 · ${versionLabel(p, p.versions.length - 1)}`;
+      const head = Math.max(headIndex(p), 0);
+      const label = p.sourceName ? `沙箱副本 · ${versionLabel(p, head)}` : `用户文件 · ${versionLabel(p, head)}`;
       return `<button type="button" class="file-row${selectedKey === key ? " on" : ""}" data-file-key="${esc(key)}"><b>${esc(p.name)}</b><span>${label}</span></button>`;
     })
     .join("");
@@ -124,7 +140,6 @@ function openKey(key: string) {
   const meta = qs<HTMLElement>("[data-file-meta]");
   const save = qs<HTMLButtonElement>("[data-file-save]");
   if (!editor || !meta || !save) return;
-  const download = qs<HTMLButtonElement>("[data-file-download]");
   if (key.startsWith("source:")) {
     const name = key.slice(7);
     const sheet = sourceSheet(name);
@@ -136,7 +151,6 @@ function openKey(key: string) {
     }
     editor.readOnly = true;
     save.disabled = true;
-    if (download) download.disabled = true;
     meta.textContent = `${name} · 已打开 · 源文件只读`;
     showCad("", "");
   } else {
@@ -146,15 +160,50 @@ function openKey(key: string) {
     paintFileView(row?.name || "", editor.value);
     editor.readOnly = pdf || !row;
     save.disabled = !row || pdf || writing;
-    if (download) download.disabled = !row || !isOfficeFile(row.name);
     const cad = Boolean(row && isSpecialFile(row.name));
     meta.textContent = row
-      ? `用户文件夹 · ${row.sourceName ? `源自 ${row.sourceName}` : "新建文件"} · ${pdf ? "PDF 只读" : cad ? "图纸阅读" : engineNote(row.versions.at(-1)?.engine)} · 源文件未改`
+      ? `用户文件夹 · ${row.sourceName ? `源自 ${row.sourceName}` : "新建文件"} · ${pdf ? "PDF 只读" : cad ? "图纸阅读" : engineNote(row.versions[Math.max(headIndex(row), 0)]?.engine)} · 源文件未改`
       : "没有选中副本";
     showCad(cad && row ? row.name : "", cad && row ? currentText(row) : "");
   }
   renderFiles();
   renderHistory(key.startsWith("proposal:") ? proposals.find((p) => `proposal:${p.id}` === key) : undefined);
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function fullTime(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function shortTime(ms: number): string {
+  const d = new Date(ms);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function lineDiff(prev: string, next: string): { added: number; removed: number } {
+  const before = prev ? prev.split(/\r?\n/) : [];
+  const after = next ? next.split(/\r?\n/) : [];
+  const counts = new Map<string, number>();
+  for (const line of before) counts.set(line, (counts.get(line) ?? 0) + 1);
+  let matched = 0;
+  for (const line of after) {
+    const left = counts.get(line) ?? 0;
+    if (left > 0) {
+      counts.set(line, left - 1);
+      matched += 1;
+    }
+  }
+  return { added: Math.max(after.length - matched, 0), removed: Math.max(before.length - matched, 0) };
+}
+
+function previewText(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return "（空）";
+  return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat;
 }
 
 function renderHistory(row: Proposal | undefined) {
@@ -164,16 +213,39 @@ function renderHistory(row: Proposal | undefined) {
     host.innerHTML = "";
     return;
   }
-  const items = row.versions.map((version, index) => ({ version, index })).reverse();
-  host.innerHTML = `<h4>修改记录</h4>${items
-    .map(({ version, index }) => {
-      const when = new Date(version.at).toLocaleString("zh-CN", { hour12: false });
-      const current = index === row.versions.length - 1;
-      return `<div class="file-rev"><span>${esc(versionLabel(row, index))} · ${esc(when)} · ${esc(engineLabel(version.engine))}${current ? " · 当前" : ""}</span>${
-        current ? "" : `<button class="btn sm" type="button" data-file-rollback="${index}">回滚到这一版</button>`
-      }</div>`;
+  const total = row.versions.length;
+  const head = headIndex(row);
+  const active = new Set<number>();
+  let cursor: number | null = head;
+  while (cursor !== null && cursor >= 0 && cursor < total && !active.has(cursor)) {
+    active.add(cursor);
+    cursor = parentIndex(row, cursor);
+  }
+  host.innerHTML = `<h4>修改记录 <span>共 ${total} 版${head >= 0 ? ` · 当前 ${esc(versionLabel(row, head))}` : ""}</span></h4><ol class="file-timeline">${row.versions
+    .map((version, index) => {
+      const label = versionLabel(row, index);
+      const current = index === head;
+      const kept = !active.has(index);
+      const parent = parentIndex(row, index);
+      const fork = parent !== null && parent !== index - 1;
+      const branch = version.branch && version.branch !== "主线" ? version.branch : "";
+      const author = version.author || "未记录";
+      const prevText = parent !== null ? row.versions[parent]?.text ?? "" : "";
+      const diff = lineDiff(prevText, version.text);
+      const stats = `+${diff.added} -${diff.removed}`;
+      const when = fullTime(version.at);
+      const tip = `${when} ${stats} · 更改人：${author}`;
+      const tags = [
+        current ? `<span class="file-node-tag">当前</span>` : "",
+        fork && branch ? `<span class="file-node-tag file-node-tag-branch">${esc(branch)}</span>` : "",
+        kept ? `<span class="file-node-tag file-node-tag-kept">保留</span>` : "",
+      ].join("");
+      const origin = parent === null ? "首个节点" : `父节点 ${versionLabel(row, parent)}${fork ? ` · 从这一版开新分支` : ""}`;
+      return `<li class="file-node${current ? " is-current" : ""}${kept ? " is-kept" : ""}${fork ? " is-fork" : ""}" data-node="${index}"><span class="file-node-dot" aria-hidden="true"></span><div class="file-node-card" title="${esc(tip)}"><div class="file-node-head"><b class="file-node-label" title="${esc(label)}">${esc(label)}</b><span class="file-node-tags">${tags}</span></div><div class="file-node-meta">更改人：${esc(author)} · ${esc(shortTime(version.at))} · ${esc(engineLabel(version.engine))} · ${stats}</div><div class="file-node-more"><div class="file-node-detail"><span>修改时间</span><b>${esc(when)}</b></div><div class="file-node-detail"><span>更改人</span><b>${esc(author)}</b></div><div class="file-node-detail"><span>节点</span><b>${esc(origin)}${branch ? ` · ${esc(branch)}` : ""}</b></div><div class="file-node-detail"><span>变更行数</span><b>${stats}</b></div><div class="file-node-detail file-node-preview"><span>正文摘要</span><b>${esc(previewText(version.text))}</b></div></div><div class="file-node-actions"><button class="btn sm file-node-expand" type="button" data-file-expand aria-expanded="false">展开</button>${
+        current ? "" : `<button class="btn sm file-node-rollback" type="button" data-file-rollback="${index}">回滚到这一版</button>`
+      }</div></div></li>`;
     })
-    .join("")}`;
+    .join("")}</ol>`;
 }
 
 function showCad(name: string, text: string) {
@@ -342,7 +414,7 @@ async function saveProposal() {
     writing = false;
     remember(saved.file);
     openKey(selectedKey);
-    const written = versionLabel(saved.file, saved.file.versions.length - 1);
+    const written = versionLabel(saved.file, Math.max(headIndex(saved.file), 0));
     toast(saved.engine === "docker" ? `已在容器里写下 ${written}。源文件没有改。` : `容器没有应答，本机脚本写下 ${written}。源文件没有改。`);
   } catch (error) {
     writing = false;
@@ -399,16 +471,19 @@ async function newPersonal() {
 async function rollbackTo(index: number) {
   const row = proposals.find((p) => `proposal:${p.id}` === selectedKey);
   if (!row || writing) return;
+  if (index === headIndex(row)) return;
+  const label = versionLabel(row, index);
+  const keptCount = Math.max(row.versions.length - 1 - index, 0);
+  if (!window.confirm(`回滚到 ${label}？\n\n后面的 ${keptCount} 个版本会保留，不会删除，也不会新增回滚记录；下次保存会从这一版开新分支。源文件不会改。`)) return;
   writing = true;
   try {
-    const before = row.versions.length;
     const saved = await mirrorCall({ op: "rollback", id: row.id, version: index });
     writing = false;
     remember(saved.file);
     openKey(selectedKey);
-    const label = versionLabel(saved.file, index);
-    const removed = before - saved.file.versions.length;
-    toast(removed > 0 ? `已回滚到 ${label}，后面的 ${removed} 版已移除。源文件没有改。` : `已经是 ${label}，没有变化。源文件没有改。`);
+    const keptLabel = versionLabel(saved.file, Math.max(headIndex(saved.file), 0));
+    const remaining = Math.max(saved.file.versions.length - 1 - index, 0);
+    toast(`已回滚到 ${keptLabel}，后面的 ${remaining} 个版本仍保留；下次保存会从这一版开新分支。源文件没有改。`);
   } catch (error) {
     writing = false;
     toast((error as Error).message, "bad");
@@ -442,24 +517,22 @@ qs("[data-file-order]")?.addEventListener("change", (event) => {
   renderFiles();
 });
 qs("[data-file-save]")?.addEventListener("click", () => void saveProposal());
-qs("[data-file-download]")?.addEventListener("click", () => {
-  const row = proposals.find((p) => `proposal:${p.id}` === selectedKey);
-  if (!row || !isOfficeFile(row.name)) {
-    toast("先选一份 Word、Excel 或 PowerPoint 副本", "warn");
-    return;
-  }
-  const url = `/api/sandbox/office?box=${encodeURIComponent(sandboxBox())}&id=${encodeURIComponent(row.id)}`;
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = row.name;
-  link.click();
-});
 qs("[data-file-new]")?.addEventListener("click", () => void newPersonal());
 document.addEventListener("desk:mirrors-refresh", () => {
   void refreshMirrors();
 });
 qs("[data-file-history]")?.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-file-rollback]");
+  const target = event.target as HTMLElement;
+  const toggle = target.closest<HTMLButtonElement>("[data-file-expand]");
+  if (toggle) {
+    const node = toggle.closest<HTMLElement>(".file-node");
+    if (!node) return;
+    const open = node.classList.toggle("is-open");
+    toggle.textContent = open ? "收起" : "展开";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    return;
+  }
+  const button = target.closest<HTMLButtonElement>("[data-file-rollback]");
   if (!button?.dataset.fileRollback) return;
   void rollbackTo(Number(button.dataset.fileRollback));
 });

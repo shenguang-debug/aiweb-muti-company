@@ -100,13 +100,21 @@ test("sandbox save and rollback stay on the copy", async () => {
       version: 0,
     });
     assert.equal(rolled.status, 200, rolled.text);
-    const file = (rolled.json as { file: { versions: Array<{ text: string; engine: string; label: string }> } }).file;
-    assert.deepEqual(file.versions.map((item) => item.text), ["第一版"]);
-    assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001"]);
+    type FileView = {
+      head: number;
+      versions: Array<{ text: string; engine: string; label: string; parent: number | null; author: string; branch: string }>;
+    };
+    const file = (rolled.json as { file: FileView }).file;
+    assert.equal(file.head, 0);
+    assert.deepEqual(file.versions.map((item) => item.text), ["第一版", "第二版"]);
+    assert.deepEqual(file.versions.map((item) => item.label), ["客户需求.sandbox.md.001", "客户需求.sandbox.md.002"]);
     assert.equal(file.versions.every((item) => item.engine === "node"), true);
+    assert.equal(file.versions.every((item) => item.author === "demo-tech"), true);
+    assert.deepEqual(file.versions.map((item) => item.parent), [null, 0]);
+    assert.deepEqual(file.versions.map((item) => item.branch), ["主线", "主线"]);
     const copyDir = path.join(harness.dataRoot, "sandbox-mirrors", box, "tree", "user", id);
     assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.001")), true);
-    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.002")), false);
+    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.002")), true);
     assert.equal(fs.readFileSync(source, "utf8"), "源文件不要动");
     const rolledAgain = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "rollback",
@@ -115,7 +123,8 @@ test("sandbox save and rollback stay on the copy", async () => {
       version: 0,
     });
     assert.equal(rolledAgain.status, 200, rolledAgain.text);
-    assert.equal((rolledAgain.json as { file: { versions: unknown[] } }).file.versions.length, 1);
+    assert.equal((rolledAgain.json as { file: FileView }).file.versions.length, 2);
+    assert.equal((rolledAgain.json as { file: FileView }).file.head, 0);
     const third = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,
@@ -127,13 +136,21 @@ test("sandbox save and rollback stay on the copy", async () => {
       text: "第三版",
     });
     assert.equal(third.status, 200, third.text);
+    const branched = (third.json as { file: FileView }).file;
+    assert.equal(branched.head, 2);
     assert.deepEqual(
-      (third.json as { file: { versions: Array<{ label: string; text: string }> } }).file.versions.map((item) => [item.label, item.text]),
+      branched.versions.map((item) => [item.label, item.text]),
       [
         ["客户需求.sandbox.md.001", "第一版"],
-        ["客户需求.sandbox.md.002", "第三版"],
+        ["客户需求.sandbox.md.002", "第二版"],
+        ["客户需求.sandbox.md.003", "第三版"],
       ],
     );
+    assert.deepEqual(branched.versions.map((item) => item.parent), [null, 0, 0]);
+    assert.deepEqual(branched.versions.map((item) => item.branch), ["主线", "主线", "分支1"]);
+    assert.equal(branched.versions[2].author, "demo-tech");
+    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.002")), true);
+    assert.equal(fs.existsSync(path.join(copyDir, "客户需求.sandbox.md.003")), true);
     const outside = await request(harness.base, tech, "POST", "/api/sandbox/mirror", {
       op: "save",
       box,
