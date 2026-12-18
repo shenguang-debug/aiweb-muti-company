@@ -19,10 +19,14 @@ test("旧的文件台和入口页跳到现用地址", () => {
   assert.equal(retiredTarget("/workspace/admin/"), null);
 });
 
-test("管理员访问 /workspace/ 时回到管理台", () => {
+test("管理员访问 /workspace/ 下非管理台页面时回到管理台", () => {
   assert.equal(ownerHome("/workspace"), true);
   assert.equal(ownerHome("/workspace/"), true);
   assert.equal(ownerHome("/workspace/index.html"), true);
-  assert.equal(ownerHome("/workspace/orders/"), false);
+  assert.equal(ownerHome("/workspace/orders/"), true);
+  assert.equal(ownerHome("/workspace/agent/"), true);
+  assert.equal(ownerHome("/workspace/admin"), false);
   assert.equal(ownerHome("/workspace/admin/"), false);
+  assert.equal(ownerHome("/workspace/admin/index.html"), false);
+  assert.equal(ownerHome("/customer/"), false);
 });
