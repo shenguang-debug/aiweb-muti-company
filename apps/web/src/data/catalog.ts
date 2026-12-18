@@ -53,11 +53,15 @@ export const MODULES = [
 ];
 
 export const FLOW = [
-  { key: "intake", name: "接单与选型", desc: "机型 + 排量定外形，客户也可在门户自助建单", owner: "客服 / 销售" },
-  { key: "finance", name: "核价与信用", desc: "成本、毛利、额度一次核清，超限挂审批", owner: "财务" },
-  { key: "procurement", name: "采购与齐套", desc: "BOM 展开、三家比价、锁交期", owner: "采购" },
-  { key: "manufacturing", name: "实验批到量产", desc: "实验批、台架和量产。放行由人决定。", owner: "制造" },
-  { key: "delivery", name: "发运与签收", desc: "排运、在途节点、现场安装、售后工单", owner: "交付" },
+  { key: "intake", name: "订单确认", desc: "机型 + 排量定外形，客户可门户自助建单，客服核对录入", owner: "客服" },
+  { key: "tech", name: "技术分析", desc: "接口、背压、再生与匹配风险先算清，出技术方案", owner: "技术" },
+  { key: "procurement", name: "采购确认", desc: "BOM 展开、三家比价、锁交期，付款挂审批", owner: "采购" },
+  { key: "finance", name: "资金确定", desc: "成本、毛利、额度一次核清，信用复核挂审批", owner: "财务" },
+  { key: "warehouse", name: "货物登记", desc: "来料清点、批次登记、齐套入位", owner: "仓储" },
+  { key: "trial", name: "样件制造", desc: "按图试制样件，工艺参数留档，转段由人放行", owner: "制造" },
+  { key: "test", name: "技术测试", desc: "台架背压、转化率与一致性验证，测试报告签认", owner: "技术" },
+  { key: "mass", name: "批量生产", desc: "量产排班、一次合格率与关键件追溯", owner: "制造" },
+  { key: "ship", name: "交付发运", desc: "排运、在途节点、现场安装、签收与售后工单", owner: "交付" },
 ];
 
 export const FAQ = [

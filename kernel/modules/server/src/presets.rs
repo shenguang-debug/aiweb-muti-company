@@ -167,7 +167,8 @@ fn ensure_staff(studio: &mut StudioStore, base: &AgentSpec, dept: &str, account:
     let Some(mut agent) = studio.doc().agents.iter().find(|a| a.id == dept).cloned() else {
         return;
     };
-    if agent.staff.iter().any(|s| s.account == account) {
+    // 部门已有在岗员工就保持现状：按现有员工列表走，不重复补演示账号。
+    if agent.staff.iter().any(|s| s.enabled) {
         return;
     }
     agent.staff.push(ma_studio::Staff {
@@ -264,12 +265,8 @@ pub fn apply(studio: &mut StudioStore, var_dir: &Path) {
                 let _ = studio.upsert_agent(support_agent(&base, id, name));
             }
         }
-        // 员工席位只保留：技术 孙工 + 管理/IT/仓储/人事 新同事；口令哈希沿用客服账号。
+        // 技术岗位补 孙工（技术工程师）；其余部门以现有在岗员工为准，不再硬塞「新同事」。
         ensure_staff(studio, &base, "tech", "tech01", "孙工", "技术工程师");
-        ensure_staff(studio, &base, "admin", "new01", "新同事", "成员");
-        ensure_staff(studio, &base, "it", "new01", "新同事", "成员");
-        ensure_staff(studio, &base, "warehouse", "new01", "新同事", "成员");
-        ensure_staff(studio, &base, "hr", "new01", "新同事", "成员");
     }
 
     // 2) 部门提示词：只在首次运行写入，避免覆盖后来手改的内容

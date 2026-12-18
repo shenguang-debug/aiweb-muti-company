@@ -587,6 +587,7 @@ pub fn default_staff(agent_id: &str) -> Vec<Staff> {
         "procurement" => ("赵岩", "buy01", "采购主管"),
         "manufacturing" => ("陈立", "mfg01", "制造计划"),
         "delivery" => ("周航", "dlv01", "交付经理"),
+        "tech" => ("孙工", "tech01", "技术工程师"),
         _ => ("新同事", "new01", "成员"),
     };
     let salt = uid("s_");
@@ -730,6 +731,7 @@ impl StudioStore {
         } else {
             seed()
         };
+        upgrade_quote_workflow(&mut doc);
         unseal_doc(&mut doc, &secrets);
         let mut store = StudioStore {
             doc,
@@ -750,7 +752,8 @@ impl StudioStore {
             self.doc.settings = default_settings();
         }
         for agent in self.doc.agents.iter_mut() {
-            if agent.staff.is_empty() {
+            // 管理员用 settings.adminAccount 登录，不占员工席位；其余空岗位才补默认员工。
+            if agent.staff.is_empty() && agent.id != "admin" {
                 agent.staff = default_staff(&agent.id);
             }
         }
@@ -1481,13 +1484,16 @@ fn apply_handoff_presets(workflows: &mut [Workflow]) {
     for wf in workflows {
         for step in wf.steps.iter_mut() {
             let (to, required, accept, note) = match step.id.as_str() {
-                "st_intake" => ("finance", "customer|客户\nmodel|机型\ndisplacement|排量\nstructure|结构倾向\nbudget|目标预算\ndueAt|期望交期", "customer\nmodel\ndisplacement>0\nstructure\nbudget>0", "客户需求整理成需求单交财务；缺机型、排量、预算任一不收。"),
-                "st_snapshot" => ("finance", "billId|账单ID\ncustomer|客户\namount|金额\nrunId|运行ID", "billId\ncustomer\namount>0\nrunId", "快照落库后把账单号、客户、金额交财务核价；无账单号退回。"),
-                "st_quote" => ("procurement", "quoteId|报价单号\nprice|报价\nleadTime|交期\ncredit|信用结论", "quoteId\nprice>0\nleadTime\ncredit~通过", "财务核价与信用结论通过后交手采购；价格或信用未通过退回财务。"),
-                "st_bom" => ("manufacturing", "bomId|BOM 版本\nsupplier|主供应商\narrivalAt|齐套到货日\nmissing|缺件数", "bomId\nsupplier\narrivalAt\nmissing=0", "采购把齐套清单与到货日交制造；缺件数必须为 0 才接收。"),
-                "st_trial" => ("manufacturing", "batchId|试制批次\nbenchReport|台架报告\npassItems|通过项\nfailItems|未通过项", "batchId\nbenchReport\npassItems>=12\nfailItems=0", "制造内部从试制转台架评审；12 项全过、0 项未过才转量产。"),
-                "st_release" => ("delivery", "releaseId|放行单号\napprovedBy|批准人\nreleaseAt|放行时间", "releaseId\napprovedBy\nreleaseAt", "制造放行后交付出货；放行单号、批准人、时间缺一不可。"),
-                "st_ship" => ("cs", "waybill|运单号\nsignedBy|签收人\nsignedAt|签收时间", "waybill\nsignedBy\nsignedAt", "交付签收后把运单与签收回传客服，作为本单闭环凭证。"),
+                "st_intake" => ("tech", "customer|客户\nmodel|机型\nqty|数量\nduty|工况", "customer\nmodel\nqty>0\nduty", "需求单交技术做分析；缺客户、机型、数量或工况任一不收。"),
+                "st_snapshot" => ("tech", "billId|账单ID\ncustomer|客户\namount|金额\nrunId|运行ID", "billId\ncustomer\namount>0\nrunId", "快照落库后把账单号、客户、金额交技术分析；无账单号退回。"),
+                "st_tech" => ("procurement", "parts|零件明细\nbom|BOM 版本\nmodel|数模说明", "parts\nbom\nmodel", "技术方案交采购比价；缺零件明细、BOM 或数模说明不收。"),
+                "st_procurement" => ("finance", "missing|缺料\narrival|到货建议\nbudget|采购预算", "missing\narrival\nbudget>0", "采购预算审批通过后交财务核价；缺料、到货与预算缺一不可。"),
+                "st_finance" => ("warehouse", "amount|金额\ncredit|信用结论", "amount>0\ncredit", "财务结论通过后交仓储登记来料；金额必须是人填的。"),
+                "st_warehouse" => ("manufacturing", "item|物料\nqty|数量\nwhere|去向", "item\nqty>0\nwhere", "登记完成后交制造领料试制；没有实点写未实点，不改库存。"),
+                "st_trial" => ("tech", "batchId|试制批次\nstart|开工\nfinish|完工\nrisk|风险", "batchId\nstart\nfinish", "试制完成交技术测试；日期不是承诺交期。"),
+                "st_test" => ("manufacturing", "report|测试记录\nmeasured|实测值\nlimit|限值", "report\nmeasured\nlimit", "测试记录经人工放行后转批量生产；替人写通过或不通过不收。"),
+                "st_mass" => ("delivery", "batch|量产批次\nqty|合格数量\npacking|装箱单", "batch\nqty>0\npacking", "出厂检验通过后交交付发运；无人工放行不交交付。"),
+                "st_ship" => ("cs", "waybill|运单号\ncarrier|承运\nsignedBy|签收人\nsignedAt|签收时间", "waybill\ncarrier\nsignedBy\nsignedAt", "交付签收后回传客服闭环；签收不是验收记录。"),
                 "sc_read" => ("cs", "summary|需求摘要", "summary", "自检：读需求后交下一步写快照。"),
                 "sc_snapshot" => ("delivery", "billId|账单ID\nrows|写入行数", "billId\nrows>0", "自检：快照写入行数必须大于 0。"),
                 "sc_event" => ("finance", "eventId|事件ID\nworkflow|工作流", "eventId\nworkflow", "自检：事件写入后交汇总。"),
@@ -1502,6 +1508,77 @@ fn apply_handoff_presets(workflows: &mut [Workflow]) {
             }
         }
     }
+}
+
+/// 「询价到交付」默认工作流：与九环订单流程、现有岗位（客服/技术/采购/财务/仓储/制造/交付）一一对应。
+fn quote_workflow() -> Workflow {
+    let step = |id: &str, name: &str, kind: StepKind, agent_id: &str, approval: bool, instructions: &str, inputs: &str, outputs: &str, sla: &str| Step {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        agent_id: agent_id.into(),
+        instructions: instructions.into(),
+        inputs: inputs.into(),
+        outputs: outputs.into(),
+        approval,
+        sla: sla.into(),
+        enabled: true,
+        ..Default::default()
+    };
+    let snapshot = Step {
+        id: "st_snapshot".into(),
+        name: "写入订单快照".into(),
+        kind: StepKind::Sql,
+        agent_id: "cs".into(),
+        instructions: "把本次运行的订单快照写进 SQL 项目的 order_snapshots 表，供复盘与对账。".into(),
+        inputs: "run_id、订单号、客户、金额".into(),
+        outputs: "order_snapshots 一行".into(),
+        approval: false,
+        sla: "1 秒".into(),
+        enabled: true,
+        sql_project_id: "sp_agent_ops".into(),
+        sql: "INSERT INTO order_snapshots (run_id, order_id, customer, amount, owned_by, at)\nVALUES ('{{run_id}}', '{{order_id}}', '{{customer}}', {{amount}}, 'cs', '{{at}}');".into(),
+        ..Default::default()
+    };
+    Workflow {
+        id: "wf_quote_to_delivery".into(),
+        name: "询价到交付".into(),
+        description: "客户在门户下单或客服建单后，按九环流程从订单确认走到交付发运；六个环节人工审批；运行数据写进 SQL 项目。".into(),
+        trigger: "门户新询价 / 客服建单".into(),
+        enabled: true,
+        steps: vec![
+            step("st_intake", "订单确认", StepKind::Task, "cs", false, "确认客户、机型、数量、工况与交期，建立订单；只写需求，不编价格与交期。", "客户原话、机型、排量、数量、工况", "需求单 + 结构倾向", "3 分钟"),
+            snapshot,
+            step("st_tech", "技术分析", StepKind::Task, "tech", false, "零件明细、CAD 数模与 BOM 分析，输出技术方案草稿；未确认的尺寸、材料与验收标准写「待技术确认」。", "需求单、产品目录、零件表", "零件明细 + 数模说明", "4 小时"),
+            step("st_procurement", "采购确认", StepKind::Approval, "procurement", true, "按 BOM 比价、锁交期，提交采购预算审批；齐套不是采购订单，参考价不是成交价。", "零件明细、BOM", "齐套清单 + 采购预算审批", "1 天"),
+            step("st_finance", "资金确定", StepKind::Approval, "finance", true, "核价、信用额度与资金安排；金额与信用结论由人填写，超限挂审批。", "采购预算、成本卡", "金额 + 信用结论", "2 小时"),
+            step("st_warehouse", "货物登记", StepKind::Task, "warehouse", false, "物料入库、生产领料与去向登记，数量以实点为准；没有实点写「未实点」，不改库存。", "齐套清单、到货单", "入库与领料登记", "4 小时"),
+            step("st_trial", "样件制造", StepKind::Approval, "manufacturing", true, "技术交数模、仓储领料，完成试制样件；开工、完工与风险写成草稿，日期不是承诺交期。", "数模说明、领料登记", "试制样件 + 试制记录", "1 天"),
+            step("st_test", "技术测试", StepKind::Approval, "tech", true, "台架与性能验证，只写实测值与限值；通过转批量生产，不通过退回制造重跑。", "试制样件、试制记录", "测试记录 + 实测值/限值", "1 天"),
+            step("st_mass", "批量生产", StepKind::Approval, "manufacturing", true, "爬坡、良率、出厂检验与装箱；放行后才能开两班量产。", "测试记录", "量产与出厂检验记录", "2 天"),
+            step("st_ship", "交付发运", StepKind::Approval, "delivery", true, "排运、在途跟踪、现场安装、签收与售后；签收和验收由人确认。", "装箱单、出厂检验记录", "运单 + 签收记录", "8 小时"),
+        ],
+        updated_at: now_ms(),
+    }
+}
+
+/// 旧版七步「询价到交付」升级为九环流程同名步骤（员工/岗位与「订单流程」一致）。
+fn upgrade_quote_workflow(doc: &mut Studio) {
+    const LEGACY: [&str; 7] = ["st_intake", "st_snapshot", "st_quote", "st_bom", "st_trial", "st_release", "st_ship"];
+    let Some(wf) = doc.workflows.iter_mut().find(|w| w.id == "wf_quote_to_delivery") else {
+        return;
+    };
+    let is_legacy = wf.steps.len() == LEGACY.len()
+        && wf.steps.iter().zip(LEGACY).all(|(s, id)| s.id == id);
+    if !is_legacy {
+        return;
+    }
+    let mut fresh = quote_workflow();
+    apply_handoff_presets(std::slice::from_mut(&mut fresh));
+    wf.description = fresh.description;
+    wf.trigger = fresh.trigger;
+    wf.steps = fresh.steps;
+    wf.updated_at = now_ms();
 }
 
 fn seed() -> Studio {
@@ -1569,121 +1646,7 @@ fn seed() -> Studio {
         });
     }
 
-    let quote_workflow = Workflow {
-        id: "wf_quote_to_delivery".into(),
-        name: "询价到交付".into(),
-        description: "客户在门户问选型或价格，五个部门依序接单；关键环节人工审批；运行数据写进 SQL 项目。".into(),
-        trigger: "门户新询价 / 客服转人工".into(),
-        enabled: true,
-        steps: vec![
-            Step {
-                id: "st_intake".into(),
-                name: "接单与选型".into(),
-                kind: StepKind::Task,
-                agent_id: "cs".into(),
-                instructions: "确认车型、排量、数量与交付地；非道路/农机/矿卡优先箱式，8–10L 中重卡 U 型，2–8L 轻卡直筒；不编价格与交期。".into(),
-                inputs: "客户原话、车型、排量".into(),
-                outputs: "结构倾向 + 需求单".into(),
-                approval: false,
-                sla: "3 分钟".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_snapshot".into(),
-                name: "写入订单快照".into(),
-                kind: StepKind::Sql,
-                agent_id: "cs".into(),
-                instructions: "把本次运行的订单快照写进 SQL 项目的 order_snapshots 表，供复盘与对账。".into(),
-                inputs: "run_id、订单号、客户、金额".into(),
-                outputs: "order_snapshots 一行".into(),
-                approval: false,
-                sla: "1 秒".into(),
-                enabled: true,
-                sql_project_id: "sp_agent_ops".into(),
-                sql: "INSERT INTO order_snapshots (run_id, order_id, customer, amount, owned_by, at)\nVALUES ('{{run_id}}', '{{order_id}}', '{{customer}}', {{amount}}, 'cs', '{{at}}');".into(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_quote".into(),
-                name: "核价与信用".into(),
-                kind: StepKind::Approval,
-                agent_id: "finance".into(),
-                instructions: "核价三行：成本、毛利、税率；毛利低于 18% 驳回；首单额度超过 20 万走信用复核。".into(),
-                inputs: "需求单、成本卡".into(),
-                outputs: "报价单 / 审批单".into(),
-                approval: true,
-                sla: "2 小时".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_bom".into(),
-                name: "采购齐套".into(),
-                kind: StepKind::Task,
-                agent_id: "procurement".into(),
-                instructions: "按 BOM 展开三项关键件（载体、衬垫、尿素喷嘴）；至少两家比价；缺料提前 72 小时报制造。".into(),
-                inputs: "BOM、供应商库".into(),
-                outputs: "齐套清单 + 到货日".into(),
-                approval: false,
-                sla: "1 天".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_trial".into(),
-                name: "实验批与台架".into(),
-                kind: StepKind::Task,
-                agent_id: "manufacturing".into(),
-                instructions: "实验批 3 套；台架 12 项；背压 ≤18 kPa、转化率 ≥92%；不通过不进量产。".into(),
-                inputs: "齐套清单".into(),
-                outputs: "台架报告".into(),
-                approval: false,
-                sla: "1 天".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_release".into(),
-                name: "转段放行".into(),
-                kind: StepKind::Approval,
-                agent_id: "manufacturing".into(),
-                instructions: "台架通过后申请转段；放行后才能开两班量产。".into(),
-                inputs: "台架报告".into(),
-                outputs: "放行单".into(),
-                approval: true,
-                sla: "4 小时".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-            Step {
-                id: "st_ship".into(),
-                name: "发运与签收".into(),
-                kind: StepKind::Task,
-                agent_id: "delivery".into(),
-                instructions: "排运、在途跟踪、现场安装指导、签收；售后工单 24 小时内首次响应。".into(),
-                inputs: "放行单、装箱单".into(),
-                outputs: "运单与签收".into(),
-                approval: false,
-                sla: "8 小时".into(),
-                enabled: true,
-                sql_project_id: String::new(),
-                sql: String::new(),
-                ..Default::default()
-            },
-        ],
-        updated_at: now_ms(),
-    };
+    let quote_workflow = quote_workflow();
 
     let selfcheck_workflow = Workflow {
         id: "wf_agent_selfcheck".into(),
@@ -2211,6 +2174,99 @@ mod tests {
         doc.disable_staff("stf_1").unwrap();
         assert!(!doc.agents[1].staff[0].enabled);
         assert_eq!(doc.agents[1].staff[0].name, "李倩");
+    }
+
+    #[test]
+    fn quote_workflow_follows_nine_stages_and_current_staff() {
+        let mut wf = quote_workflow();
+        apply_handoff_presets(std::slice::from_mut(&mut wf));
+        let ids: Vec<&str> = wf.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "st_intake",
+                "st_snapshot",
+                "st_tech",
+                "st_procurement",
+                "st_finance",
+                "st_warehouse",
+                "st_trial",
+                "st_test",
+                "st_mass",
+                "st_ship"
+            ]
+        );
+        for dept in [
+            "cs",
+            "tech",
+            "procurement",
+            "finance",
+            "warehouse",
+            "manufacturing",
+            "delivery",
+        ] {
+            assert!(wf.steps.iter().any(|s| s.agent_id == dept), "工作流缺少岗位 {dept}");
+        }
+        assert!(wf.steps.iter().all(|s| s.agent_id != "rd" && s.agent_id != "quality"));
+        let gates = wf
+            .steps
+            .iter()
+            .filter(|s| s.approval && s.kind == StepKind::Approval)
+            .count();
+        assert_eq!(gates, 6, "六个环节要人工审批");
+        assert!(wf
+            .steps
+            .iter()
+            .all(|s| !s.handoff_to.is_empty() && !s.handoff_required.is_empty()));
+        assert_eq!(default_staff("tech")[0].account, "tech01");
+        assert_eq!(default_staff("tech")[0].name, "孙工");
+    }
+
+    #[test]
+    fn legacy_seven_step_workflow_upgrades_in_place() {
+        let mut doc = seed();
+        let wf = doc
+            .workflows
+            .iter_mut()
+            .find(|w| w.id == "wf_quote_to_delivery")
+            .unwrap();
+        wf.steps = [
+            "st_intake",
+            "st_snapshot",
+            "st_quote",
+            "st_bom",
+            "st_trial",
+            "st_release",
+            "st_ship",
+        ]
+        .iter()
+        .map(|id| Step {
+            id: (*id).into(),
+            name: "旧步骤".into(),
+            ..Default::default()
+        })
+        .collect();
+        upgrade_quote_workflow(&mut doc);
+        let wf = doc
+            .workflows
+            .iter()
+            .find(|w| w.id == "wf_quote_to_delivery")
+            .unwrap();
+        assert_eq!(wf.steps.len(), 10);
+        assert_eq!(wf.steps[2].name, "技术分析");
+        assert_eq!(wf.steps[2].agent_id, "tech");
+        assert_eq!(wf.steps[5].name, "货物登记");
+        assert_eq!(wf.steps[5].agent_id, "warehouse");
+        assert_eq!(wf.steps[9].handoff_to, "cs");
+        // 已是新版就不再改动
+        upgrade_quote_workflow(&mut doc);
+        let again = doc
+            .workflows
+            .iter()
+            .find(|w| w.id == "wf_quote_to_delivery")
+            .unwrap();
+        assert_eq!(again.steps.len(), 10);
+        assert_eq!(again.steps[3].handoff_to, "finance");
     }
 }
 

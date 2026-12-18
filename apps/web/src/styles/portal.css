@@ -530,20 +530,17 @@
 /* 流程 */
 .flow-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
   border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
-  background: #fff;
+  background: var(--line);
 }
 .flow-cell {
   padding: 20px 18px;
-  border-left: 1px solid var(--line);
   position: relative;
-}
-.flow-cell:first-child {
-  border-left: 0;
+  background: #fff;
 }
 .flow-cell .step {
   font-family: var(--mono);
@@ -2049,12 +2046,6 @@
   .flow-row {
     grid-template-columns: 1fr 1fr;
   }
-  .flow-cell:nth-child(3) {
-    border-left: 0;
-  }
-  .flow-cell:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
-  }
   .module-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2191,13 +2182,6 @@
   }
   .flow-row {
     grid-template-columns: 1fr;
-  }
-  .flow-cell {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-  .flow-cell:first-child {
-    border-top: 0;
   }
   .module-row {
     grid-template-columns: 1fr;
