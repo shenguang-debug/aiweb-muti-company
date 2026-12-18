@@ -107,6 +107,8 @@ npm test
 
 完整发布构建脚本为 `npm run build`，会构建 Hermes Agent、API 与网页；本地启动入口是 `start.cmd`。仓库也包含打包内核程序，启动脚本会按已有构建情况选择可用程序。
 
+环境变量模板见仓库根目录的 [`.env.example`](.env.example)：复制为 `.env` 后，可按本机需要调整监听地址、API 端口、SQLite 数据路径和会话有效期。默认只监听本机回环地址，不要改成对公网开放。依赖清单见本文的[依赖与参考方案](#依赖与参考方案)；Node.js 依赖记录在 `package.json` 与 `package-lock.json`，Rust 依赖记录在 `kernel/Cargo.toml`。
+
 ## 架构与数据
 
 ```text
@@ -178,6 +180,16 @@ Browser
 20. [Hermes Agent](https://github.com/NousResearch/hermes-agent)（MIT）
 
 前 19 项是程序直接使用或打包的依赖；第 20 项 Hermes Agent 在 `agents/hermes` 有对应的本地实现，作为设计参考保留。其余仅作设计对照、代码中没有实际引用的参考项目未列入本清单。
+
+## 团队信息
+
+**星译队**
+
+| 成员 | 分工 |
+| --- | --- |
+| 杨国政 | aiweb 搭建负责人，负责代码调试与审核 |
+| 张鸿一 | PPT、技术文档与演示视频 |
+| 宿洺硕 | 初期 AI 框架、参考仓库与 AI 搭建提示词 |
 
 ## 参与贡献
 
